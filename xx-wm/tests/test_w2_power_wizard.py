@@ -479,6 +479,106 @@ class TestTimezoneResult:
         assert fb.timezone_choices('UTC').count('UTC') == 1
         assert fb.timezone_choices(None)[0] == 'UTC'
 
+    def _zoneinfo(self, tmp_path):
+        (tmp_path / 'iso3166.tab').write_text(
+            '# comment\nDE\tGermany\nNZ\tNew Zealand\nUS\tUnited States\n')
+        (tmp_path / 'zone.tab').write_text(
+            '# comment\n'
+            'DE\t+5230+01322\tEurope/Berlin\tmost of Germany\n'
+            'DE\t+4742+00841\tEurope/Busingen\tBusingen\n'
+            'NZ\t-3652+17446\tPacific/Auckland\tmost of New Zealand\n'
+            'US\t+404251-0740023\tAmerica/New_York\tEastern (most areas)\n'
+            'US\t+394421-1045903\tAmerica/Denver\tMountain (most areas)\n')
+        return str(tmp_path)
+
+    def test_every_tzdata_zone_follows_the_common_ones(self, tmp_path):
+        fb = _first_boot()
+        zones = fb.all_timezones(self._zoneinfo(tmp_path))
+        assert zones['Europe/Busingen'] == 'Germany'
+        assert zones['UTC'] == ''
+        choices = fb.timezone_choices('Pacific/Auckland', zones)
+        common = len(fb._TIMEZONES)
+        assert choices[0] == 'Pacific/Auckland'
+        assert choices[1:common + 1] == fb._TIMEZONES
+        assert choices[common + 1:] == ['Europe/Busingen']
+        assert len(choices) == len(set(choices))
+
+    def test_unreadable_tzdata_leaves_the_common_zones(self, tmp_path):
+        fb = _first_boot()
+        assert fb.all_timezones(str(tmp_path / 'missing')) == {}
+        assert fb.timezone_choices(None, {}) == fb._TIMEZONES
+
+    def test_search_by_city_or_country(self):
+        fb = _first_boot()
+        assert fb.timezone_matches('America/New_York', 'new york')
+        assert fb.timezone_matches('America/New_York', 'YORK america')
+        assert fb.timezone_matches('Europe/Busingen', 'germ', 'Germany')
+        assert not fb.timezone_matches('Europe/Busingen', 'france', 'Germany')
+        assert fb.timezone_matches('UTC', '   ')
+        countries = {'Pacific/Auckland': 'New Zealand'}
+        choices = ['UTC', 'Europe/Berlin', 'Pacific/Auckland']
+        assert fb.first_timezone_match(choices, 'zealand', countries) == 2
+        assert fb.first_timezone_match(choices, 'mars', countries) is None
+
+    def _tz_wizard(self, fb, choices, countries, selected=0):
+        class _Row:
+            def __init__(self, index):
+                self.index = index
+
+            def get_index(self):
+                return self.index
+
+        class _List:
+            def __init__(self):
+                self.selected = _Row(selected)
+                self.invalidated = 0
+
+            def invalidate_filter(self):
+                self.invalidated += 1
+
+            def get_selected_row(self):
+                return self.selected
+
+            def get_row_at_index(self, index):
+                return _Row(index)
+
+            def select_row(self, row):
+                self.selected = row
+
+        wizard = types.SimpleNamespace(
+            _tz_list=_List(), _tz_choices=choices, _tz_countries=countries,
+            _tz_query='', _tz_status=_FakeLabel())
+        wizard._tz_row_visible = (
+            lambda row: fb.FirstBootWizard._tz_row_visible(wizard, row))
+        return wizard
+
+    def _search(self, fb, wizard, text):
+        entry = types.SimpleNamespace(get_text=lambda: text)
+        fb.FirstBootWizard._on_tz_search(wizard, entry)
+
+    def test_search_moves_the_selection_to_a_visible_zone(self):
+        fb = _first_boot()
+        wizard = self._tz_wizard(
+            fb, ['UTC', 'Europe/Berlin', 'Pacific/Auckland'],
+            {'Europe/Berlin': 'Germany', 'Pacific/Auckland': 'New Zealand'})
+        self._search(fb, wizard, 'zeal')
+        assert wizard._tz_list.invalidated == 1
+        assert wizard._tz_list.selected.get_index() == 2
+        assert wizard._tz_status.text == ''
+        # A wider query that still shows the selection keeps it.
+        self._search(fb, wizard, 'pacific')
+        assert wizard._tz_list.selected.get_index() == 2
+
+    def test_search_with_no_match_says_what_done_keeps(self):
+        fb = _first_boot()
+        wizard = self._tz_wizard(fb, ['UTC', 'Europe/Berlin'], {}, selected=1)
+        self._search(fb, wizard, 'atlantis')
+        assert wizard._tz_list.selected.get_index() == 1
+        assert wizard._tz_status.text == (
+            'No time zone matches. Done keeps Europe/Berlin')
+        self._search(fb, wizard, '')
+        assert wizard._tz_status.text == ''
+
     def test_done_on_the_system_zone_sets_nothing(self, monkeypatch):
         fb = _first_boot()
         calls = []

@@ -368,6 +368,8 @@ def quiet_backend(monkeypatch: pytest.MonkeyPatch):
                         lambda _names, _classes: None)
     monkeypatch.setattr(output_power.OutputPower, '_arm_fd_watch',
                         lambda self: None)
+    monkeypatch.setattr(output_power, '_call_later_ms',
+                        lambda _ms, _cb: True)
     return monkeypatch
 
 
@@ -441,14 +443,21 @@ class TestOutputPowerBackend:
         later: list = []
         quiet_backend.setattr(output_power, '_post_later',
                               lambda cb, *args: later.append((cb, args)))
-        power = compositor.powers[0]
-        power.dispatcher['failed'](power)
-        assert backend.available is True
-        for cb, args in later:
-            cb(*args)
+        first = compositor.powers[0]
+        # Each refusal gets a new control object, up to _REFUSED_TRIES;
+        # the one after that is the verdict.
+        for _ in range(output_power._REFUSED_TRIES + 1):
+            power = compositor.powers[-1]
+            power.dispatcher['failed'](power)
+            assert backend.available is True
+            while later:
+                cb, args = later.pop(0)
+                cb(*args)
         assert backend.available is False
         assert backend.set_all(False) is False
-        assert power.destroyed is True
+        assert first.destroyed is True
+        assert compositor.powers[-1].destroyed is True
+        assert len(compositor.powers) == output_power._REFUSED_TRIES + 1
 
     def test_set_all_failure_marks_backend_dead(
         self, quiet_backend) -> None:
@@ -657,6 +666,167 @@ class TestOutputPowerBackend:
         backend = _connect(compositor)
         backend._mark_dead()
         assert later == []
+
+
+class TestModeConfirmation:
+    """A mode change is confirmed by the compositor's `mode` event; one
+    that is dropped is sent again, and one that is refused gets a new
+    control object, before the backend gives up (the idea: a compositor
+    that keeps retrying a refused output commit instead of giving up after
+    one try, so a busy page flip cannot leave the screen lit or dark)."""
+
+    @pytest.fixture
+    def env(self, quiet_backend):
+        timers: list = []
+        quiet_backend.setattr(output_power, '_call_later_ms',
+                              lambda ms, cb: timers.append((ms, cb)) or True)
+        later: list = []
+        quiet_backend.setattr(output_power, '_post_later',
+                              lambda cb, *args: later.append((cb, args)))
+        compositor = FakeCompositor([(7, 'wl_output', 4),
+                                     (8, 'zwlr_output_power_manager_v1', 1)])
+        backend = _connect(compositor)
+        fails: list = []
+        backend.add_fail_listener(lambda: fails.append(True))
+        # The compositor reports the current mode when a control object
+        # is made: the phone is on.
+        power = compositor.powers[0]
+        power.dispatcher['mode'](power, output_power.MODE_ON)
+        return types.SimpleNamespace(
+            backend=backend, compositor=compositor, timers=timers,
+            later=later, fails=fails)
+
+    @staticmethod
+    def _fire(timers: list) -> None:
+        pending = list(timers)
+        timers.clear()
+        for _ms, cb in pending:
+            cb()
+
+    def test_confirmed_change_sends_once(self, env) -> None:
+        power = env.compositor.powers[0]
+        assert env.backend.set_all(False) is True
+        assert len(env.timers) == 1
+        assert env.timers[0][0] == output_power._CONFIRM_MS
+        power.dispatcher['mode'](power, output_power.MODE_OFF)
+        self._fire(env.timers)
+        assert power.modes == [output_power.MODE_OFF]
+        assert env.timers == []
+        assert env.fails == []
+
+    def test_mode_already_reported_needs_no_confirmation(self, env) -> None:
+        assert env.backend.set_all(True) is True
+        assert env.timers == []
+
+    def test_dropped_change_is_sent_again_then_given_up(self, env) -> None:
+        power = env.compositor.powers[0]
+        assert env.backend.set_all(False) is True
+        for _ in range(output_power._CONFIRM_TRIES):
+            self._fire(env.timers)
+            assert env.fails == []
+        assert power.modes == [output_power.MODE_OFF] * (
+            1 + output_power._CONFIRM_TRIES)
+        self._fire(env.timers)
+        assert env.fails == [True]
+        assert env.timers == []
+        # Giving up on one change does not give up on the protocol.
+        assert env.backend.available is True
+
+    def test_late_confirmation_stops_the_resends(self, env) -> None:
+        power = env.compositor.powers[0]
+        assert env.backend.set_all(False) is True
+        self._fire(env.timers)
+        assert len(power.modes) == 2
+        power.dispatcher['mode'](power, output_power.MODE_OFF)
+        self._fire(env.timers)
+        assert len(power.modes) == 2
+        assert env.fails == []
+
+    def test_newer_request_replaces_the_pending_one(self, env) -> None:
+        power = env.compositor.powers[0]
+        assert env.backend.set_all(False) is True
+        # Woken before the blank was confirmed: the output still reports
+        # on, so the wake needs nothing and the blank is not sent again.
+        assert env.backend.set_all(True) is True
+        self._fire(env.timers)
+        assert power.modes == [output_power.MODE_OFF, output_power.MODE_ON]
+        assert env.fails == []
+
+    def test_river_replayed_off_does_not_confirm_a_wake(self, env) -> None:
+        power = env.compositor.powers[0]
+        power.dispatcher['mode'](power, output_power.MODE_OFF)
+        assert env.backend.set_all(True) is True
+        power.dispatcher['mode'](power, output_power.MODE_OFF)
+        self._fire(env.timers)
+        assert power.modes[-1] == output_power.MODE_ON
+        assert len(power.modes) == 2
+        power.dispatcher['mode'](power, output_power.MODE_ON)
+        self._fire(env.timers)
+        assert len(power.modes) == 2
+        assert env.fails == []
+
+    def test_refused_output_gets_a_new_control_and_the_mode(
+            self, env) -> None:
+        first = env.compositor.powers[0]
+        assert env.backend.set_all(False) is True
+        first.dispatcher['failed'](first)
+        cb, args = env.later.pop(0)
+        cb(*args)
+        assert first.destroyed is True
+        assert len(env.compositor.powers) == 2
+        fresh = env.compositor.powers[1]
+        assert fresh.modes == [output_power.MODE_OFF]
+        assert env.backend.available is True
+        assert env.fails == []
+        # Confirmed: the refusal count starts again.
+        fresh.dispatcher['mode'](fresh, output_power.MODE_OFF)
+        for _ in range(output_power._REFUSED_TRIES):
+            power = env.compositor.powers[-1]
+            power.dispatcher['failed'](power)
+            cb, args = env.later.pop(0)
+            cb(*args)
+        assert env.backend.available is True
+
+    def test_refused_held_output_is_held_off_again(self, env) -> None:
+        first = env.compositor.powers[0]
+        assert env.backend.set_output(7, False) is True
+        first.dispatcher['failed'](first)
+        cb, args = env.later.pop(0)
+        cb(*args)
+        assert env.compositor.powers[-1].modes == [output_power.MODE_OFF]
+        assert env.backend.held_off() == frozenset({7})
+
+    def test_refusal_before_any_request_only_renews_the_control(
+            self, quiet_backend) -> None:
+        later: list = []
+        quiet_backend.setattr(output_power, '_post_later',
+                              lambda cb, *args: later.append((cb, args)))
+        compositor = FakeCompositor([(7, 'wl_output', 4),
+                                     (8, 'zwlr_output_power_manager_v1', 1)])
+        backend = _connect(compositor)
+        power = compositor.powers[0]
+        power.dispatcher['failed'](power)
+        cb, args = later.pop(0)
+        cb(*args)
+        assert len(compositor.powers) == 2
+        assert compositor.powers[1].modes == []
+        assert backend.available is True
+
+    def test_lost_output_drops_its_pending_change(self, env) -> None:
+        assert env.backend.set_all(False) is True
+        env.backend._on_registry_global_remove(env.compositor, 7)
+        self._fire(env.timers)
+        assert env.fails == []
+        assert env.timers == []
+
+    def test_no_main_loop_schedules_nothing(self, quiet_backend) -> None:
+        quiet_backend.setattr(output_power, '_call_later_ms',
+                              lambda _ms, _cb: False)
+        compositor = FakeCompositor([(7, 'wl_output', 4),
+                                     (8, 'zwlr_output_power_manager_v1', 1)])
+        backend = _connect(compositor)
+        assert backend.set_all(False) is True
+        assert backend._confirm_armed is False
 
 
 class _SyncGLib:

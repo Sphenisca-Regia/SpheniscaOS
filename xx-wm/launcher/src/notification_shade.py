@@ -24,6 +24,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 if _LAYER_SHELL:
     from gi.repository import Gtk4LayerShell as LayerShell
 
+import shade_model
 from quick_actions import QuickActionsPanel
 from media_controls import MediaCard
 from privacy_monitor import detail_text, format_indicator
@@ -361,6 +362,10 @@ button.shade-text-btn {{
 button.shade-text-btn:active {{
     color: {preset.muted};
 }}
+button.shade-text-btn.confirm {{
+    color: {fg};
+    font-weight: 700;
+}}
 scrolledwindow.shade-notif-card {{
     background: none;
     border: none;
@@ -477,13 +482,15 @@ def _clamp_lines(label, lines: int) -> None:
         log_exc('notification_shade._clamp_lines: label.set_wrap_mode')
 
 
-def format_shade_date(now: datetime, battery: int | None = None) -> str:
+def format_shade_date(now: datetime, battery: int | None = None,
+                      charging: bool = False) -> str:
     """Header date line: ``SAT 17 OCT`` plus `` · 44%`` when a battery
-    level is known (missing data is hidden, never guessed). Pure."""
+    level is known (missing data is hidden, never guessed), ``44%+`` while
+    charging as on the status bar. Pure."""
     text = now.strftime('%a %d %b').replace(' 0', ' ').upper()
     if battery is None:
         return text
-    return f'{text} \u00b7 {int(battery)}%'
+    return f"{text} \u00b7 {int(battery)}%{'+' if charging else ''}"
 
 
 def format_rel_time(timestamp: datetime, now: datetime | None = None) -> str:
@@ -514,10 +521,15 @@ def group_notification_runs(notifs: list) -> list[list]:
     return groups
 
 
-_SWIPE_DISMISS_THRESHOLD = 140  # pixels to trigger dismiss
+# A row goes when swiped past ROW_DISMISS_FRACTION of its width or flicked
+# (shade_model.swipe_outcome); this is the floor for a row too narrow to
+# measure yet.
+_SWIPE_DISMISS_THRESHOLD = 140
 # History beyond this many rows drops its oldest (resident rows stay).
 _MAX_SHADE_ROWS = 100
-_SHEET_CLOSE_DY = 100  # px upward drag to close the shade
+# px upward drag (on release) that closes the shade; a flick up at
+# shade_model.CLOSE_FLING_PX_S closes it sooner.
+_SHEET_CLOSE_DY = shade_model.CLOSE_DRAG_PX
 
 
 class Notification:
@@ -668,6 +680,7 @@ class NotificationShade(Gtk.Window):
         outer.add_controller(swipe)
         sheet_drag = Gtk.GestureDrag.new()
         sheet_drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        sheet_drag.connect('drag-begin', self._on_sheet_drag_begin)
         sheet_drag.connect('drag-update', self._on_sheet_drag_update)
         sheet_drag.connect('drag-end', self._on_sheet_drag_end)
         outer.add_controller(sheet_drag)
@@ -677,6 +690,7 @@ class NotificationShade(Gtk.Window):
         # controller lives here instead of on the window: bare-construction
         # test doubles exercise _build_outer without a Gtk.Window base.
         outer.add_controller(key)
+        self._outer = outer
         return outer
 
     def apply_theme(self, preset: ThemePreset | None = None) -> None:
@@ -808,11 +822,15 @@ class NotificationShade(Gtk.Window):
         notif_title.append(notif_label)
         notif_title.append(self._notif_count)
 
+        # Two taps: the first asks ("CLEAR ALL?") for CONFIRM_MS, the
+        # second clears; a stray tap never wipes the list.
         clear_btn = Gtk.Button(label='CLEAR ALL')
         clear_btn.add_css_class('flat')
         clear_btn.add_css_class('shade-text-btn')
         clear_btn.set_tooltip_text('Clear all')
-        clear_btn.connect('clicked', lambda _b: self.clear_all())
+        clear_btn.connect('clicked', lambda _b: self._on_clear_clicked())
+        self._clear_btn = clear_btn
+        self._clear_timer: int | None = None
 
         notif_header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         notif_header.add_css_class('shade-section')
@@ -890,16 +908,17 @@ class NotificationShade(Gtk.Window):
         # Same 12/24 h rule as home and the lock screen (was always 24 h)
         time_part = format_clock(now, resolve_24h(getattr(self, '_config', None)))
         try:
-            from system_status import battery_pct
+            from system_status import battery_charging, battery_pct
             battery = battery_pct()
+            charging = battery is not None and battery_charging()
         except Exception:
-            battery = None
+            battery, charging = None, False
         time_label = getattr(self, '_datetime_label', None)
         if time_label is not None:
             time_label.set_text(time_part)
         date_label = getattr(self, '_date_label', None)
         if date_label is not None:
-            date_label.set_text(format_shade_date(now, battery))
+            date_label.set_text(format_shade_date(now, battery, charging))
         return True
 
     def set_privacy_snapshot(self, snapshot: dict | None) -> None:
@@ -1442,29 +1461,135 @@ class NotificationShade(Gtk.Window):
         except FileNotFoundError:
             pass
 
+    # --- touch ---------------------------------------------------------
+    # A row follows the finger sideways and fades as it goes; on release it
+    # leaves when past 35% of its width or flicked that way, else it springs
+    # back (shade_model.swipe_outcome). The sheet closes on an upward drag
+    # past CLOSE_DRAG_PX or an upward flick, and a pull down over the tiles
+    # opens the full tile pages (shade_model.sheet_release).
+
+    def _row_velocity(self) -> shade_model.DragVelocity:
+        tracker = getattr(self, '_row_tracker', None)
+        if tracker is None:
+            tracker = self._row_tracker = shade_model.DragVelocity()
+        return tracker
+
+    @staticmethod
+    def _now_s() -> float:
+        return GLib.get_monotonic_time() / 1e6
+
+    @staticmethod
+    def _offset_row(row_box: Gtk.Box, dx: float) -> None:
+        row_box.set_margin_start(int(dx) if dx > 0 else 0)
+        row_box.set_margin_end(int(-dx) if dx < 0 else 0)
+
     def _on_notif_drag(self, row_box: Gtk.Box, dx: float, _notif_id: int) -> None:
-        # Visually offset the row during drag
-        row_box.set_margin_start(max(0, int(abs(dx))) if dx > 0 else 0)
-        row_box.set_margin_end(max(0, int(abs(dx))) if dx < 0 else 0)
+        tracker = self._row_velocity()
+        tracker.add(dx, self._now_s())
+        if abs(dx) < shade_model.ROW_DRAG_PX:
+            self._offset_row(row_box, 0)
+            row_box.set_opacity(1.0)
+            return
+        self._offset_row(row_box, dx)
+        row_box.set_opacity(
+            shade_model.row_opacity(dx, self._row_width(row_box)))
+
+    def _row_width(self, row_box: Gtk.Box) -> float:
+        try:
+            width = float(row_box.get_width())
+        except Exception:
+            width = 0.0
+        if width <= 0:
+            # Not laid out (or a test double): the old fixed distance
+            # stands in for 35% of a row.
+            width = _SWIPE_DISMISS_THRESHOLD / shade_model.ROW_DISMISS_FRACTION
+        return width
 
     def _on_notif_drag_end(self, row_box: Gtk.Box, dx: float, notif_id: int) -> None:
-        if abs(dx) >= _SWIPE_DISMISS_THRESHOLD:
+        tracker = self._row_velocity()
+        tracker.add(dx, self._now_s())
+        velocity = tracker.velocity()
+        tracker.reset()
+        side = shade_model.swipe_outcome(dx, velocity, self._row_width(row_box))
+        if side:
             self.dismiss(notif_id)
-        else:
-            row_box.set_margin_start(0)
-            row_box.set_margin_end(0)
+            return
+        self._offset_row(row_box, 0)
+        row_box.set_opacity(1.0)
+
+    def _on_sheet_drag_begin(self, _g: Gtk.GestureDrag, _x: float, y: float) -> None:
+        tracker = getattr(self, '_sheet_tracker', None)
+        if tracker is None:
+            tracker = self._sheet_tracker = shade_model.DragVelocity()
+        tracker.reset()
+        tracker.add(0.0, self._now_s())
+        self._sheet_start_y = y
 
     def _on_sheet_drag_update(self, gesture: Gtk.GestureDrag, dx: float, dy: float) -> None:
+        tracker = getattr(self, '_sheet_tracker', None)
+        if tracker is not None:
+            tracker.add(dy, self._now_s())
         # Claim only an upward pull so horizontal notif-row swipes still fire.
         if dy < -40 and abs(dy) > abs(dx):
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        if dy < 0 and abs(dy) > abs(dx):
+            # The sheet dims as it is pushed away: a cue that letting go
+            # here closes it.
+            self._set_sheet_opacity(
+                1.0 - 0.5 * min(1.0, -dy / (2 * _SHEET_CLOSE_DY)))
+
+    def _set_sheet_opacity(self, value: float) -> None:
+        revealer = getattr(self, '_revealer', None)
+        setter = getattr(revealer, 'set_opacity', None)
+        if callable(setter):
+            setter(value)
 
     def _on_sheet_drag_end(self, _g: Gtk.GestureDrag, dx: float, dy: float) -> None:
-        if dy < -_SHEET_CLOSE_DY and abs(dy) > abs(dx):
+        tracker = getattr(self, '_sheet_tracker', None)
+        velocity = 0.0
+        if tracker is not None:
+            tracker.add(dy, self._now_s())
+            velocity = tracker.velocity()
+            tracker.reset()
+        self._set_sheet_opacity(1.0)
+        if abs(dy) <= abs(dx):
+            return
+        outcome = shade_model.sheet_release(dy, velocity)
+        if outcome == 'close':
             self.hide_shade()
+        elif outcome == 'expand' and self._drag_began_over_tiles():
+            self._expand_tiles()
+
+    def _drag_began_over_tiles(self) -> bool:
+        """Whether the sheet drag started on the header or the tiles (a
+        pull down over the notifications list scrolls the list)."""
+        start = getattr(self, '_sheet_start_y', None)
+        panel = getattr(self, 'quick_actions', None)
+        outer = getattr(self, '_outer', None)
+        if start is None or panel is None or outer is None:
+            return False
+        try:
+            ok, _x, y = outer.translate_coordinates(panel, 0.0, start)
+            height = panel.get_height()
+        except Exception:
+            return False
+        return bool(ok) and y <= height
+
+    def _expand_tiles(self) -> None:
+        panel = getattr(self, 'quick_actions', None)
+        grid = getattr(panel, 'tier2_grid', None)
+        if grid is None or grid.get_visible():
+            return
+        if getattr(panel, '_editing', False) or \
+                getattr(panel, '_detail_key', None) is not None:
+            return
+        self._toggle_expand(None)
 
     def _on_swipe(self, _g: Gtk.GestureSwipe, vel_x: float, vel_y: float) -> None:
-        if vel_y < -200 and abs(vel_y) > abs(vel_x):
+        # A flick: closes even when the finger moved less than
+        # CLOSE_DRAG_PX (the drag-end path handles the slow pull).
+        if abs(vel_y) > abs(vel_x) and \
+                shade_model.sheet_release(0.0, vel_y) == 'close':
             self.hide_shade()
 
     def _on_key(self, _g: Gtk.EventControllerKey, keyval: int, *_) -> bool:
@@ -1513,6 +1638,8 @@ class NotificationShade(Gtk.Window):
             self._clock_timer_id = None
         self._calendar_revealer.set_reveal_child(False)
         self._revealer.set_reveal_child(False)
+        if getattr(self, '_clear_timer', None) is not None:
+            self._disarm_clear()
         if _LAYER_SHELL and LayerShell.is_supported():
             LayerShell.set_keyboard_mode(self, LayerShell.KeyboardMode.NONE)
         old = getattr(self, '_hide_timer_id', None)
@@ -1532,6 +1659,42 @@ class NotificationShade(Gtk.Window):
             self.hide()
         except Exception:
             log_exc('notification_shade._hide_now: hide')
+        return False
+
+    def _on_clear_clicked(self) -> None:
+        """First tap arms ("CLEAR ALL?"), a second within CONFIRM_MS clears."""
+        if getattr(self, '_clear_timer', None) is not None:
+            self._disarm_clear()
+            self.clear_all()
+            return
+        button = getattr(self, '_clear_btn', None)
+        if button is None:
+            self.clear_all()
+            return
+        button.set_label('CLEAR ALL?')
+        button.add_css_class('confirm')
+        button.set_tooltip_text('Tap again to clear all')
+        self._clear_timer = GLib.timeout_add(
+            shade_model.CONFIRM_MS, self._clear_expired)
+
+    def _clear_expired(self) -> bool:
+        self._clear_timer = None  # GLib drops the source on False
+        self._disarm_clear()
+        return False
+
+    def _disarm_clear(self) -> bool:
+        timer = getattr(self, '_clear_timer', None)
+        self._clear_timer = None
+        if timer is not None:
+            try:
+                GLib.source_remove(timer)
+            except Exception:
+                log_exc('notification_shade._disarm_clear: source_remove')
+        button = getattr(self, '_clear_btn', None)
+        if button is not None:
+            button.set_label('CLEAR ALL')
+            button.remove_css_class('confirm')
+            button.set_tooltip_text('Clear all')
         return False
 
     def clear_all(self) -> None:

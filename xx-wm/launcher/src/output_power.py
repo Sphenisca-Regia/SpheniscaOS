@@ -16,6 +16,16 @@ blanking instead of leaving the screen dark. A connection that dies after
 it worked is opened again with backoff, and the last mode the shell asked
 for is applied again, so outputs powered off before the loss do not stay
 dark until a restart.
+
+A mode the shell asks for is confirmed: the compositor answers a change
+with a `mode` event, and an output that has not answered after
+_CONFIRM_MS is asked again, up to _CONFIRM_TRIES times. A compositor may
+drop a mode change it could not commit (a page flip still in flight while
+a client keeps drawing), which left the screen lit after a blank or dark
+after a wake. A `failed` output gets a new control object and the mode
+again, up to _REFUSED_TRIES times, before the backend gives up. Either way
+the fail listeners hear about it, so DisplayManager can bring a screen it
+wants on back with wlopm and the backlight.
 """
 
 from __future__ import annotations
@@ -40,6 +50,13 @@ _RECONNECT_MAX = 20
 # monitor gets `failed` just before its global goes) before it counts
 # as the compositor refusing.
 _FAILED_SETTLE_MS = 500
+# A mode change not answered by a `mode` event within _CONFIRM_MS is sent
+# again, at most _CONFIRM_TRIES times; a `failed` output gets a new
+# control object and the mode again, at most _REFUSED_TRIES times. A
+# confirmed mode clears both counts.
+_CONFIRM_MS = 750
+_CONFIRM_TRIES = 2
+_REFUSED_TRIES = 3
 
 try:
     from pywayland.client import Display
@@ -73,6 +90,22 @@ def _call_later(seconds: int, callback: object) -> None:
     GLib.timeout_add_seconds(seconds, _once)
 
 
+def _call_later_ms(ms: int, callback: object) -> bool:
+    """Run ``callback()`` once on the GTK main loop after ``ms``. False
+    when there is no GLib (headless seams): nothing is scheduled."""
+    try:
+        from gi.repository import GLib
+    except Exception:  # noqa: BLE001 - no loop, no confirmation timer
+        return False
+
+    def _once() -> bool:
+        callback()  # type: ignore[operator]
+        return False
+
+    GLib.timeout_add(ms, _once)
+    return True
+
+
 def _post_later(callback: object, *args: object) -> None:
     """Run ``callback`` on the GTK main loop after _FAILED_SETTLE_MS;
     directly when GLib is unavailable."""
@@ -90,8 +123,9 @@ class OutputPower:
 
     Binds the manager and every wl_output, then exposes
     ``set_all(on)`` to power all outputs off/on. ``available`` is True
-    only once the main-loop connect has bound the manager; a `failed`
-    event or a dead connection flips it back to False permanently.
+    only once the main-loop connect has bound the manager; a dead
+    connection, or an output that keeps answering `failed` after
+    _REFUSED_TRIES new control objects, flips it back to False.
 
     The compositor keeps output-power mode across shell restarts, so a
     fresh client must never assume a default: DisplayManager registers
@@ -125,8 +159,9 @@ class OutputPower:
         # that already happened — the registrant reconciles those itself,
         # so a late registration cannot force outputs on twice). Mode
         # listeners get True/False per compositor `mode` event; fail
-        # listeners fire once per `failed` event (the refused change never
-        # happened, so the mirrored state stays as it was).
+        # listeners fire when the backend gives up on a change: an output
+        # kept refusing it, or never confirmed it (the change most likely
+        # never happened, so the mirrored state stays as it was).
         self._ready_listeners: list[object] = []
         self._mode_listeners: list[object] = []
         self._fail_listeners: list[object] = []
@@ -144,6 +179,13 @@ class OutputPower:
         # Power objects of outputs whose global went away: their late
         # events are not about the phone.
         self._orphans: list = []
+        # Confirmation: the last mode each output reported (unfiltered),
+        # the mode asked for and not yet reported, and the tries spent.
+        self._reported: dict[int, bool] = {}
+        self._pending: dict[int, bool] = {}
+        self._confirm_tries: dict[int, int] = {}
+        self._refusals: dict[int, int] = {}
+        self._confirm_armed = False
         thread = threading.Thread(
             target=self._prepare, name='xx-wm-output-power', daemon=True,
         )
@@ -212,18 +254,19 @@ class OutputPower:
                 self._connected and not self._failed
                 and self._manager is not None
             )
-            powers = ([power for name, power in self._powers.items()
-                       if name not in self._held_off] if usable else [])
-        if not usable or not powers:
+            targets = ([(name, power) for name, power in self._powers.items()
+                        if name not in self._held_off] if usable else [])
+        if not usable or not targets:
             return False
         try:
-            for power in powers:
+            for _name, power in targets:
                 power.set_mode(mode)  # type: ignore[attr-defined]
             self._display.flush()  # type: ignore[union-attr]
         except Exception as exc:  # noqa: BLE001 - fall back, never trap dark
             log.error('output power set_mode failed: %s', exc)
             self._mark_dead()
             return False
+        self._expect(name for name, _power in targets)
         return True
 
     def set_output(self, global_name: int, on: bool) -> bool:
@@ -253,6 +296,7 @@ class OutputPower:
             else:
                 self._held_off.add(global_name)
                 self._waking.discard(global_name)
+        self._expect((global_name,))
         return True
 
     def held_off(self) -> frozenset:
@@ -296,6 +340,10 @@ class OutputPower:
             self._modes = {}
             self._waking = set()
             self._orphans = []
+            self._reported = {}
+            self._pending = {}
+            self._confirm_tries = {}
+            self._refusals = {}
             self._display = None
         try:
             closer = getattr(old, 'disconnect', None)
@@ -389,11 +437,13 @@ class OutputPower:
         from whatever it reports)."""
         with self._lock:
             held = [(n, self._powers.get(n)) for n in self._held_off]
-        for _name, power in held:
+        sent = []
+        for name, power in held:
             if power is None:
                 continue
             try:
                 power.set_mode(MODE_OFF)  # type: ignore[attr-defined]
+                sent.append(name)
             except Exception as exc:  # noqa: BLE001
                 log.warning('output power: held output not re-applied: %s',
                             exc)
@@ -401,6 +451,94 @@ class OutputPower:
             self._display.flush()  # type: ignore[union-attr]
         except Exception:  # noqa: BLE001 - the fd watch notices
             pass
+        self._expect(sent)
+
+    # -- confirmation ------------------------------------------------------
+
+    def _wanted_for(self, name: int) -> bool | None:
+        """The mode the shell wants for one output (lock held): off while
+        the dock holds it, else the last blank/wake."""
+        if name in self._held_off:
+            return False
+        return self._wanted
+
+    def _expect(self, names) -> None:
+        """A mode was just sent to ``names``: wait for their `mode` events.
+        An output already reporting that mode may not answer again, so it
+        needs no confirmation."""
+        with self._lock:
+            for name in names:
+                want = self._wanted_for(name)
+                if want is None or self._reported.get(name) is want:
+                    self._pending.pop(name, None)
+                    self._confirm_tries.pop(name, None)
+                    continue
+                if self._pending.get(name) is not want:
+                    self._confirm_tries[name] = 0
+                self._pending[name] = want
+            arm = bool(self._pending) and not self._confirm_armed
+            if arm:
+                self._confirm_armed = True
+        if arm and not _call_later_ms(_CONFIRM_MS, self._check_confirm):
+            with self._lock:
+                self._confirm_armed = False
+
+    def _confirmed(self, name: int, on: bool) -> None:
+        """Lock held: a `mode` event from output ``name``."""
+        self._reported[name] = on
+        if self._pending.get(name) is on:
+            self._pending.pop(name, None)
+            self._confirm_tries.pop(name, None)
+            self._refusals.pop(name, None)
+
+    def _check_confirm(self) -> None:
+        """Ask again every output that has not reported the mode it was
+        asked for; past _CONFIRM_TRIES, give up on it and tell the fail
+        listeners (the change most likely never happened)."""
+        resend: list[tuple[object, int]] = []
+        gave_up: list[int] = []
+        with self._lock:
+            self._confirm_armed = False
+            usable = (self._connected and not self._failed
+                      and self._manager is not None)
+            for name, want in list(self._pending.items()):
+                power = self._powers.get(name)
+                if not usable or power is None \
+                        or self._wanted_for(name) is not want:
+                    self._pending.pop(name, None)
+                    self._confirm_tries.pop(name, None)
+                    continue
+                tries = self._confirm_tries.get(name, 0)
+                if tries >= _CONFIRM_TRIES:
+                    self._pending.pop(name, None)
+                    self._confirm_tries.pop(name, None)
+                    gave_up.append(name)
+                    continue
+                self._confirm_tries[name] = tries + 1
+                resend.append((power, MODE_ON if want else MODE_OFF))
+            arm = bool(resend)
+            if arm:
+                self._confirm_armed = True
+        if resend:
+            log.warning('output power: %d output(s) did not confirm the '
+                        'mode; asking again', len(resend))
+            try:
+                for power, mode in resend:
+                    power.set_mode(mode)  # type: ignore[attr-defined]
+                self._display.flush()  # type: ignore[union-attr]
+            except Exception as exc:  # noqa: BLE001 - fall back, never trap dark
+                log.error('output power set_mode failed: %s', exc)
+                with self._lock:
+                    self._confirm_armed = False
+                self._mark_dead()
+                return
+            if not _call_later_ms(_CONFIRM_MS, self._check_confirm):
+                with self._lock:
+                    self._confirm_armed = False
+        if gave_up:
+            log.error('output power: output(s) %s never confirmed the mode',
+                      ', '.join(str(n) for n in sorted(gave_up)))
+            self._fire_failed()
 
     # -- GLib fd-watch -----------------------------------------------------
 
@@ -476,6 +614,14 @@ class OutputPower:
             self._held_off.discard(name)
             self._waking.discard(name)
             self._modes.pop(name, None)
+            self._forget(name)
+
+    def _forget(self, name: int) -> None:
+        """Lock held: drop one output's confirmation state."""
+        self._reported.pop(name, None)
+        self._pending.pop(name, None)
+        self._confirm_tries.pop(name, None)
+        self._refusals.pop(name, None)
 
     def _ensure_power(self, name: int) -> None:
         if self._manager is None or name in self._powers:
@@ -500,6 +646,7 @@ class OutputPower:
             name = next((n for n, p in self._powers.items() if p is _power),
                         None)
             if name is not None:
+                self._confirmed(name, on)
                 if name in self._held_off:
                     return
                 if name in self._waking:
@@ -538,6 +685,11 @@ class OutputPower:
                 self._powers.pop(name, None)
             if gone:
                 self._held_off.discard(name)
+                self._forget(name)
+            refusals = self._refusals.get(name, 0) + 1
+            retry = not gone and refusals <= _REFUSED_TRIES
+            if retry:
+                self._refusals[name] = refusals
         if gone:
             log.info('output power: output %s went away', name)
             try:
@@ -545,7 +697,43 @@ class OutputPower:
             except Exception:  # noqa: BLE001 - object already invalid
                 pass
             return
+        if retry and self._retry_refused(name, power, refusals):
+            return
         self._refused(power)
+
+    def _retry_refused(self, name: int, power, refusals: int) -> bool:
+        """A `failed` control object is inert: let it go, make a new one
+        for the same output and send the wanted mode again. False when
+        that is not possible (the caller gives up)."""
+        log.warning('output power: output %s refused the mode (%d of %d); '
+                    'asking again', name, refusals, _REFUSED_TRIES)
+        try:
+            power.destroy()  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - object already invalid
+            log_exc('output_power._retry_refused: power.destroy')
+        try:
+            self._ensure_power(name)
+        except Exception as exc:  # noqa: BLE001 - give up below
+            log.warning('output power: no new control for output %s: %s',
+                        name, exc)
+            return False
+        with self._lock:
+            fresh = self._powers.get(name)
+            want = self._wanted_for(name)
+            self._pending.pop(name, None)
+        if fresh is None:
+            return False
+        if want is None:
+            return True
+        try:
+            fresh.set_mode(MODE_ON if want else MODE_OFF)  # type: ignore[attr-defined]
+            self._display.flush()  # type: ignore[union-attr]
+        except Exception as exc:  # noqa: BLE001 - fall back, never trap dark
+            log.error('output power set_mode failed: %s', exc)
+            self._mark_dead()
+            return True
+        self._expect((name,))
+        return True
 
     def _refused(self, power) -> None:
         log.error('output power set_mode failed by compositor; '

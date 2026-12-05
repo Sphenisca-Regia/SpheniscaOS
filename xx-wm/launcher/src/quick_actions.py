@@ -15,6 +15,8 @@ from gi.repository import Gdk, GLib, Gio, Gtk
 from als_brightness import ALSBrightness, apply_backlight_pct
 import backlight
 from config import ShellConfig, ThemePreset
+import shade_model
+import shade_tiles
 from shell_log import log_exc
 
 
@@ -152,7 +154,7 @@ def theme_css(preset: ThemePreset) -> str:
 .shade-slider:disabled slider {{
     background: alpha({fg}, 0.25);
 }}
-"""
+""" + shade_tiles.theme_css(preset)
 
 
 _ICON_DIR = Path(__file__).with_name('icons')
@@ -258,6 +260,72 @@ def _nm_has_wifi_device() -> bool:
     return False
 
 
+_NM_DEV_MODEM = 8  # NetworkManager DeviceType
+
+
+def _nm_device_types() -> set[int] | None:
+    """DeviceType of every NetworkManager device; None when NM is not
+    reachable (then nothing is called missing). Worker thread only."""
+    bus = _dbus_system()
+    if not bus:
+        return None
+    try:
+        devices = bus.call_sync(
+            'org.freedesktop.NetworkManager',
+            '/org/freedesktop/NetworkManager',
+            'org.freedesktop.DBus.Properties', 'Get',
+            GLib.Variant('(ss)', ('org.freedesktop.NetworkManager', 'Devices')),
+            GLib.VariantType('(v)'),
+            Gio.DBusCallFlags.NONE, 800, None,
+        ).unpack()[0]
+        types: set[int] = set()
+        for dev_path in devices:
+            types.add(int(bus.call_sync(
+                'org.freedesktop.NetworkManager', dev_path,
+                'org.freedesktop.DBus.Properties', 'Get',
+                GLib.Variant('(ss)',
+                             ('org.freedesktop.NetworkManager.Device',
+                              'DeviceType')),
+                GLib.VariantType('(v)'),
+                Gio.DBusCallFlags.NONE, 800, None,
+            ).unpack()[0]))
+        return types
+    except Exception:
+        return None
+
+
+def radio_presence(device_types: set[int] | None,
+                   bt_powered: bool | None) -> dict[str, str]:
+    """Tiles whose radio is missing, with the line the greyed tile shows:
+    Mobile data without a modem ("No modem"), Wi-Fi without a Wi-Fi
+    device, Bluetooth without an adapter, Airplane with none of them.
+    Unknown (NM down) calls nothing missing."""
+    out: dict[str, str] = {}
+    if device_types is not None:
+        if _NM_DEV_MODEM not in device_types:
+            out['data'] = shade_model.UNAVAILABLE['data']
+        if _NM_DEV_WIFI not in device_types:
+            out['wifi'] = shade_model.UNAVAILABLE['wifi']
+    if bt_powered is None:
+        out['bt'] = shade_model.UNAVAILABLE['bt']
+    if {'data', 'wifi', 'bt'} <= set(out):
+        out['airplane'] = shade_model.UNAVAILABLE['airplane']
+    return out
+
+
+def _query_presence() -> dict[str, str]:
+    """radio_presence() from live D-Bus reads; worker thread only."""
+    try:
+        types = _nm_device_types()
+    except Exception:
+        types = None
+    try:
+        bt = _bluez_get()
+    except Exception:
+        bt = None
+    return radio_presence(types, bt)
+
+
 def _bluez_get() -> bool | None:
     bus = _dbus_system()
     if not bus:
@@ -310,16 +378,10 @@ def _get_airplane_state() -> bool | None:
 
 
 def format_tile_state(key: str, active: bool, detail: str | None = None) -> str:
-    """Second-line text under a tile label: the connected SSID / BT device
-    while on, plain On/Off otherwise."""
-    if key == 'tailscale' and detail:
-        # 'Sign in' / 'No permission' read better than a bare Off
-        return detail
-    if not active:
-        return 'Off'
-    if key in ('wifi', 'bt', 'nope') and detail:
-        return detail
-    return 'On'
+    """Second-line text under a tile title: the connected SSID / BT device
+    while on ("Not connected" without one), Tailnet's sign-in state, plain
+    On/Off otherwise (shade_model.state_line)."""
+    return shade_model.state_line(key, bool(active), detail or '')
 
 
 _SIGN_IN_TEXT = 'Sign in'  # tailscale.SIGN_IN, kept import-free here
@@ -916,6 +978,37 @@ def _set_volume_pct(pct: int) -> None:
         pass
 
 
+def parse_sink_mute(text: str) -> bool | None:
+    """'Mute: yes' / 'Mute: no' from pactl get-sink-mute; None otherwise."""
+    for line in (text or '').splitlines():
+        head, _, value = line.partition(':')
+        if head.strip().lower() == 'mute':
+            value = value.strip().lower()
+            if value in ('yes', 'no'):
+                return value == 'yes'
+    return None
+
+
+def _toggle_sink_mute() -> bool | None:
+    """Flip the default sink's mute (worker only); the state read back."""
+    try:
+        subprocess.run(['pactl', 'set-sink-mute', '@DEFAULT_SINK@', 'toggle'],
+                       timeout=2, check=False, close_fds=True)
+        out = subprocess.check_output(
+            ['pactl', 'get-sink-mute', '@DEFAULT_SINK@'], text=True, timeout=1)
+    except Exception:
+        log_exc('quick_actions._toggle_sink_mute: pactl')
+        return None
+    return parse_sink_mute(out)
+
+
+def _hint_label(text: str):
+    """A muted wrapped line inside the sheet (edit-mode hints)."""
+    lbl = Gtk.Label(label=text, xalign=0, wrap=True)
+    lbl.add_css_class('qa-edit-hint')
+    return lbl
+
+
 def _read_slider_values() -> tuple[int, int]:
     """One getter batch per expand: (brightness_pct, volume_pct)."""
     return _get_brightness_pct(), _get_volume_pct()
@@ -1099,6 +1192,13 @@ def _set_caffeine_state(value: bool, config: object = None) -> None:
         log_exc('quick_actions._set_caffeine_state: get_hub().set_caffeine')
 
 
+# Two wide columns on every page and in the collapsed row.
+_TILE_COLUMNS = 2
+# Tiles the shell drives (it passes the backing object in): without it
+# the tile has nothing to show, so it leaves the sheet rather than greying.
+_STATE_TILES = frozenset({'dnd', 'focus', 'nope'})
+
+
 _TILES: list[_TileDef] = [
     _TileDef('wifi',     'WiFi',     lambda: _nm_get('WirelessEnabled'), lambda v: _nm_set('WirelessEnabled', v), 1),
     _TileDef('bt',       'BT',       _bluez_get,                          _bluez_set,                              1),
@@ -1174,6 +1274,10 @@ class QuickActionsPanel(Gtk.Box):
         # tap (or while its toggle is still in flight) never paints.
         self._tile_gen: dict[str, int] = {}
         self._tile_inflight: set[str] = set()
+        # The wide tiles (shade_tiles.WideTile) by key, and the radio tiles
+        # greyed because their hardware is missing (key -> state line).
+        self._tile_views: dict[str, shade_tiles.WideTile] = {}
+        self._unavailable: dict[str, str] = {}
         self._slider_appliers = {
             'bright': self._apply_brightness,
             'vol': _set_volume_pct,
@@ -1365,51 +1469,435 @@ class QuickActionsPanel(Gtk.Box):
         if cache is not None:
             for key, value in (fresh or {}).items():
                 cache.setdefault(key, bool(value))
+        # Re-lay out every tile in the configured order: a tile that was
+        # waiting on its probe lands where the layout puts it, greyed when
+        # the probe found nothing.
         try:
-            tier2 = [t for t in self._tiles() if t.tier == 2]
+            self._render_tiles()
         except Exception:
-            return False
-        buttons = getattr(self, '_tile_buttons', None)
-        if buttons is None:
-            return False
-        # Re-lay out every tier-2 tile in order: attaching only the new ones
-        # at their list index lands them on cells already taken by tiles
-        # that were laid out without them (Location covered Tailscale).
-        try:
-            for tile in tier2:
-                btn = buttons.get(tile.key) or self._make_tile(tile)
-                if btn.get_parent() is self.tier2_grid:
-                    self.tier2_grid.remove(btn)
-            for idx, tile in enumerate(tier2):
-                self.tier2_grid.attach(
-                    buttons[tile.key], idx % 4, idx // 4, 1, 1)
-        except Exception:
-            log_exc('quick_actions._finish_slow_gates: buttons.get')
+            log_exc('quick_actions._finish_slow_gates: _render_tiles')
         try:
             self.refresh_states()
         except Exception:
             log_exc('quick_actions._finish_slow_gates: refresh_states')
         return False
 
+    # ---- layout: the configured tiles, collapsed row, pages, edit mode ----
+
+    def _layout(self) -> list[str]:
+        """The configured tile order (config quick_tiles)."""
+        layout = getattr(getattr(self, '_config', None), 'quick_tiles', None)
+        return shade_model.sanitize(layout)
+
+    def _page_size(self) -> int:
+        return shade_model.page_size(getattr(
+            getattr(self, '_config', None), 'quick_tiles_page_size', None))
+
+    def _tile_plan(self) -> tuple[list[tuple[str, _TileDef | None]], set[str]]:
+        """(shown, hidden): the layout's tiles as (key, tile) pairs, tile
+        None for a tile whose hardware or service is missing (drawn
+        greyed), and the keys left off the sheet: software that is not
+        installed, states the shell did not pass in, and slow probes that
+        have not answered yet."""
+        usable = {t.key: t for t in self._tiles(include_slow_gates=False)}
+        cache = getattr(self, '_hw_gate_cache', None) or {}
+        shown: list[tuple[str, _TileDef | None]] = []
+        hidden: set[str] = set()
+        for info in shade_model.CATALOG:
+            key = info.key
+            if key in usable:
+                continue
+            if key in ('hotspot', 'location') and key not in cache:
+                hidden.add(key)
+            elif key in shade_model.HIDE_WHEN_MISSING or key in _STATE_TILES:
+                hidden.add(key)
+        for key in self._layout():
+            if key in usable:
+                shown.append((key, usable[key]))
+            elif key not in hidden:
+                shown.append((key, None))
+        return shown, hidden
+
+    def _view_for(self, key: str, tile: _TileDef | None):
+        views = self._views()
+        view = views.get(key)
+        buttons = self._tile_buttons
+        if tile is not None and (view is None or key not in buttons):
+            # A greyed tile whose probe now finds the hardware: rebuild it
+            # with its toggle wired.
+            self._make_tile(tile)
+            view = views[key]
+        elif view is None:
+            view = shade_tiles.WideTile(key)
+            views[key] = view
+        if tile is None:
+            view.set_unavailable(self._unavailable_reason(key) or
+                                 shade_model.UNAVAILABLE.get(key, 'Unavailable'))
+        else:
+            view.set_unavailable(self._unavailable_reason(key))
+        return view
+
+    def _views(self) -> dict:
+        views = getattr(self, '_tile_views', None)
+        if views is None:
+            self._tile_views = views = {}
+        return views
+
+    def _unavailable_reason(self, key: str) -> str | None:
+        return (getattr(self, '_unavailable', None) or {}).get(key)
+
+    def _render_tiles(self) -> None:
+        """Put each tile where the mode wants it: the first QUICK_COUNT in
+        the collapsed row, every tile on the expanded pages, or the edit
+        grid. One widget per tile moves between them."""
+        if getattr(self, 'tier1_grid', None) is None:
+            return
+        shown, hidden = self._tile_plan()
+        self._hidden_tiles = hidden
+        views = [self._view_for(key, tile) for key, tile in shown]
+        for view in self._views().values():
+            shade_tiles.detach(view.root)
+        for grid in list(getattr(self, '_page_grids', None) or []):
+            shade_tiles.detach(grid)
+        self._page_grids = []
+        editing = bool(getattr(self, '_editing', False))
+        expanded = bool(getattr(self, '_expanded', False))
+        detail = getattr(self, '_detail_key', None) is not None
+        self.tier1_grid.set_visible(not expanded and not editing and not detail)
+        edit_box = getattr(self, '_edit_box', None)
+        if edit_box is not None:
+            edit_box.set_visible(editing and not detail)
+        if editing:
+            self._render_edit([key for key, _tile in shown], hidden)
+            return
+        cols = _TILE_COLUMNS
+        if not expanded:
+            shade_tiles.place(
+                self.tier1_grid,
+                [v.root for v in views[:shade_model.QUICK_COUNT]], cols)
+            return
+        pages = shade_model.pages([v.key for v in views], self._page_size())
+        by_key = {v.key: v for v in views}
+        stack = getattr(self, '_pages', None)
+        for idx, keys in enumerate(pages):
+            grid = Gtk.Grid(row_spacing=8, column_spacing=8,
+                            column_homogeneous=True)
+            shade_tiles.place(grid, [by_key[k].root for k in keys], cols)
+            if not keys:
+                grid.attach(_hint_label('No tiles. Tap the pencil to add some.'),
+                            0, 0, cols, 1)
+            self._page_grids.append(grid)
+            if stack is not None:
+                stack.add_named(grid, f'page{idx}')
+        self._show_page(getattr(self, '_page', 0))
+
+    def _show_page(self, page: int) -> None:
+        grids = getattr(self, '_page_grids', None) or []
+        count = max(1, len(grids))
+        self._page = max(0, min(count - 1, int(page)))
+        stack = getattr(self, '_pages', None)
+        if stack is not None and grids:
+            try:
+                stack.set_visible_child(grids[self._page])
+            except Exception:
+                log_exc('quick_actions._show_page: set_visible_child')
+        dots = getattr(self, '_dots', None)
+        if dots is not None:
+            dots.set_text(shade_model.page_dots(len(grids), self._page))
+
+    def _on_pages_drag_end(self, _gesture, dx: float, _dy: float) -> None:
+        stack = getattr(self, '_pages', None)
+        width = stack.get_width() if stack is not None else 0
+        elapsed = max(0.001, time.monotonic() - getattr(
+            self, '_page_drag_t0', time.monotonic()))
+        velocity = dx / elapsed
+        count = len(getattr(self, '_page_grids', None) or [])
+        self._show_page(shade_model.page_release(
+            dx, velocity, width, getattr(self, '_page', 0), count))
+
+    def _on_pages_drag_begin(self, *_args) -> None:
+        self._page_drag_t0 = time.monotonic()
+
+    # ---- edit mode --------------------------------------------------------
+
+    def set_editing(self, editing: bool) -> None:
+        self._editing = bool(editing)
+        self._lifted = None
+        self._disarm_reset()
+        self._render_tiles()
+
+    def _save_layout(self, layout: list[str]) -> None:
+        config = getattr(self, '_config', None)
+        setter = getattr(config, 'set_quick_tiles', None)
+        if callable(setter):
+            try:
+                setter(layout)
+            except Exception:
+                log_exc('quick_actions._save_layout: set_quick_tiles')
+        elif config is not None:
+            try:
+                config.quick_tiles = shade_model.sanitize(layout)
+            except Exception:
+                log_exc('quick_actions._save_layout: quick_tiles')
+        self._render_tiles()
+
+    def _edit_tap(self, key: str) -> None:
+        """Tap in edit mode: drop a lifted tile here, else remove it."""
+        lifted = getattr(self, '_lifted', None)
+        if lifted is not None and lifted != key:
+            self._edit_move_key(lifted, key)
+            return
+        self._lifted = None
+        self._save_layout(shade_model.remove(self._layout(), key))
+
+    def _edit_add(self, key: str) -> None:
+        self._lifted = None
+        self._save_layout(shade_model.add(self._layout(), key))
+
+    def _edit_lift(self, key: str) -> None:
+        self._lifted = key
+        for btn in getattr(self, '_edit_tiles', None) or []:
+            try:
+                if getattr(btn, 'xx_tile_key', None) == key:
+                    btn.add_css_class('lifted')
+                else:
+                    btn.remove_css_class('lifted')
+            except Exception:
+                log_exc('quick_actions._edit_lift: css')
+
+    def _edit_move_key(self, src: str, dst: str) -> None:
+        layout = self._layout()
+        self._lifted = None
+        if src not in layout or dst not in layout:
+            self._render_tiles()
+            return
+        self._save_layout(shade_model.move(
+            layout, layout.index(src), layout.index(dst)))
+
+    def _edit_drop(self, x: float, y: float) -> None:
+        """Drop the lifted tile on the grid slot under (x, y) (grid
+        coordinates); the slot comes from shade_model.index_at."""
+        lifted = getattr(self, '_lifted', None)
+        keys = list(getattr(self, '_edit_keys', None) or [])
+        if lifted is None or lifted not in keys:
+            return
+        cell_w, cell_h = getattr(self, '_edit_cell', (0, 0))
+        slot = shade_model.index_at(x, y, _TILE_COLUMNS, cell_w, cell_h,
+                                    len(keys))
+        if slot < 0:
+            return
+        self._edit_move_key(lifted, keys[slot])
+
+    def _on_edit_drag_begin(self, _gesture, x: float, y: float) -> None:
+        self._edit_drag_start = (x, y)
+        grid = getattr(self, '_edit_grid', None)
+        keys = getattr(self, '_edit_keys', None) or []
+        if grid is None or not keys:
+            return
+        try:
+            width = grid.get_width()
+            rows = max(1, -(-len(keys) // _TILE_COLUMNS))
+            self._edit_cell = (width / _TILE_COLUMNS,
+                               grid.get_height() / rows)
+        except Exception:
+            log_exc('quick_actions._on_edit_drag_begin: size')
+
+    def _on_edit_drag_end(self, _gesture, dx: float, dy: float) -> None:
+        if getattr(self, '_lifted', None) is None:
+            return
+        if abs(dx) < shade_model.ROW_DRAG_PX and abs(dy) < shade_model.ROW_DRAG_PX:
+            return  # held without moving: stays lifted for a tap to place
+        x0, y0 = getattr(self, '_edit_drag_start', (0.0, 0.0))
+        self._edit_drop(x0 + dx, y0 + dy)
+
+    def _on_reset(self) -> None:
+        if getattr(self, '_reset_armed', None) is None:
+            self._arm_reset()
+            return
+        self._disarm_reset()
+        self._lifted = None
+        self._save_layout(shade_model.defaults())
+
+    def _arm_reset(self) -> None:
+        btn = getattr(self, '_reset_btn', None)
+        if btn is not None:
+            btn.set_label('Reset?')
+            btn.add_css_class('confirm')
+        try:
+            self._reset_armed = GLib.timeout_add(
+                shade_model.CONFIRM_MS, self._disarm_reset)
+        except Exception:
+            self._reset_armed = 0
+
+    def _disarm_reset(self) -> bool:
+        timer = getattr(self, '_reset_armed', None)
+        self._reset_armed = None
+        if timer:
+            try:
+                GLib.source_remove(timer)
+            except Exception:
+                log_exc('quick_actions._disarm_reset: source_remove')
+        btn = getattr(self, '_reset_btn', None)
+        if btn is not None:
+            btn.set_label('Reset')
+            btn.remove_css_class('confirm')
+        return False
+
+    def _render_edit(self, keys: list[str], hidden: set[str]) -> None:
+        box = getattr(self, '_edit_box', None)
+        if box is None:
+            return
+        shade_tiles.clear(box)
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        title = Gtk.Label(label='Edit tiles', xalign=0)
+        title.add_css_class('qa-edit-title')
+        title.set_hexpand(True)
+        header.append(title)
+        self._reset_btn = shade_tiles.text_button(
+            'Reset', 'Put the default tiles back', self._on_reset)
+        self._reset_btn.set_sensitive(not shade_model.is_default(self._layout()))
+        header.append(self._reset_btn)
+        header.append(shade_tiles.text_button(
+            'Done', 'Leave edit mode', lambda: self.set_editing(False)))
+        box.append(header)
+        box.append(_hint_label(
+            'Tap a tile to remove it. Hold and drag to move it.'))
+        grid = Gtk.Grid(row_spacing=8, column_spacing=8,
+                        column_homogeneous=True)
+        self._edit_tiles = []
+        for key in keys:
+            btn = shade_tiles.edit_tile(key, False, self._edit_tap)
+            hold = Gtk.GestureLongPress.new()
+            hold.set_delay_factor(shade_model.EDIT_HOLD_MS / 500)
+            hold.connect('pressed', lambda _g, _x, _y, k=key: self._edit_lift(k))
+            btn.add_controller(hold)
+            self._edit_tiles.append(btn)
+        shade_tiles.place(grid, self._edit_tiles, _TILE_COLUMNS)
+        drag = Gtk.GestureDrag.new()
+        drag.connect('drag-begin', self._on_edit_drag_begin)
+        drag.connect('drag-end', self._on_edit_drag_end)
+        grid.add_controller(drag)
+        self._edit_grid = grid
+        self._edit_keys = list(keys)
+        if not keys:
+            box.append(_hint_label('No tiles on the sheet.'))
+        box.append(grid)
+        section = Gtk.Label(label='ADD TILES', xalign=0)
+        section.add_css_class('qa-edit-section')
+        box.append(section)
+        spare = shade_model.available(self._layout(), hidden)
+        if spare:
+            add_grid = Gtk.Grid(row_spacing=8, column_spacing=8,
+                                column_homogeneous=True)
+            shade_tiles.place(
+                add_grid,
+                [shade_tiles.edit_tile(k, True, self._edit_add) for k in spare],
+                _TILE_COLUMNS)
+            box.append(add_grid)
+        else:
+            box.append(_hint_label('Every tile is on the sheet.'))
+
+    # ---- detail panels ----------------------------------------------------
+
+    def _has_detail(self, key: str) -> bool:
+        info = shade_model.info(key)
+        return bool((info is not None and info.panel)
+                    or tile_settings_section(key) is not None
+                    or key == 'captions')
+
+    def _open_tile_detail(self, key: str) -> None:
+        """The chevron: Wi-Fi and Bluetooth open their panel inside the
+        sheet; the rest open their Settings section (as a hold does)."""
+        info = shade_model.info(key)
+        if info is not None and info.panel and self._show_detail_panel(key):
+            return
+        self._open_tile_settings(key)
+
+    def _show_detail_panel(self, key: str) -> bool:
+        box = getattr(self, '_detail_box', None)
+        if box is None:
+            return False
+        try:
+            import shade_panels
+            panel = shade_panels.make_panel(
+                key, on_back=self.close_detail,
+                on_open_settings=lambda: self._open_tile_settings(key),
+                spawn=self._spawn_panel_worker, post=_post_to_main,
+                on_changed=self.refresh_states)
+        except Exception:
+            log_exc('quick_actions._show_detail_panel: make_panel')
+            return False
+        if panel is None:
+            return False
+        shade_tiles.clear(box)
+        box.append(panel.root)
+        self._detail = panel
+        self._detail_key = key
+        box.set_visible(True)
+        self._render_tiles()
+        self.tier2_grid.set_visible(False)
+        try:
+            panel.refresh()
+        except Exception:
+            log_exc('quick_actions._show_detail_panel: refresh')
+        return True
+
+    def close_detail(self) -> None:
+        panel = getattr(self, '_detail', None)
+        if panel is not None:
+            try:
+                panel.close()
+            except Exception:
+                log_exc('quick_actions.close_detail: close')
+        self._detail = None
+        self._detail_key = None
+        box = getattr(self, '_detail_box', None)
+        if box is not None:
+            box.set_visible(False)
+            shade_tiles.clear(box)
+        tier2 = getattr(self, 'tier2_grid', None)
+        if tier2 is not None:
+            tier2.set_visible(bool(getattr(self, '_expanded', False))
+                              and not getattr(self, '_editing', False))
+        self._render_tiles()
+
     def _build(self) -> None:
-        tiles = self._tiles(include_slow_gates=False)
-        tier1 = [t for t in tiles if t.tier == 1]
-        tier2 = [t for t in tiles if t.tier == 2]
-
+        self._expanded = False
+        self._editing = False
+        self._page = 0
+        self._detail_key = None
+        # Collapsed: the first QUICK_COUNT tiles, two wide columns.
         self.tier1_grid = Gtk.Grid(row_spacing=8, column_spacing=8,
-                                     column_homogeneous=True)
-        for col, tile in enumerate(tier1):
-            self.tier1_grid.attach(self._make_tile(tile), col, 0, 1, 1)
-
-        self.tier2_grid = Gtk.Grid(row_spacing=8, column_spacing=8,
                                    column_homogeneous=True)
-        # Tier 2 continues the tier-1 grid: same 8 px gutter between rows.
-        self.tier2_grid.set_margin_top(8)
-        for idx, tile in enumerate(tier2):
-            self.tier2_grid.attach(self._make_tile(tile), idx % 4, idx // 4, 1, 1)
+        # Expanded: every tile in pages, page dots and the pencil below.
+        self.tier2_grid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                                  spacing=0)
+        self._pages = Gtk.Stack()
+        self._pages.set_transition_type(
+            Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+        self._pages.set_transition_duration(shade_model.REVEAL_MS)
+        self._pages.set_vhomogeneous(False)
+        swipe = Gtk.GestureDrag.new()
+        swipe.connect('drag-begin', self._on_pages_drag_begin)
+        swipe.connect('drag-end', self._on_pages_drag_end)
+        self._pages.add_controller(swipe)
+        self.tier2_grid.append(self._pages)
+        bar = Gtk.CenterBox()
+        bar.add_css_class('qa-pager-bar')
+        self._dots = Gtk.Label(label='')
+        self._dots.add_css_class('qa-dots')
+        bar.set_center_widget(self._dots)
+        self._edit_btn = shade_tiles.glyph_button(
+            shade_model.GLYPH_EDIT, 'Edit tiles',
+            lambda: self.set_editing(True))
+        bar.set_end_widget(self._edit_btn)
+        self.tier2_grid.append(bar)
+        self._edit_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                                 spacing=0)
+        self._detail_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                                   spacing=0)
 
-        # Zero-height hook kept for the expand contract: the design runs
-        # tier 2 straight into the slider card with no rule between.
+        # Zero-height hook kept for the expand contract.
         self.sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
         self.sep.add_css_class('qa-sep')
 
@@ -1420,28 +1908,36 @@ class QuickActionsPanel(Gtk.Box):
 
         self.append(self.tier1_grid)
         self.append(self.tier2_grid)
+        self.append(self._edit_box)
+        self.append(self._detail_box)
         self.append(self.sep)
         self.append(self.sliders_box)
 
         self.tier2_grid.set_visible(False)
+        self._edit_box.set_visible(False)
+        self._detail_box.set_visible(False)
         self.sep.set_visible(False)
         self.sliders_box.set_visible(True)
+        self._render_tiles()
         self._sync_sliders_to_live_state_async()
 
-    def _make_tile(self, tile: _TileDef) -> Gtk.ToggleButton:
-        # Shared design-system glyph tile: symbolic glyph over a caps
-        # label and a live state line, inverted while on. The state label
-        # stays reachable for the async SSID/device refreshes.
-        from xx_ui import widgets
-        btn = widgets.glyph_tile(
-            tile_icon_name(tile.key), tile.label, _TILE_NEUTRAL_TEXT, False,
-            on_toggle=lambda b: self._on_tile_toggled(b, tile))
+    def _make_tile(self, tile: _TileDef):
+        # A wide tile: glyph, title, live state line and, for tiles with
+        # details, a chevron. The toggle and state label stay reachable
+        # for the async SSID/device refreshes.
+        view = shade_tiles.WideTile(
+            tile.key,
+            on_toggle=lambda b: self._on_tile_toggled(b, tile),
+            on_detail=self._open_tile_detail,
+            chevron=self._has_detail(tile.key))
+        btn = view.button
         btn.set_hexpand(True)
-        btn.set_tooltip_text(tile.label)
-        self._state_labels[tile.key] = widgets.glyph_tile_state(btn)
+        view.state.set_text(_TILE_NEUTRAL_TEXT)
+        self._state_labels[tile.key] = view.state
         self._wire_tile_press(btn, tile)
         self._tile_buttons[tile.key] = btn
-        return btn
+        self._views()[tile.key] = view
+        return view.root
 
     def _wire_tile_press(self, btn: Gtk.ToggleButton, tile: _TileDef) -> None:
         """Long-press wiring for one tile, factored out of _make_tile so
@@ -1460,6 +1956,9 @@ class QuickActionsPanel(Gtk.Box):
     def _on_tile_long_press(self, gesture: Gtk.GestureLongPress,
                             _x: float, _y: float, key: str) -> None:
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        self._open_tile_settings(key)
+
+    def _open_tile_settings(self, key: str) -> None:
         if key == 'captions':
             # Long-press opens the overlay's model screen, not Settings.
             ctrl = _captions_controller(self)
@@ -1484,26 +1983,25 @@ class QuickActionsPanel(Gtk.Box):
                 log_exc('quick_actions._on_tile_long_press: callback')
 
     def _build_sliders(self) -> None:
-        # Two flat rows: glyph, 2 px track with a 4x20 thumb, numeric
-        # readout. The words stay as tooltips for the glyph-only rows.
+        # Two flat rows: a glyph, a 2 px track with a 4x20 thumb and an
+        # "NN%" readout. Tapping the volume glyph mutes.
         readouts = getattr(self, '_readouts', None)
         if readouts is None:
             self._readouts = readouts = {}
-        for label_text, key, glyph in [('Brightness', 'bright', 'brightness'),
-                                       ('Volume', 'vol', 'volume')]:
+        for label_text, key, glyph in [
+                ('Brightness', 'bright', shade_model.GLYPH_BRIGHTNESS),
+                ('Volume', 'vol', shade_model.GLYPH_VOLUME)]:
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
             row.add_css_class('qa-row')
-            icon = Gtk.Image.new_from_icon_name(f'xx-shade-{glyph}-symbolic')
-            icon.set_pixel_size(20)
-            icon.add_css_class('qa-row-glyph')
-            icon.set_tooltip_text(label_text)
+            icon = self._slider_glyph(key, glyph, label_text)
             slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
             slider.add_css_class('shade-slider')
             slider.set_hexpand(True)
             slider.set_draw_value(False)
             slider.set_tooltip_text(label_text)
             slider.set_value(_SLIDER_DEFAULT_PCT)
-            readout = Gtk.Label(label=str(_SLIDER_DEFAULT_PCT), xalign=1)
+            readout = Gtk.Label(label=shade_model.slider_text(_SLIDER_DEFAULT_PCT),
+                                xalign=1)
             readout.add_css_class('qa-readout')
             readouts[key] = readout
             if key == 'bright':
@@ -1527,13 +2025,44 @@ class QuickActionsPanel(Gtk.Box):
             else:
                 self._vol_slider = slider
 
+    def _slider_glyph(self, key: str, glyph: str, label_text: str):
+        """The glyph at a slider's start: text, never an image. The volume
+        glyph is a button that mutes."""
+        if key == 'vol':
+            icon = Gtk.Button(label=glyph)
+            icon.connect('clicked', lambda _b: self._toggle_mute())
+            icon.set_tooltip_text('Mute')
+            self._vol_glyph = icon
+        else:
+            icon = Gtk.Label(label=glyph)
+            icon.set_tooltip_text(label_text)
+        icon.add_css_class('qa-slider-glyph')
+        return icon
+
+    def _toggle_mute(self) -> None:
+        """The volume glyph: mute or unmute the default sink, then show
+        the muted glyph from what pactl reads back."""
+        def _work() -> None:
+            muted = _toggle_sink_mute()
+            _post_to_main(self._apply_muted, muted)
+
+        self._spawn_panel_worker(_work)
+
+    def _apply_muted(self, muted: bool | None) -> bool:
+        glyph = getattr(self, '_vol_glyph', None)
+        if glyph is not None and muted is not None:
+            glyph.set_label(shade_model.GLYPH_MUTED if muted
+                            else shade_model.GLYPH_VOLUME)
+            glyph.set_tooltip_text('Unmute' if muted else 'Mute')
+        return False
+
 
     def _set_readout(self, key: str, pct: int) -> None:
         readout = (getattr(self, '_readouts', None) or {}).get(key)
         if readout is None:
             return
         try:
-            readout.set_text(str(int(pct)))
+            readout.set_text(shade_model.slider_text(pct))
         except Exception:
             log_exc('quick_actions._set_readout: readout.set_text')
 
@@ -1758,7 +2287,17 @@ class QuickActionsPanel(Gtk.Box):
         cache = getattr(self, '_hw_gate_cache', None)
         if cache is not None:
             cache['location'] = bool(shown)
-        btn.set_visible(shown)
+        view = (getattr(self, '_tile_views', None) or {}).get('location')
+        if view is not None:
+            # The tile stays where the layout puts it, greyed while
+            # geoclue is gone, and says so.
+            view.set_unavailable(
+                None if shown else shade_model.UNAVAILABLE['location'])
+            if not shown:
+                self._tile_state['location'] = False
+                return False
+        else:
+            btn.set_visible(shown)
         self._apply_tile_state('location',
                                shown and self._location.is_active())
         return False
@@ -1817,13 +2356,7 @@ class QuickActionsPanel(Gtk.Box):
             return
         btn = (getattr(self, '_tile_buttons', None) or {}).get('captions')
         if btn is not None:
-            try:
-                if visual:
-                    btn.add_css_class('active')
-                else:
-                    btn.remove_css_class('active')
-            except Exception:
-                log_exc('_paint_captions_tile: btn.add_css_class')
+            self._set_tile_class('captions', 'active', bool(visual))
             try:
                 starting = _captions_controller(self).tile_state == 'starting'
             except Exception:
@@ -1855,7 +2388,11 @@ class QuickActionsPanel(Gtk.Box):
 
     def _apply_queried_states(self, states: dict[str, bool] | None,
                               details: dict[str, str] | None = None,
-                              gens: dict[str, int] | None = None) -> bool:
+                              gens: dict[str, int] | None = None,
+                              unavailable: dict[str, str] | None = None
+                              ) -> bool:
+        if unavailable is not None:
+            self._apply_presence(unavailable)
         if gens is not None:
             # Drop what a tap since the probe started (or a toggle still
             # being written) owns: an older read must not flip it back.
@@ -1877,6 +2414,31 @@ class QuickActionsPanel(Gtk.Box):
             except Exception:
                 log_exc('_apply_queried_states: _apply_tile_state')
         return False
+
+    def _apply_presence(self, unavailable: dict[str, str]) -> None:
+        """Grey the radio tiles whose hardware is missing (no modem, no
+        Wi-Fi device, no Bluetooth adapter) and bring them back when it
+        appears. Only the keys radio_presence decides are touched."""
+        current = getattr(self, '_unavailable', None)
+        if current is None:
+            self._unavailable = current = {}
+        for key in ('wifi', 'bt', 'data', 'airplane'):
+            reason = (unavailable or {}).get(key)
+            if current.get(key) == reason:
+                continue
+            if reason is None:
+                current.pop(key, None)
+            else:
+                current[key] = reason
+            view = (getattr(self, '_tile_views', None) or {}).get(key)
+            if view is None:
+                continue
+            try:
+                view.set_unavailable(reason)
+                if reason is None:
+                    self._apply_tile_ui(key, bool(self._tile_state.get(key)))
+            except Exception:
+                log_exc('quick_actions._apply_presence: set_unavailable')
 
     def _refresh_all_states(self) -> bool:
         self._apply_queried_states(self._query_tile_states())
@@ -1954,20 +2516,34 @@ class QuickActionsPanel(Gtk.Box):
         if detail is None:
             stored = getattr(self, '_tile_details', None) or {}
             detail = stored.get(key)
-        btn = self._tile_buttons.get(key)
-        if btn:
-            if state:
-                btn.add_css_class('active')
-            else:
-                btn.remove_css_class('active')
+        view = (getattr(self, '_tile_views', None) or {}).get(key)
+        if view is not None and getattr(view, 'unavailable_reason', None):
+            # The greyed tile keeps saying why and never looks switched on.
+            self._set_tile_class(key, 'active', False)
+            self._set_tile_class(key, 'attention', False)
+            return
+        self._set_tile_class(key, 'active', bool(state))
         self._set_tile_class(key, 'attention',
                              tile_needs_attention(key, state, detail))
+        if view is not None:
+            try:
+                view.set_glyph(shade_model.tile_glyph(key, state, detail or ''))
+            except Exception:
+                log_exc('quick_actions._apply_tile_ui: set_glyph')
         lbl = self._state_labels.get(key)
         if lbl:
             lbl.set_text(format_tile_state(key, state, detail))
 
     def _set_tile_class(self, key: str, css: str, on: bool) -> None:
-        """Toggle a look class (working/attention) on one tile."""
+        """Toggle a look class (active/working/attention) on one tile:
+        its toggle and, on a built panel, the whole wide tile."""
+        view = (getattr(self, '_tile_views', None) or {}).get(key)
+        if view is not None:
+            try:
+                view.set_class(css, on)
+            except Exception:
+                log_exc('quick_actions._set_tile_class: view.set_class')
+            return
         btn = (getattr(self, '_tile_buttons', None) or {}).get(key)
         if btn is None:
             return
@@ -1980,8 +2556,18 @@ class QuickActionsPanel(Gtk.Box):
             log_exc('quick_actions._set_tile_class: btn.add_css_class')
 
     def expand(self, expanded: bool) -> None:
+        if not expanded:
+            if getattr(self, '_detail_key', None) is not None:
+                self.close_detail()
+            self._editing = False
+            self._page = 0
+        self._expanded = bool(expanded)
         self.tier2_grid.set_visible(expanded)
         self.sep.set_visible(expanded)
+        if getattr(self, '_pages', None) is not None:
+            # Built panel: the same tile widgets move between the collapsed
+            # row and the pages.
+            self._render_tiles()
         if expanded:
             self._sync_sliders_to_live_state_async()
 
@@ -2053,6 +2639,14 @@ class QuickActionsPanel(Gtk.Box):
                         details['nope'] = detail
             except Exception:
                 log_exc('quick_actions._work: getattr')
-            _post_to_main(self._apply_queried_states, states, details, gens)
+            try:
+                unavailable = _query_presence()
+            except Exception:
+                unavailable = None
+            if unavailable is None:
+                _post_to_main(self._apply_queried_states, states, details, gens)
+            else:
+                _post_to_main(self._apply_queried_states, states, details,
+                              gens, unavailable)
 
         self._spawn_panel_worker(_work)

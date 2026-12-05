@@ -804,6 +804,27 @@ def test_lock_ui_goes_where_the_dock_says(lock_hooks):
     assert session_lock.ui_monitor() == 'monitor'
 
 
+def test_lock_cover_taking_the_ui_stops_being_the_trackpad(ctl, monkeypatch):
+    attached: list = []
+    monkeypatch.setattr(dc, 'attach_touch',
+                        lambda w, cb: attached.append(w) or 'touch')
+    monkeypatch.setattr(dc, '_black',
+                        lambda w: w.classes.add('xx-dock-cover'))
+    ctl.on_outputs(DOCKED)
+    handset = ctl._gdk_display().monitors[0]
+    cover = types.SimpleNamespace(
+        classes=set(), removed=[],
+        remove_controller=lambda c: cover.removed.append(c),
+        remove_css_class=lambda name: cover.classes.discard(name))
+    monkeypatch.setattr(dc, 'gdk_monitor_for', lambda _d, _o: handset)
+    ctl._decorate_lock_cover(cover, handset)
+    assert attached == [cover] and cover.classes == {'xx-dock-cover'}
+    ctl._undecorate_lock_cover(cover, handset)
+    assert cover.removed == ['touch'] and cover.classes == set()
+    ctl._undecorate_lock_cover(cover, handset)  # twice is harmless
+    assert cover.removed == ['touch']
+
+
 def test_lock_state_listeners_hear_lock_and_unlock(lock_hooks):
     seen: list = []
     session_lock.add_state_listener(lambda: seen.append(1))

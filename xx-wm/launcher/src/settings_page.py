@@ -2426,8 +2426,15 @@ class SettingsPage:
         terminal command already chains ``xx-apps-update --apply`` after
         the owner script (see update_checker.plan_update); the headless
         run chains it in _on_owner_done."""
+        import system_settings
         import update_checker
 
+        # The same guard as the in-shell path: an upgrade cut off by a
+        # flat battery can leave the system half-installed.
+        ok, reason = system_settings.power_for_update()
+        if not ok:
+            self._update_status_text('Update cancelled: %s' % reason)
+            return
         kind, detail, argv = update_checker.plan_update(script)
         if kind == 'terminal':
             import subprocess

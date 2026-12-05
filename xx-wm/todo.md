@@ -54,14 +54,13 @@ None of it has run on hardware yet.
      `test_telephony_modem_io.py` when they run back to back; snapshot runs still
      subscribe to logind on the host's system bus.
    - One toplevel manager shared by the window, standby and usage tracking.
-   - First boot: a searchable time-zone list.
 3. **M3 onwards** need the Pixel; see the design document.
 
 ## Ground rules
 
 - **Spec**: `design.md` wins. Where this file and design.md disagree, design.md is right; flag the conflict in the commit message.
 - **Style**: Python 3.12+, GTK4/libadwaita via `gi`, match the existing code's idiom. No comments unless the WHY is non-obvious. Text-first UI: no icon grids, no images, monochrome per theme.
-- **CSS invariants** (`launcher/src/style.css`): uniform background from the active theme on every surface; children transparent; no borders anywhere except inside `.settings-page`; the configured font applies launcher-wide via `font_theme.apply_global_font` (default JetBrains Mono Nerd — surfaces must not hardcode a family); invisible Paned separators. Don't regress these.
+- **CSS invariants** (`launcher/src/style.css`): uniform background from the active theme on every surface; children transparent; no borders anywhere except inside `.settings-page`; the configured font applies launcher-wide via `font_theme.apply_global_font` (default JetBrains Mono Nerd — surfaces must not hardcode a family); invisible Paned separators. Don't regress these. One exception: the shade's outlines (tiles, the media card, the panel prompt), see design.md › Notification shade & quick settings.
 - **Verify before every commit**: `sh scripts/check.sh` (py_compile + ruff + main-loop check + pyright + pytest + cargo + shellcheck). Recreate `.venv` with `--system-site-packages` if it is missing (`python3 -m venv --system-site-packages .venv && .venv/bin/pip install pytest ruff pyright`). A missing tool fails the gate; `XX_CHECK_SKIP="tool ..."` skips one on purpose. If you add a runtime behavior, exercise it — on the laptop (`cd launcher && PYTHONPATH=src python3 src/main.py`) and, once the tablet session is XX-WM, on the tablet.
 - **Commits**: one commit per task or coherent group, imperative subject, body says what changed and how it was verified. Never commit `__pycache__`, `build/`, or `devices/*/downloads/`.
 - **Config compatibility**: `~/.config/xx-wm/config.json` auto-migrates from `~/.config/piercing-shell` (rename, once, only if the xx-wm dir does not exist). Every schema change needs a silent migration path (missing keys → defaults; never crash on old configs). `docs/config.md` is the public API — update it with every key change.
@@ -118,3 +117,20 @@ Landed in code with headless tests only; each needs a device to confirm.
   - Librem 5 (nftables, installed for this): the same. On: `policy drop` with established, loopback, ICMP, DHCP and the keep-ssh accept, a new ssh login works; off removes the table.
 - [ ] **Shell RSS on the FLX1s**: 258–267 MB RSS (PSS 167 MB) and 27–32 threads with the gl renderer, against the 170 MB / 24 noted before. The shell maps Mesa's libLLVM (45 MB) next to the Mali driver; check whether pointing libglvnd at the hybris EGL vendor only drops it.
 - [ ] **One glibc abort on the FLX1s** (preview build, 2026-11-11): `pthread_mutex_lock ... PTHREAD_MUTEX_ERRORCHECK_NP` right after the switcher opened with the toplevel manager unavailable. Not seen on main; watch for it.
+- [ ] **Shade sheet on a phone** (FLX1s on phoc, Librem 5 on river):
+  - The pull-down opens and expands at the expected heights.
+  - A fling opens and closes it.
+  - Notification rows swipe away at about a third of the width.
+  - Clear all asks once.
+  - The Wi-Fi and Bluetooth panels list, connect, forget and pair through NetworkManager and BlueZ.
+  - The media card follows a real player and hides when nothing plays.
+- [ ] **Output power confirm and retry** (phoc and river):
+  - Does the compositor send `mode` after every `set_mode`? After blanking and waking 20 times, the shell log has no "never confirmed the mode" line.
+  - On a refused mode, a new control is made, and after three refusals the screen falls back to the backlight.
+- [ ] **Lock UI follows an unplugged dock** (river + xxwm): lock while docked, so the keypad is on the monitor. Unplug the monitor. The keypad appears on the handset, the handset is no longer a black trackpad, and the PIN unlocks.
+- [ ] **Keypad refits on a resize** while locked: change the monitor's mode with `wlr-randr`; the keypad resizes without unlocking.
+- [ ] **Power baselines** (`tools/power_baseline.py`, method in `docs/power-baselines.md`):
+  - Record a screen-off floor on battery over Wi-Fi on each of the FLX1s, the Librem 5 and the Pixel, with the modem on and with it off.
+  - Add the rows to the table.
+- [ ] **Update power gate**: on battery below 30%, "Update now" with the owner script says "Update cancelled: …" and starts nothing; on the charger it runs.
+- [ ] **Time-zone search**: in first boot, type "germany" on the on-screen keyboard; Europe/Berlin is selected, and Done sets it (`timedatectl` shows it). A query with no match says which zone Done keeps.

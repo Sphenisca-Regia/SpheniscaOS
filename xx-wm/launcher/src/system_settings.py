@@ -715,6 +715,23 @@ class BtDevice:
     name: str
     paired: bool
     connected: bool
+    # What the shade's Bluetooth panel reads to sort and draw a row: the
+    # Alias (a rename, or the address when the device sent no name), the
+    # freedesktop icon name, LE appearance, Class of Device, the signal
+    # (discovered devices only) and Battery1's percentage.
+    alias: str = ''
+    icon: str = ''
+    appearance: int = 0
+    cls: int = 0
+    rssi: int | None = None
+    battery: int | None = None
+
+
+def _int_or_none(value) -> int | None:
+    try:
+        return None if value is None else int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _bluez_bus():
@@ -745,6 +762,13 @@ def list_bt_devices() -> list[BtDevice] | None:
             name=str(props.get('Name') or props.get('Alias') or props.get('Address', '?')),
             paired=bool(props.get('Paired')),
             connected=bool(props.get('Connected')),
+            alias=str(props.get('Alias') or ''),
+            icon=str(props.get('Icon') or ''),
+            appearance=_int_or_none(props.get('Appearance')) or 0,
+            cls=_int_or_none(props.get('Class')) or 0,
+            rssi=_int_or_none(props.get('RSSI')),
+            battery=_int_or_none(
+                (ifaces.get('org.bluez.Battery1') or {}).get('Percentage')),
         ))
     return sorted(devices, key=lambda d: (not d.connected, not d.paired, d.name.casefold()))
 

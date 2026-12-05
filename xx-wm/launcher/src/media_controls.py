@@ -43,6 +43,9 @@ except (ImportError, ValueError):
     _HAS_GTK = False
 
 from config import DEFAULT_CONFIG, THEME_PRESETS, ThemePreset
+from shade_model import (
+    is_proxy_player, media_card_shows, media_timeline_text,
+)
 from shell_log import log_exc
 
 _MPRIS_PREFIX = 'org.mpris.MediaPlayer2.'
@@ -236,6 +239,12 @@ button.media-btn:disabled {{
 }}
 .media-progress {{
     margin-top: 14px;
+}}
+.media-time {{
+    margin-top: 6px;
+    font-size: 11px;
+    font-feature-settings: "tnum";
+    color: {preset.muted};
 }}
 .media-progress trough {{
     background: alpha({fg}, 0.16);
@@ -474,12 +483,22 @@ class MprisWatcher:
         return self._seq
 
     def _active_bus_name(self) -> str | None:
-        playing = [(p.last_play_seq, n) for n, p in self._players.items()
-                   if p.status == _STATUS_PLAYING]
+        # playerctld only repeats another player: a real one wins a tie of
+        # state, the proxy is kept for when it is all there is.
+        def _real_first(found):
+            real = [item for item in found
+                    if not is_proxy_player(
+                        item[1], self._players[item[1]].desktop_entry)]
+            return real or found
+
+        playing = _real_first(
+            [(p.last_play_seq, n) for n, p in self._players.items()
+             if p.status == _STATUS_PLAYING])
         if playing:
             return max(playing)[1]
-        paused = [(p.last_pause_seq, n) for n, p in self._players.items()
-                  if p.status == _STATUS_PAUSED]
+        paused = _real_first(
+            [(p.last_pause_seq, n) for n, p in self._players.items()
+             if p.status == _STATUS_PAUSED])
         if paused:
             return max(paused)[1]
         if self._players:
@@ -770,6 +789,10 @@ if _HAS_GTK:
             self._progress.add_css_class('media-progress')
             self._progress.set_show_text(False)
             self._progress.set_visible(False)
+            # Elapsed / total under the line, as text (tabular figures).
+            self._time = Gtk.Label(xalign=1)
+            self._time.add_css_class('media-time')
+            self._time.set_visible(False)
 
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             text.set_hexpand(True)
@@ -781,6 +804,7 @@ if _HAS_GTK:
             top.append(controls)
             self.append(top)
             self.append(self._progress)
+            self.append(self._time)
 
             self.connect('map', lambda _w: self._update_polling())
             self.connect('unmap', lambda _w: self._update_polling())
@@ -843,7 +867,9 @@ if _HAS_GTK:
 
         def _on_snapshot(self, snapshot: PlayerSnapshot | None) -> None:
             self._snapshot = snapshot
-            if snapshot is None:
+            # The card is for a playing or paused player; a stopped one
+            # (still the media keys' target) leaves the shade quiet.
+            if snapshot is None or not media_card_shows(snapshot.status):
                 self.set_visible(False)
                 self._update_polling()
                 return
@@ -865,6 +891,10 @@ if _HAS_GTK:
             else:
                 self._progress.set_visible(True)
                 self._progress.set_fraction(fraction)
+            timeline = '' if fraction is None else media_timeline_text(
+                snapshot.position_us, snapshot.length_us)
+            self._time.set_text(timeline)
+            self._time.set_visible(bool(timeline))
             self._update_polling()
 
         def _on_title_pressed(

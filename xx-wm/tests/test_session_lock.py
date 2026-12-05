@@ -42,12 +42,37 @@ class FakeMonitor:
     def __init__(self, connector, width, height):
         self.connector = connector
         self.geo = SimpleNamespace(width=width, height=height)
+        self.handlers = {}
+        self._next_id = 0
 
     def get_connector(self):
         return self.connector
 
     def get_geometry(self):
         return self.geo
+
+    # GObject signals: 'invalidate' when GDK drops the output,
+    # 'notify::geometry' when its size changes.
+    def connect(self, name, callback):
+        self._next_id += 1
+        self.handlers[self._next_id] = (name, callback)
+        return self._next_id
+
+    def disconnect(self, handler_id):
+        del self.handlers[handler_id]
+
+    def emit(self, name):
+        for signal, callback in list(self.handlers.values()):
+            if signal == name:
+                callback(self, None) if name.startswith('notify::') \
+                    else callback(self)
+
+    def unplug(self):
+        self.emit('invalidate')
+
+    def resize(self, width, height):
+        self.geo = SimpleNamespace(width=width, height=height)
+        self.emit('notify::geometry')
 
     def __repr__(self):
         return f'<monitor {self.connector}>'
@@ -265,6 +290,133 @@ class TestSessionLock:
         assert len(module.instances) == 1
 
 
+class TestLockUiFollowsMonitors:
+    """gtk4-session-lock unmaps a monitor's window when the monitor goes
+    and takes no second window for a monitor it covers, so a UI whose
+    monitor is unplugged moves into a remaining cover."""
+
+    def setup_method(self):
+        self.phone = FakeMonitor('DSI-1', 360, 720)
+        self.desk = FakeMonitor('HDMI-A-1', 1280, 720)
+        self.made = []
+        self.adopted = []
+        self.sizes = []
+        self.released = []
+        self.adopt_ok = True
+
+    def teardown_method(self):
+        session_lock.set_ui_monitor_picker(None)
+        session_lock.set_cover_hook(None)
+        session_lock._state_listeners.clear()
+
+    def make(self, kind):
+        def factory():
+            window = f'{kind}{len(self.made)}'
+            self.made.append(window)
+            return window
+        return factory
+
+    def adopt(self, cover):
+        self.adopted.append(cover)
+        return self.adopt_ok
+
+    def lock(self, monitors=None, adopt=True, picker=None):
+        monitors = monitors or [self.desk, self.phone]
+        if picker is not None:
+            session_lock.set_ui_monitor_picker(picker)
+        session_lock.set_cover_hook(
+            lambda _c, _m: None,
+            lambda c, m: self.released.append((c, m)))
+        module = FakeModule(monitors)
+        self.display = FakeDisplay(monitors=list(monitors))
+        lock = session_lock.SessionLock(
+            self.make('ui'), self.make('cover'), module=module,
+            display=self.display, adopt_ui=self.adopt if adopt else None,
+            on_ui_resized=lambda w, h: self.sizes.append((w, h)))
+        lock.lock()
+        return lock, module.instances[0]
+
+    def unplug(self, monitor):
+        self.display._monitors.remove(monitor)
+        monitor.unplug()
+
+    def test_docked_ui_moves_to_the_handset_when_the_desk_goes(self):
+        heard = []
+        session_lock.add_state_listener(lambda: heard.append(1))
+        lock, instance = self.lock(picker=lambda: self.desk)
+        assert instance.assigned == [('ui0', self.desk),
+                                     ('cover1', self.phone)]
+        session_lock.set_ui_monitor_picker(lambda: None)  # dock follows
+        self.unplug(self.desk)
+        assert self.released == [('cover1', self.phone)]
+        assert self.adopted == ['cover1']
+        assert session_lock.ui_monitor() is self.phone
+        assert self.sizes == [(360, 720)]
+        assert heard == [1]
+        assert lock._covers == []
+
+    def test_a_stale_dock_pick_falls_back_to_the_handset_rule(self):
+        tv = FakeMonitor('DP-1', 1920, 1080)
+        lock, _instance = self.lock(monitors=[self.desk, tv, self.phone],
+                                    picker=lambda: self.desk)
+        self.unplug(self.desk)  # the picker still names it
+        assert self.adopted == ['cover2']
+        assert session_lock.ui_monitor() is self.phone
+
+    def test_unplugging_a_cover_monitor_only_drops_its_cover(self):
+        lock, _instance = self.lock()
+        assert session_lock.ui_monitor() is self.phone
+        self.unplug(self.desk)
+        assert lock._covers == [] and self.adopted == []
+        assert session_lock.ui_monitor() is self.phone
+
+    def test_without_adopt_the_next_monitor_takes_the_ui(self):
+        lock, instance = self.lock(adopt=False)
+        self.unplug(self.phone)
+        assert session_lock.ui_monitor() is None
+        dock = FakeMonitor('DP-1', 1920, 1080)
+        self.display._monitors.append(dock)
+        instance.emit('monitor', dock)
+        assert instance.assigned[-1] == ('ui2', dock)
+        assert session_lock.ui_monitor() is dock
+
+    def test_refused_adoption_keeps_the_cover_and_waits(self):
+        self.adopt_ok = False
+        lock, _instance = self.lock()
+        self.unplug(self.phone)
+        assert self.adopted == ['cover0']
+        assert session_lock.ui_monitor() is None
+        assert [m for m, _c in lock._covers] == [self.desk]
+
+    def test_ui_monitor_resize_refits_and_cover_resize_does_not(self):
+        _lock, _instance = self.lock()
+        self.desk.resize(1920, 1080)
+        assert self.sizes == []
+        self.phone.resize(720, 360)
+        assert self.sizes == [(720, 360)]
+
+    def test_lock_with_no_ui_placed_adopts_a_cover_when_confirmed(self):
+        gone = FakeMonitor('DP-9', 1, 1)
+        lock, instance = self.lock(picker=lambda: gone)
+        assert [w for w, _m in instance.assigned] == ['cover0', 'cover1']
+        instance.confirm()
+        assert self.adopted == ['cover1']
+        assert session_lock.ui_monitor() is self.phone
+
+    def test_the_end_of_the_lock_stops_watching(self):
+        lock, instance = self.lock()
+        instance.confirm()
+        lock.unlock()
+        assert self.phone.handlers == {} and self.desk.handlers == {}
+        self.phone.unplug()
+        assert self.adopted == []
+
+    def test_monitors_are_watched_once(self):
+        lock, instance = self.lock()
+        instance.emit('monitor', self.desk)
+        assert len(self.desk.handlers) == 2
+
+
 # ------------------------------------------------ LockScreen plumbing
 
 
@@ -332,7 +484,8 @@ class _Harness(_Host):
         for name in ('_session_mode', 'get_visible', 'set_visible',
                      '_make_host', '_reclaim_content', '_on_session_ended',
                      'get_width', 'can_host_surface', 'host_surface',
-                     'release_surface', '_drop_hosted'):
+                     'release_surface', '_drop_hosted', '_adopt_cover',
+                     '_on_lock_resized', '_fit_keypad_to_screen'):
             setattr(self, name, types.MethodType(
                 getattr(ls.LockScreen, name), self))
 
@@ -377,6 +530,38 @@ class TestLockScreenSession:
             assert h.child is content and host.child is None
             assert h._host is None
         assert h.notified == ['visible'] * 3
+
+    def test_ui_moves_into_a_cover_and_comes_back_at_the_end(self):
+        ls = _lock_screen()
+        h = _Harness(ls)
+        content = h._content
+        host = h._make_host()
+        cover = _Host()
+        cover.set_child(_Widget())
+        assert h._adopt_cover(cover) is True
+        assert cover.child is content and host.child is None
+        assert h._host is cover
+        h._on_session_ended(False)
+        assert h.child is content and cover.child is None
+
+    def test_adopt_refuses_content_held_elsewhere(self):
+        ls = _lock_screen()
+        h = _Harness(ls)
+        h.set_child(None)
+        _Host().set_child(h._content)
+        assert h._adopt_cover(_Host()) is False
+        h._content = None
+        assert h._adopt_cover(_Host()) is False
+
+    def test_resize_refits_the_keypad_to_the_new_size(self):
+        ls = _lock_screen()
+        h = _Harness(ls)
+        sizes = []
+        h._apply_keypad_size = sizes.append
+        h._on_lock_resized(1080, 1920)
+        assert sizes == [ls.keypad_key_size(
+            1080 - ls._KEYPAD_SIDE_MARGINS,
+            1920 - ls._COLLAPSED_CLOCK_RESERVE - ls._KEYPAD_HEIGHT_MARGIN)]
 
     def test_refused_lock_falls_back_to_the_overlay(self, monkeypatch):
         ls = _lock_screen()

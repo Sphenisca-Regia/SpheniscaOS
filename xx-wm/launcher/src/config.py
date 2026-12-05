@@ -97,6 +97,10 @@ DEFAULT_CONFIG = {
     'swipe_right_enabled': True,
     # None until migrated from gestures.json swipe_down_top (window init).
     'swipe_down_action': None,
+    # Shade quick tiles, in order (shade_model.py keys); None until seeded
+    # once with the built-in order (migrate_quick_tiles, window init).
+    'quick_tiles': None,
+    'quick_tiles_page_size': 8,
     'preload_gesture_apps': False,
     'default_layout_applied': False,
     'app_labels': {},
@@ -1337,6 +1341,23 @@ class ShellConfig:
             self.save()
 
     @property
+    def quick_tiles(self) -> list[str]:
+        """The shade's tile layout: known keys, each once; anything that
+        is not a list is the default layout."""
+        import shade_model
+        return shade_model.sanitize(self.data.get('quick_tiles'))
+
+    def set_quick_tiles(self, layout) -> None:
+        import shade_model
+        self.data['quick_tiles'] = shade_model.sanitize(layout)
+        self.save()
+
+    @property
+    def quick_tiles_page_size(self) -> int:
+        import shade_model
+        return shade_model.page_size(self.data.get('quick_tiles_page_size'))
+
+    @property
     def preload_gesture_apps(self) -> bool:
         """Opt-in warm-up of swipe-bound apps at session start. Default off:
         preloading is counter to the minimalism directive on weak hardware."""
@@ -1635,6 +1656,23 @@ def install_custom_font(config: 'ShellConfig', path: str,
     if ok:
         apply_custom_font(config, message)
     return ok, message
+
+
+def migrate_quick_tiles(config) -> bool:
+    """Seed ``quick_tiles`` once with the built-in order the shade had
+    before tiles were configurable (tier 1, then tier 2), so an upgraded
+    sheet keeps its tiles where they were. A saved list, even an empty
+    one, is the user's and stays. True when saved."""
+    data = getattr(config, 'data', None)
+    if not isinstance(data, dict) or isinstance(data.get('quick_tiles'), list):
+        return False
+    import shade_model
+    data['quick_tiles'] = shade_model.defaults()
+    try:
+        config.save()
+    except Exception:
+        return False
+    return True
 
 
 def migrate_launcher_prefs(config, gestures) -> bool:

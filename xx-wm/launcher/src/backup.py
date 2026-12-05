@@ -205,6 +205,8 @@ def export_backup(config) -> dict:
         'home_slot_count': config.data.get('home_slot_count'),
         'date_time_mode': config.data.get('date_time_mode', 'date_time'),
         'swipe_down_action': config.data.get('swipe_down_action'),
+        'quick_tiles': config.data.get('quick_tiles'),
+        'quick_tiles_page_size': config.quick_tiles_page_size,
         'keyboard_layout': config.data.get('keyboard_layout', 'us'),
         'night_light_temp': config.data.get('night_light_temp', 2200),
         'night_light_mode': config.data.get('night_light_mode', 'off'),
@@ -309,6 +311,10 @@ def validate_backup(payload: dict) -> tuple[bool, str | None]:
         return False, 'date_time_mode must be off/date_only/date_time'
     if payload.get('swipe_down_action') not in (None,) + SWIPE_DOWN_ACTIONS:
         return False, 'swipe_down_action must be notifications/web_search/disabled'
+    tiles = payload.get('quick_tiles')
+    if tiles is not None and (not isinstance(tiles, list) or not all(
+            isinstance(key, str) for key in tiles)):
+        return False, 'quick_tiles must be a list of tile names or null'
     if payload.get('appearance_mode', 'theme') not in (
             'theme', 'light', 'dark', 'system'):
         return False, 'appearance_mode must be theme/light/dark/system'
@@ -499,6 +505,13 @@ def restore_backup(config, payload: dict) -> bool:
         data['date_time_mode'] = payload['date_time_mode']
     if payload.get('swipe_down_action') is not None:
         data['swipe_down_action'] = payload['swipe_down_action']
+    if isinstance(payload.get('quick_tiles'), list):
+        import shade_model
+        data['quick_tiles'] = shade_model.sanitize(payload['quick_tiles'])
+    if 'quick_tiles_page_size' in payload:
+        import shade_model
+        data['quick_tiles_page_size'] = shade_model.page_size(
+            payload['quick_tiles_page_size'])
     from config import LEGACY_DRAWER_SORTS
     if data.get('drawer_sort') in LEGACY_DRAWER_SORTS:
         data['drawer_sort'] = LEGACY_DRAWER_SORTS[data['drawer_sort']]

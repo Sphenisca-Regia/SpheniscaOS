@@ -745,7 +745,9 @@ class LockScreen(Gtk.Window):
         import session_lock
         self._session = session_lock.SessionLock(
             self._make_host, make_cover=self._make_cover,
-            on_ended=self._on_session_ended)
+            on_ended=self._on_session_ended,
+            adopt_ui=self._adopt_cover,
+            on_ui_resized=self._on_lock_resized)
         if self._session.lock():
             self.notify('visible')
 
@@ -795,6 +797,30 @@ class LockScreen(Gtk.Window):
         fill.add_css_class('lock-root')
         cover.set_child(fill)
         return cover
+
+    def _adopt_cover(self, cover: Gtk.Window) -> bool:
+        """The lock UI's monitor went away while locked: the content moves
+        out of the unmapped host into ``cover``, which becomes the host."""
+        content = getattr(self, '_content', None)
+        if content is None:
+            return False
+        parent = content.get_parent()
+        if parent is not None:
+            old = getattr(self, '_host', None)
+            if parent is old and old is not None:
+                old.set_child(None)
+            elif parent is self:
+                self.set_child(None)
+            else:
+                return False
+        cover.set_child(content)
+        self._host = cover
+        return True
+
+    def _on_lock_resized(self, width: int, height: int) -> None:
+        """The monitor under the lock UI changed size (rotated, or moved
+        to another monitor): the keypad fits the new size."""
+        self._fit_keypad_to_screen(width, height)
 
     def _reclaim_content(self) -> None:
         host, self._host = self._host, None
@@ -1089,15 +1115,17 @@ class LockScreen(Gtk.Window):
     def _on_keypad_alloc(self, _grid: Gtk.Widget, allocation) -> None:
         self._apply_keypad_size(key_size_for_width(allocation.width))
 
-    def _fit_keypad_to_screen(self) -> None:
+    def _fit_keypad_to_screen(self, width: int | None = None,
+                              height: int | None = None) -> None:
         apply = getattr(self, '_apply_keypad_size', None)
         if apply is None:
             return
-        try:
-            width = self.get_width()
-            height = self.get_height()
-        except Exception:
-            return
+        if width is None or height is None:
+            try:
+                width = self.get_width()
+                height = self.get_height()
+            except Exception:
+                return
         if width <= 0 or height <= 0:
             try:
                 monitors = Gdk.Display.get_default().get_monitors()

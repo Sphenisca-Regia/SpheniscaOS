@@ -1108,3 +1108,63 @@ class TestShellWiring:
         assert 'MediaCard' in doc
         assert 'lock screen' in doc.lower()
         assert 'apply_theme' in doc
+
+
+# --- the shade card's player rules (playing/paused only, proxy last) ---------
+
+PROXY = 'org.mpris.MediaPlayer2.playerctld'
+ROOT_PROXY = {'Identity': 'playerctld', 'DesktopEntry': ''}
+
+
+class TestCardPlayerRules:
+    def test_stopped_player_hides_the_card(self, card):
+        hw = card.hw
+        _adopt(hw, VLC, ROOT_VLC, _player_props(status='Stopped'))
+        # Still the media keys' target, but the card stays away.
+        assert hw.watcher.active_snapshot().bus_name == VLC
+        assert card.card.get_visible() is False
+        _changed(hw, VLC, media_controls._PLAYER_IFACE,
+                 {'PlaybackStatus': 'Paused'})
+        assert card.card.get_visible() is True
+
+    def test_timeline_text_follows_the_progress_line(self, card):
+        hw = card.hw
+        _adopt(hw, VLC, ROOT_VLC, _player_props())
+        assert card.card._time.get_visible() is True
+        assert card.card._time.get_text() == '1:00 / 4:00'
+
+    def test_no_timeline_without_length(self, card):
+        hw = card.hw
+        _adopt(hw, VLC, ROOT_VLC, _player_props(length=0))
+        assert card.card._time.get_visible() is False
+
+    def test_real_player_beats_the_proxy(self, hw):
+        _adopt(hw, VLC, ROOT_VLC, _player_props())
+        _adopt(hw, PROXY, ROOT_PROXY, _player_props())
+        assert hw.watcher.active_snapshot().bus_name == VLC
+
+    def test_proxy_alone_still_counts(self, hw):
+        _adopt(hw, PROXY, ROOT_PROXY, _player_props())
+        assert hw.watcher.active_snapshot().bus_name == PROXY
+
+
+def test_media_time_text():
+    from shade_model import media_time_text, media_timeline_text
+    assert media_time_text(0) == '0:00'
+    assert media_time_text(65.9) == '1:05'
+    assert media_time_text(3725) == '1:02:05'
+    assert media_time_text(None) == '0:00'
+    assert media_timeline_text(60_000_000, 240_000_000) == '1:00 / 4:00'
+    assert media_timeline_text(None, 240_000_000) == ''
+    assert media_timeline_text(10, 0) == ''
+    # A position past the end (a late poll) reads as the end.
+    assert media_timeline_text(300_000_000, 240_000_000) == '4:00 / 4:00'
+
+
+def test_card_show_and_proxy_rules():
+    from shade_model import is_proxy_player, media_card_shows
+    assert media_card_shows('Playing') and media_card_shows('Paused')
+    assert not media_card_shows('Stopped') and not media_card_shows('')
+    assert is_proxy_player('org.mpris.MediaPlayer2.playerctld')
+    assert is_proxy_player('x', 'playerctld')
+    assert not is_proxy_player('org.mpris.MediaPlayer2.vlc', 'vlc')
