@@ -529,6 +529,14 @@ WoodenWillis's seL4 notes via the survey, section 4).
   log, and switch to 921,600 when the output turns to garbage after
   `printk: console [ttySAC0] enabled` (*decision*). The DT's
   `samsung,dbg-uart-baud = <115200>` does not reflect the real rate (*sourced*).
+- **The owner's adapter cannot carry fastboot.** It is a CP2102N USB-Cereal variant
+  whose USB-C pass-through port carries power only, no USB data (*reported*, owner,
+  2026-12-05). So fastboot and the serial console never share a cable: send the
+  image with `fastboot boot` over a direct USB-C cable, then move the phone onto the
+  adapter while the kernel starts. The earliest lines (bootloader, earlycon) are lost
+  in the move; the kernel log from the console takeover on is what the adapter shows,
+  and ramoops (7.5) covers the rest. The USB gadget link (4.2) is not available
+  through this adapter either.
 
 **The SBU pair carries either the UART or DisplayPort AUX, never both in one boot.**
 That is the boot profile (`config.sh`), compiled into the DTB's `/chosen/bootargs`, so
