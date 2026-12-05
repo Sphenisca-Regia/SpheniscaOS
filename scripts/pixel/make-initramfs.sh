@@ -10,8 +10,13 @@
 # Optional environment:
 #   EXTRA_PACKAGES   more Debian packages to unpack (space separated)
 #   FIRMWARE_DIR     a local copy of the phone's /vendor/firmware ...
-#   FIRMWARE_FILES   ... and the file globs from it to include. Firmware is
-#                    Google's: it stays in the work area, never in git.
+#   FIRMWARE_FILES   ... and what to take from it, space separated. Each
+#                    entry is GLOB (copied to /lib/firmware/) or FILE:PATH
+#                    (copied to /lib/firmware/PATH). On mainline the Mali
+#                    CSF firmware is expected and added for you:
+#                    $MALI_CSF_FW_SRC:$MALI_CSF_FW_PATH (config.sh), the
+#                    path Panthor requests. Firmware is Google's: it stays
+#                    in the work area, never in git.
 #
 # Output: $XXOS_PIXEL_WORK/out/<device>/<track>/initramfs.cpio.lz4
 set -eu
@@ -119,12 +124,39 @@ mainline)
 esac
 
 # --- Firmware (local only) ----------------------------------------------------
+# The kernel looks in /lib/firmware (not /usr/lib/firmware), so link it.
+mkdir -p "$stage/usr/lib/firmware"
+ln -sfn /usr/lib/firmware "$stage/lib/firmware"
+fw_files=${FIRMWARE_FILES:-}
+if [ "$track" = mainline ]; then
+    # Panthor is built in and loads its firmware as it probes, from the
+    # initramfs. Without it the GPU stays off; the display does not need it.
+    fw_files="$MALI_CSF_FW_SRC:$MALI_CSF_FW_PATH $fw_files"
+    [ -n "${FIRMWARE_DIR:-}" ] ||
+        echo "warning: no FIRMWARE_DIR; Panthor will not find $MALI_CSF_FW_PATH (GPU off)" >&2
+fi
 if [ -n "${FIRMWARE_DIR:-}" ]; then
-    mkdir -p "$stage/usr/lib/firmware"
-    for glob in ${FIRMWARE_FILES:-}; do
-        for f in "$FIRMWARE_DIR"/$glob; do
-            [ -e "$f" ] && cp -a "$f" "$stage/usr/lib/firmware/"
+    [ -d "$FIRMWARE_DIR" ] || die "FIRMWARE_DIR $FIRMWARE_DIR is not a directory"
+    for entry in $fw_files; do
+        case $entry in
+        *:*) src=${entry%%:*} dest=${entry#*:} ;;
+        *) src=$entry dest= ;;
+        esac
+        n=0
+        for f in "$FIRMWARE_DIR"/$src; do
+            [ -f "$f" ] || continue
+            n=$((n + 1))
+            if [ -n "$dest" ]; then
+                [ "$n" = 1 ] || die "firmware entry $entry matches more than one file"
+                mkdir -p "$(dirname "$stage/usr/lib/firmware/$dest")"
+                cp "$f" "$stage/usr/lib/firmware/$dest"
+                echo "firmware: $(basename "$f") -> /lib/firmware/$dest"
+            else
+                cp "$f" "$stage/usr/lib/firmware/"
+                echo "firmware: $(basename "$f")"
+            fi
         done
+        [ "$n" -gt 0 ] || echo "warning: firmware $src not in $FIRMWARE_DIR" >&2
     done
 fi
 
@@ -154,4 +186,4 @@ img=$out/initramfs.cpio.lz4
 size=$(wc -c <"$img")
 echo "initramfs: $img ($((size / 1024)) KiB)"
 [ "$size" -lt $((48 * 1024 * 1024)) ] ||
-    echo "warning: over 48 MiB; vendor_boot is 64 MiB including the DTB" >&2
+    echo "warning: over 48 MiB; vendor_boot is 64 MiB including the DTB, and a RAM boot wants the whole payload small (make-boot-images.sh)" >&2
