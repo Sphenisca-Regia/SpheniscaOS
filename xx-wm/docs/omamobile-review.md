@@ -27,9 +27,9 @@ The rules this review keeps:
 | 1 | Display power | Confirm each mode change; retry a refused one; fall back cleanly | S | Done (de31c348) |
 | 2 | Lock across output changes | Move the lock UI when its monitor goes; refit on resize | S | Done (85d28a30) |
 | 3 | Power baselines | A repeatable floor measurement with its conditions | S | Done (9db83280) |
-| 4 | Install and update UX | Battery gate on every update path | S | Done (this branch) |
+| 4 | Install and update UX | Battery gate on every update path | S | Done (3646bfc0) |
 | 5 | Autorotate and sensors | A rotation policy with lock, hold-while-locked, sensor release | L | Proposed |
-| 6 | First boot | Full, searchable time-zone list | S | Proposed |
+| 6 | First boot | Full, searchable time-zone list | S | Done (this branch) |
 | 7 | Notifications | History that survives a shell restart | M | Proposed |
 | 8 | Calls and SMS | Re-read the cell after registration changes | S | Proposed |
 | 9 | Touch and gestures | Audit against 44 px targets and 8 px spacing | M | Proposed |
@@ -195,10 +195,17 @@ fingerprint.
 part-way through. It skips the PIN step when one is set, and has a theme
 step and a tour. Its time-zone step offers 12 fixed zones (`_TIMEZONES`).
 
-**Adopt:** list every zone in `/usr/share/zoneinfo` (through `zone1970.tab`
-or `tzdata.zi`) behind a search entry, with the 12 as the first rows.
-Fingerprint enrolment belongs in the wizard only on phones whose reader
-works under fprintd. **Cost: S.**
+**Adopt:** list every zone in `/usr/share/zoneinfo` behind a search entry,
+with the 12 as the first rows. Fingerprint enrolment belongs in the wizard
+only on phones whose reader works under fprintd. **Cost: S.**
+
+**Done:** `all_timezones()` reads `zone.tab` (one zone per country, so
+Paris and Oslo are there) and `iso3166.tab` for country names. The step
+lists the system zone, the 12, then the rest alphabetically. A search entry
+filters by city or country ("new york", "germany") and moves the selection
+to the first match. When nothing matches, the status line names the zone
+Done will keep. Unreadable tables leave the 12. Fingerprint enrolment is
+still open.
 
 ## 7. Notifications
 

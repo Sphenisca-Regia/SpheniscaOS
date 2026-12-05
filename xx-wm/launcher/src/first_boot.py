@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 
 import gi
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 _LAYER_SHELL = False
 try:
@@ -269,11 +269,65 @@ def system_timezone(localtime: str = '/etc/localtime',
         return None
 
 
-def timezone_choices(current: str | None) -> list[str]:
-    """The system zone first and preselected, then the common zones."""
-    if not current:
-        return list(_TIMEZONES)
-    return [current] + [tz for tz in _TIMEZONES if tz != current]
+_ZONEINFO = '/usr/share/zoneinfo'
+
+
+def all_timezones(zoneinfo: str = _ZONEINFO) -> dict[str, str]:
+    """Every zone tzdata lists in zone.tab, mapped to its country's name
+    so the search can find "Germany" as well as "Berlin". Empty when the
+    tables cannot be read; the wizard then offers the common zones only."""
+    countries: dict[str, str] = {}
+    try:
+        with open(os.path.join(zoneinfo, 'iso3166.tab'),
+                  encoding='utf-8') as fh:
+            for line in fh:
+                if line.startswith('#'):
+                    continue
+                code, _tab, name = line.rstrip('\n').partition('\t')
+                if code and name:
+                    countries[code] = name
+    except OSError:
+        pass  # zones without country names still search by city
+    zones: dict[str, str] = {}
+    try:
+        with open(os.path.join(zoneinfo, 'zone.tab'), encoding='utf-8') as fh:
+            for line in fh:
+                if line.startswith('#'):
+                    continue
+                fields = line.rstrip('\n').split('\t')
+                if len(fields) >= 3 and fields[2]:
+                    zones[fields[2]] = countries.get(fields[0], '')
+    except OSError:
+        return {}
+    if zones:
+        zones.setdefault('UTC', '')
+    return zones
+
+
+def timezone_choices(current: str | None,
+                     zones: Iterable[str] = ()) -> list[str]:
+    """The system zone first and preselected, then the common zones, then
+    every other zone in ``zones`` alphabetically."""
+    head = [current] if current else []
+    head += [tz for tz in _TIMEZONES if tz != current]
+    seen = set(head)
+    return head + sorted(tz for tz in zones if tz not in seen)
+
+
+def timezone_matches(zone: str, query: str, country: str = '') -> bool:
+    """True when every word of ``query`` appears in the zone's name (with
+    underscores read as spaces) or its country, ignoring case."""
+    haystack = f"{zone.replace('_', ' ')} {country}".casefold()
+    return all(word in haystack for word in query.casefold().split())
+
+
+def first_timezone_match(choices: list[str], query: str,
+                         countries: dict[str, str]) -> int | None:
+    """Index of the first choice the query matches, or None."""
+    for index, zone in enumerate(choices):
+        if timezone_matches(zone, query, countries.get(zone, '')):
+            return index
+    return None
 
 
 _TIMEDATE1 = 'org.freedesktop.timedate1'
@@ -968,11 +1022,33 @@ class FirstBootWizard(Gtk.Window):
         self._tz_list.add_css_class('tz-list')
         self._tz_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self._system_tz = system_timezone()
-        self._tz_choices = timezone_choices(self._system_tz)
+        # The system zone and the common ones lead; the search reaches the
+        # rest of tzdata (by city or country) without a long scroll.
+        self._tz_countries = all_timezones()
+        self._tz_choices = timezone_choices(self._system_tz,
+                                            self._tz_countries)
+        self._tz_query = ''
         for tz in self._tz_choices:
             label = Gtk.Label(label=tz, xalign=0)
             self._tz_list.append(label)
         self._tz_list.select_row(self._tz_list.get_row_at_index(0))
+        self._tz_list.set_filter_func(self._tz_row_visible)
+
+        search = Gtk.SearchEntry()
+        search.set_placeholder_text('Search city or country')
+        search.set_hexpand(True)
+        search.connect('search-changed', self._on_tz_search)
+        from osk import attach, set_layer_keyboard, set_visible
+
+        def _tz_show(*_a: object) -> None:
+            set_layer_keyboard(self, True)
+            set_visible(True)
+
+        def _tz_hide(*_a: object) -> None:
+            set_layer_keyboard(self, False)
+            set_visible(False)
+
+        attach(search, on_show=_tz_show, on_hide=_tz_hide)
 
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -990,10 +1066,35 @@ class FirstBootWizard(Gtk.Window):
         finish_btn.connect('clicked', self._on_finish)
 
         page.append(self._title_block('Timezone'))
+        page.append(search)
         page.append(scroller)
         page.append(self._tz_status)
         page.append(finish_btn)
         return page
+
+    def _tz_row_visible(self, row: Gtk.ListBoxRow) -> bool:
+        zone = self._tz_choices[row.get_index()]
+        return timezone_matches(zone, self._tz_query,
+                                self._tz_countries.get(zone, ''))
+
+    def _on_tz_search(self, entry: Gtk.SearchEntry) -> None:
+        """Filter the zones and move the selection to the first match. With
+        no match the selection stays put, and the status line names it."""
+        self._tz_query = entry.get_text()
+        self._tz_list.invalidate_filter()
+        selected = self._tz_list.get_selected_row()
+        if selected is not None and self._tz_row_visible(selected):
+            self._tz_status.set_text('')
+            return
+        index = first_timezone_match(self._tz_choices, self._tz_query,
+                                     self._tz_countries)
+        if index is None:
+            row = selected.get_index() if selected is not None else 0
+            self._tz_status.set_text(
+                'No time zone matches. Done keeps %s' % self._tz_choices[row])
+            return
+        self._tz_status.set_text('')
+        self._tz_list.select_row(self._tz_list.get_row_at_index(index))
 
     # ------------------------------------------------------------------
     # Walkthrough (Workstream 18) — gesture tour + info pages

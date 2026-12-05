@@ -54,7 +54,6 @@ None of it has run on hardware yet.
      `test_telephony_modem_io.py` when they run back to back; snapshot runs still
      subscribe to logind on the host's system bus.
    - One toplevel manager shared by the window, standby and usage tracking.
-   - First boot: a searchable time-zone list.
 3. **M3 onwards** need the Pixel; see the design document.
 
 ## Ground rules
@@ -134,3 +133,4 @@ Landed in code with headless tests only; each needs a device to confirm.
   - Record a screen-off floor on battery over Wi-Fi on each of the FLX1s, the Librem 5 and the Pixel, with the modem on and with it off.
   - Add the rows to the table.
 - [ ] **Update power gate**: on battery below 30%, "Update now" with the owner script says "Update cancelled: …" and starts nothing; on the charger it runs.
+- [ ] **Time-zone search**: in first boot, type "germany" on the on-screen keyboard; Europe/Berlin is selected, and Done sets it (`timedatectl` shows it). A query with no match says which zone Done keeps.
