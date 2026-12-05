@@ -75,6 +75,7 @@ install_data(
     'src/first_boot.py',
     'src/focus_mode.py',
     'src/font_theme.py',
+    'src/fprint_client.py',
     'src/gesture_bindings.py',
     'src/gesture_config.py',
     'src/helper_client.py',
