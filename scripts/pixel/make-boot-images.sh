@@ -48,18 +48,21 @@ rm -rf "$img"
 mkdir -p "$img/slot-b"
 
 # mkbootimg: the host's, else the copy in tools/aosp or a downstream tree.
+# Not "python3 -I": isolated mode leaves the script's own directory off
+# sys.path, and AOSP's mkbootimg.py imports its gki package from there.
+# -E -s still ignore PYTHON* variables and the user's site-packages.
 MKBOOTIMG=${MKBOOTIMG:-$(command -v mkbootimg || true)}
 for f in "$XXOS_PIXEL_WORK/tools/aosp/mkbootimg/mkbootimg.py" \
     "$XXOS_PIXEL_WORK/src/grapheneos/tools/mkbootimg/mkbootimg.py" \
     "$XXOS_PIXEL_WORK/src/aosp/tools/mkbootimg/mkbootimg.py"; do
     [ -n "$MKBOOTIMG" ] && break
-    [ -f "$f" ] && MKBOOTIMG="python3 -I $f"
+    [ -f "$f" ] && MKBOOTIMG="python3 -E -s $f"
 done
 [ -n "$MKBOOTIMG" ] || die "no mkbootimg (android-tools, or fetch tools/aosp/mkbootimg)"
 MKDTBOIMG=${MKDTBOIMG:-$XXOS_PIXEL_WORK/tools/aosp/libufdt/utils/src/mkdtboimg.py}
 
 mkboot() { # mkbootimg with the shared arguments
-    # shellcheck disable=SC2086 # MKBOOTIMG may be "python3 -I path"
+    # shellcheck disable=SC2086 # MKBOOTIMG may be "python3 -E -s path"
     $MKBOOTIMG --header_version 4 "$@"
 }
 
