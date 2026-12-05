@@ -48,3 +48,24 @@ answers nothing but `hello` (see `docs/config.md`).
 Host state lives in `~/.config/xxdb/` (`key.pem`, `cert.pem`,
 `phones.json` with the pinned phone fingerprints; all 0600). Discovery
 uses `avahi-browse` when available and falls back to known hosts.
+
+## `power_baseline.py` — battery-current baselines
+
+Runs on the phone (stdlib Python, reads sysfs only). It takes twelve
+readings of the fuel gauge five seconds apart and reports their median,
+along with what changes the number: battery or cable, the screen (DPMS
+and backlight), the radios' rfkill state and the gauge's wear.
+
+```bash
+./tools/xxdb push 192.168.1.20 tools/power_baseline.py power_baseline.py
+# On the phone: start it, unplug, press the power key, wait.
+python3 power_baseline.py sample --label "screen off, idle" \
+    --delay 60 --out floor.json
+python3 power_baseline.py compare before.json after.json
+python3 power_baseline.py row floor.json
+```
+
+A run taken on the cable is flagged: the charger feeds the phone, so the
+battery current is not its draw. Use Wi-Fi (xxdb or ssh over Wi-Fi), not
+USB networking. See [`docs/power-baselines.md`](../docs/power-baselines.md)
+for the method and the recorded floors.
