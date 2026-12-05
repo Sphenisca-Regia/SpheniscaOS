@@ -98,6 +98,9 @@ toolroot_run() {
     # resolv.conf: the namespace shares the host's network.
     rm -f "$TOOLROOT/etc/resolv.conf"
     cat /etc/resolv.conf >"$TOOLROOT/etc/resolv.conf"
+    # chroot lives in /usr/sbin, which a Debian non-login PATH (ssh host
+    # 'cmd') leaves out.
+    PATH=$PATH:/usr/sbin:/sbin \
     unshare --map-auto --map-root-user --mount --pid --fork --kill-child -- \
         sh -c 'set -e
             r=$1 w=$2 s=$3 m=$4
