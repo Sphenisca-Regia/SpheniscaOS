@@ -51,8 +51,10 @@ case $track in
 grapheneos | aosp)
     dist=$out/dist
     kernel=$dist/Image.lz4
-    # No cgroup_disable=memory (stock vendor_boot has it; systemd wants
-    # the memory controller). DP notifications on, firmware where we put it.
+    # DP notifications on; swiotlb as the stock vendor_boot sets it. The
+    # stock caiman command line (CP1A.260505.005) does not disable the
+    # memory cgroup, which systemd needs; neither do we. Firmware is found
+    # in /lib/firmware, the kernel's default path.
     cmdline="$cmdline exynos_drm.dp_enabled=1 swiotlb=noforce"
     for f in "$kernel" "$dist/vendor_kernel_boot.img" "$dist/dtbo.img"; do
         [ -f "$f" ] || die "missing $f; run build-kernel.sh $track"
