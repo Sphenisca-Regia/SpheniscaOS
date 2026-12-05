@@ -15,6 +15,9 @@
 #                                  (nc 172.16.42.1 5555 < root.img), boot it
 #   xxos.root=PARTLABEL=userdata   mount that partition read-write, boot it
 #
+# xxos.reset=bootloader (default) sets the PMIC reboot-mode cell so that any
+# reset comes back to fastboot; xxos.reset=keep leaves it alone.
+#
 # On the host: the phone is 172.16.42.1 (DHCP hands out .2); a shell is on
 # /dev/ttyACM0 and on telnet 172.16.42.1.
 /bin/busybox mkdir -p /bin /sbin /usr/bin /usr/sbin /proc /sys /dev /run /tmp /mnt
@@ -55,6 +58,46 @@ arg() { # arg NAME DEFAULT: value of NAME= on the kernel command line
     done
     echo "$2"
 }
+
+# --- 0. Make a reset land in fastboot. -------------------------------------
+# The bootloader reads the boot mode from a 4-byte cell at offset 0 of the
+# MAX77779 PMIC's battery-backed scratch area; the mainline tree describes it
+# (zumapro-pixel-common.dtsi: the nvmem-reboot-mode node with
+# mode-bootloader = <0x800000fc> on nvmem_reboot_mode, reg <0x0 0x4> of the
+# "maxim,max77779-nvmem" node) and drivers/nvmem/max77779-nvmem.c exposes it
+# read-write. Writing the "bootloader" value now, as `reboot bootloader`
+# would, makes a watchdog reset or a hang-and-reset come back to fastboot
+# instead of retrying our boot. The PMU's SYSIP_DAT0 boot-mode register
+# (zumapro.dtsi syscon-reboot-mode) is not touched: no /dev/mem.
+# xxos.reset=keep leaves the cell alone.
+reset_mode_done=
+set_reset_mode() { # set_reset_mode WAIT_SECONDS
+    [ "$(arg xxos.reset bootloader)" = bootloader ] || { reset_mode_done=1; return 0; }
+    i=0
+    while :; do
+        for d in /sys/bus/nvmem/devices/*; do
+            [ -f "$d/nvmem" ] || continue
+            if grep -qs 'maxim,max77779-nvmem' "$d/of_node/compatible" ||
+                case ${d##*/} in *max77779*) true ;; *) false ;; esac; then
+                # 0x800000fc, little endian
+                if printf '\374\000\000\200' |
+                    dd of="$d/nvmem" bs=4 count=1 conv=notrunc 2>/dev/null &&
+                    [ "$(dd if="$d/nvmem" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' ')" = fc000080 ]; then
+                    log "reboot mode set to bootloader in ${d##*/}: a reset lands in fastboot"
+                else
+                    log "could not set the reboot mode in ${d##*/}"
+                fi
+                reset_mode_done=1
+                return 0
+            fi
+        done
+        [ "$i" -ge "$1" ] && break
+        sleep 1
+        i=$((i + 1))
+    done
+    return 1
+}
+set_reset_mode 5 || log "no MAX77779 nvmem yet; retrying after the modules"
 
 # --- 1. Keep every disk read-only unless it is the requested root. -------
 root=$(arg xxos.root ram)
@@ -125,6 +168,8 @@ if [ -f "/usr/lib/modules/$kver/modules.dep" ]; then
     log "mainline modules coldplugged"
 fi
 [ -x /sbin/mdev ] && mdev -s
+[ -n "$reset_mode_done" ] || set_reset_mode 5 ||
+    log "no MAX77779 nvmem: a reset retries this boot"
 
 # --- 4. Watchdog. ---------------------------------------------------------
 # Pet every watchdog there is. Mainline's driver starts both Tensor G4
