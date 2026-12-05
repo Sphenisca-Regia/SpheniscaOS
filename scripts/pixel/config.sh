@@ -121,8 +121,11 @@ MAINLINE_DEFCONFIG=zumapro_defconfig
 # bootloader needs. build-kernel.sh copies it into MAINLINE_DTS_DIR.
 MAINLINE_DTS_DIR=arch/arm64/boot/dts/exynos/google
 MAINLINE_DTB=exynos/google/xxos-zumapro-$DEVICE.dtb
-# The kernel patches build-kernel.sh applies (scripts/pixel/kernel-patches/).
-MAINLINE_PATCHES="0001-arm64-boot-with-a-built-in-device-tree.patch"
+# The kernel patches build-kernel.sh applies (scripts/pixel/kernel-patches/),
+# in order: 0001 the built-in device tree for RAM boots; 0002 keeps three
+# clock gates open that a sibling board hung without (drop it to undo).
+MAINLINE_PATCHES="0001-arm64-boot-with-a-built-in-device-tree.patch
+    0002-clk-samsung-zuma-keep-gpio-and-usi-bus-gates-open.patch"
 
 # Reference pin, not fetched by default: the caiman DisplayPort branch, head
 # of 2026-09-17 (read 2026-12-05). Its DT change is also in the main tree

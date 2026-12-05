@@ -1,0 +1,85 @@
+Subject: [PATCH] clk: samsung: zuma: keep the PERIC0 GPIO and HSI0 USI2/3 gates open
+
+SPDX-License-Identifier: GPL-2.0-only
+
+Written for xx-os (scripts/pixel/kernel-patches/), not taken from another
+tree: it applies an idea reported by another Tensor G4 port (two hangs
+fixed by keeping clock gates open), reimplemented here.
+
+1. The PERIC0 pin controller's bus clock. pinctrl-samsung enables and
+   disables its pclk around every register access, so the gate opens and
+   closes all the time; CLK_IGNORE_UNUSED only spares it at late init. A
+   Pixel 9a port reported the SoC hanging minutes into modem or GNSS use
+   until this gate was kept on. Mark it CLK_IS_CRITICAL.
+
+2. The HSI0 USI2 and USI3 blocks (SPI at 0x111d0000 and 0x111e0000; touch
+   sits on USI2 on the Pixel 9a). The same port reported that a USI
+   register access made in the first microseconds after the gates open
+   never returns, and the USI driver makes one at every noirq resume: the
+   phone did not wake. Mark both USI clocks and the HSI0 CMU pclk (which
+   this tree gives the USIs as their bus clock) CLK_IS_CRITICAL.
+
+Cost: a few gates stay open; nothing else changes. Revert by dropping the
+patch from MAINLINE_PATCHES in scripts/pixel/config.sh.
+
+Applies to Trijal08/kernel-mainline zumapro-google-caimito at
+9b8a7eeda5a20fb6fff389154d9e9783ac310b26.
+---
+--- a/drivers/clk/samsung/clk-zuma.c
++++ b/drivers/clk/samsung/clk-zuma.c
+@@ -2083,11 +2083,14 @@
+ };
+ 
+ static const struct samsung_gate_clock hsi0_gate_clks[] __initconst = {
+-	/* TODO: should have a driver for this */
++	/*
++	 * TODO: should have a driver for this.
++	 * Also the bus clock of the USI2 and USI3 blocks: kept on, see below.
++	 */
+ 	GATE(CLK_GOUT_HSI0_PCLK,
+ 	     "gout_hsi0_hsi0_pclk", "mout_hsi0_bus",
+ 	     CLK_CON_GAT_CLK_BLK_HSI0_UID_HSI0_CMU_HSI0_IPCLKPORT_PCLK,
+-	     21, CLK_IGNORE_UNUSED, 0),
++	     21, CLK_IS_CRITICAL, 0),
+ 	GATE(CLK_GOUT_HSI0_USB31DRD_I_USB31DRD_SUSPEND_CLK_26,
+ 	     "gout_hsi0_usb31drd_i_usb31drd_suspend_clk_26",
+ 	     "mout_hsi0_usb20_ref",
+@@ -2253,14 +2256,19 @@
+ 	     "gout_hsi0_clk_hsi0_usi1_usi_clk", "dout_hsi0_usi1",
+ 	     CLK_CON_GAT_GATE_CLK_HSI0_USI1,
+ 	     21, CLK_SET_RATE_PARENT, 0),
++	/*
++	 * A USI2 or USI3 register access made just after these gates open
++	 * can stall the bus for good, and the USI driver makes one at every
++	 * resume. Never close them.
++	 */
+ 	GATE(CLK_GOUT_HSI0_CLK_HSI0_USI2_USI_CLK,
+ 	     "gout_hsi0_clk_hsi0_usi2_usi_clk", "dout_hsi0_usi2",
+ 	     CLK_CON_GAT_GATE_CLK_HSI0_USI2,
+-	     21, CLK_SET_RATE_PARENT, 0),
++	     21, CLK_SET_RATE_PARENT | CLK_IS_CRITICAL, 0),
+ 	GATE(CLK_GOUT_HSI0_CLK_HSI0_USI3_USI_CLK,
+ 	     "gout_hsi0_clk_hsi0_usi3_usi_clk", "dout_hsi0_usi3",
+ 	     CLK_CON_GAT_GATE_CLK_HSI0_USI3,
+-	     21, CLK_SET_RATE_PARENT, 0),
++	     21, CLK_SET_RATE_PARENT | CLK_IS_CRITICAL, 0),
+ };
+ 
+ static const struct samsung_fixed_rate_clock hsi0_fixed_clks[] __initconst = {
+@@ -3547,10 +3555,15 @@
+ 	     "gout_peric0_gpc_peric0_pclk", "mout_peric0_bus_user",
+ 	     CLK_CON_GAT_GOUT_BLK_PERIC0_UID_GPC_PERIC0_IPCLKPORT_PCLK,
+ 	     21, 0, 0),
++	/*
++	 * The pin controller switches this gate around every register access.
++	 * Keep it open: gating it while GPIO interrupts are live hung the SoC
++	 * under modem load on a sibling board.
++	 */
+ 	GATE(CLK_GOUT_PERIC0_GPIO_PERIC0_PCLK,
+ 	     "gout_peric0_gpio_peric0_pclk", "mout_peric0_bus_user",
+ 	     CLK_CON_GAT_GOUT_BLK_PERIC0_UID_GPIO_PERIC0_IPCLKPORT_PCLK,
+-	     21, CLK_IGNORE_UNUSED, 0),
++	     21, CLK_IS_CRITICAL, 0),
+ 	/* Disabling this clock makes the system hang. Mark the clock as critical. */
+ 	GATE(CLK_GOUT_PERIC0_LHM_AXI_P_PERIC0_I_CLK,
+ 	     "gout_peric0_lhm_axi_p_peric0_i_clk", "mout_peric0_bus_user",
