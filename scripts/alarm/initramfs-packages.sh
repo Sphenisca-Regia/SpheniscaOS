@@ -79,7 +79,8 @@ fetch() {
 }
 
 # --- The set, unpacked whole ------------------------------------------------------
-pkgs=$(awk -F'\t' '$1 == "initramfs" { print $2 }' "$HERE/packages.tsv")
+# The set as it was when the snapshot was taken (its copy of packages.tsv).
+pkgs=$(awk -F'\t' '$1 == "initramfs" { print $2 }' "$S/packages.tsv")
 for p in $pkgs ${EXTRA_PACKAGES:-}; do
     f=$(fetch "$p")
     # glibc's programs (ldconfig, iconv, memusagestat, ...) are Debian's

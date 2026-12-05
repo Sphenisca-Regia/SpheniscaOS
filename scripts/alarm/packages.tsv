@@ -84,7 +84,7 @@ image	sqlite	sqlite3	sqlite3 CLI used by apps
 image	networkmanager	network-manager	Wi-Fi and mobile data (nmcli)
 image	wpa_supplicant	wpasupplicant	Wi-Fi backend
 image	nftables	nftables	firewall (XX-WM settings)
-image	iptables-nft	iptables	pins the iptables provider to the nftables backend
+image	iptables	iptables	nftables backend (Arch's iptables replaces iptables-nft)
 image	avahi	avahi-daemon	discovery (share)
 image	bluez	bluez	Bluetooth
 image	bluez-utils	bluez	bluetoothctl
