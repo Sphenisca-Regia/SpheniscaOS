@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * xx-os device tree for the Pixel 9 (tokay): the mainline board tree plus
+ * what Google's bootloader needs (xxos-zumapro-abl.dtsi). Board id 0x60a06,
+ * matched by the dtbo entry make-boot-images.sh builds, not by this file.
+ */
+
+/* Native panel mode, the size of the bootloader splash. */
+#define XXOS_PANEL_W 1080
+#define XXOS_PANEL_H 2424
+
+#include "zumapro-tokay.dts"
+#include "xxos-zumapro-abl.dtsi"

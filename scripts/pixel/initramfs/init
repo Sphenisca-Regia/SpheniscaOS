@@ -1,7 +1,9 @@
 #!/bin/busybox sh
 # SPDX-License-Identifier: MPL-2.0
 # shellcheck shell=sh
-# xx-os bring-up init for the Pixel 9 (tokay). PID 1 of the first boots.
+# xx-os bring-up init for the Pixel 9 Pro (caiman) and Pixel 9 (tokay).
+# PID 1 of the first boots. make-boot-images.sh puts xxos.device=<codename>
+# on the command line.
 #
 # Brings up a USB gadget (ACM serial + NCM network) as the debug channel,
 # loads modules in Android's order, keeps every block device read-only,
@@ -12,6 +14,9 @@
 #   xxos.root=usb                  receive an ext4 image over NCM into RAM
 #                                  (nc 172.16.42.1 5555 < root.img), boot it
 #   xxos.root=PARTLABEL=userdata   mount that partition read-write, boot it
+#
+# xxos.reset=bootloader (default) sets the PMIC reboot-mode cell so that any
+# reset comes back to fastboot; xxos.reset=keep leaves it alone.
 #
 # On the host: the phone is 172.16.42.1 (DHCP hands out .2); a shell is on
 # /dev/ttyACM0 and on telnet 172.16.42.1.
@@ -54,8 +59,49 @@ arg() { # arg NAME DEFAULT: value of NAME= on the kernel command line
     echo "$2"
 }
 
+# --- 0. Make a reset land in fastboot. -------------------------------------
+# The bootloader reads the boot mode from a 4-byte cell at offset 0 of the
+# MAX77779 PMIC's battery-backed scratch area; the mainline tree describes it
+# (zumapro-pixel-common.dtsi: the nvmem-reboot-mode node with
+# mode-bootloader = <0x800000fc> on nvmem_reboot_mode, reg <0x0 0x4> of the
+# "maxim,max77779-nvmem" node) and drivers/nvmem/max77779-nvmem.c exposes it
+# read-write. Writing the "bootloader" value now, as `reboot bootloader`
+# would, makes a watchdog reset or a hang-and-reset come back to fastboot
+# instead of retrying our boot. The PMU's SYSIP_DAT0 boot-mode register
+# (zumapro.dtsi syscon-reboot-mode) is not touched: no /dev/mem.
+# xxos.reset=keep leaves the cell alone.
+reset_mode_done=
+set_reset_mode() { # set_reset_mode WAIT_SECONDS
+    [ "$(arg xxos.reset bootloader)" = bootloader ] || { reset_mode_done=1; return 0; }
+    i=0
+    while :; do
+        for d in /sys/bus/nvmem/devices/*; do
+            [ -f "$d/nvmem" ] || continue
+            if grep -qs 'maxim,max77779-nvmem' "$d/of_node/compatible" ||
+                case ${d##*/} in *max77779*) true ;; *) false ;; esac; then
+                # 0x800000fc, little endian
+                if printf '\374\000\000\200' |
+                    dd of="$d/nvmem" bs=4 count=1 conv=notrunc 2>/dev/null &&
+                    [ "$(dd if="$d/nvmem" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' ')" = fc000080 ]; then
+                    log "reboot mode set to bootloader in ${d##*/}: a reset lands in fastboot"
+                else
+                    log "could not set the reboot mode in ${d##*/}"
+                fi
+                reset_mode_done=1
+                return 0
+            fi
+        done
+        [ "$i" -ge "$1" ] && break
+        sleep 1
+        i=$((i + 1))
+    done
+    return 1
+}
+set_reset_mode 5 || log "no MAX77779 nvmem yet; retrying after the modules"
+
 # --- 1. Keep every disk read-only unless it is the requested root. -------
 root=$(arg xxos.root ram)
+device=$(arg xxos.device pixel)
 guard_disks() {
     for b in /sys/class/block/*; do
         name=${b##*/}
@@ -79,7 +125,7 @@ for f in model compatible; do
 done
 ls /proc/device-tree/reserved-memory >"$ev/dt-reserved-memory" 2>/dev/null || true
 ls /proc/device-tree/chosen >"$ev/dt-chosen" 2>/dev/null || true
-cp -r /sys/fs/pstore "$ev/pstore" 2>/dev/null || true
+cp -R /sys/fs/pstore "$ev/pstore" 2>/dev/null || true
 log "evidence in $ev"
 
 # --- 3. Kernel modules. ---------------------------------------------------
@@ -122,15 +168,23 @@ if [ -f "/usr/lib/modules/$kver/modules.dep" ]; then
     log "mainline modules coldplugged"
 fi
 [ -x /sbin/mdev ] && mdev -s
+[ -n "$reset_mode_done" ] || set_reset_mode 5 ||
+    log "no MAX77779 nvmem: a reset retries this boot"
 
 # --- 4. Watchdog. ---------------------------------------------------------
-# If the bootloader or a driver left a watchdog running (stock Android runs
-# gs_watchdogd for this), keep petting it; otherwise leave it stopped.
+# Pet every watchdog there is. Mainline's driver starts both Tensor G4
+# cluster watchdogs at probe and the kernel pets them only until someone
+# opens the device; sysfs "state" reads "inactive" for such a watchdog, so
+# it cannot tell us which ones run. Stock Android pets them from
+# gs_watchdogd; a Pixel 8a port reports resets until something did.
+# Opening a stopped watchdog starts it, which is fine: busybox keeps
+# petting it (every 5 s, timeout 30 s) for as long as the phone is up.
 for w in /sys/class/watchdog/watchdog*; do
-    [ -e "$w/state" ] || continue
-    if [ "$(cat "$w/state")" = active ]; then
-        watchdog -t 5 "/dev/${w##*/}"
-        log "petting active ${w##*/}"
+    [ -c "/dev/${w##*/}" ] || continue
+    if watchdog -T 30 -t 5 "/dev/${w##*/}"; then
+        log "petting ${w##*/} ($(cat "$w/identity" 2>/dev/null))"
+    else
+        log "could not open /dev/${w##*/}"
     fi
 done
 
@@ -143,8 +197,8 @@ gadget_up() {
     echo 0x0104 >"$G/idProduct" # multifunction composite gadget
     mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409"
     echo "xx-os" >"$G/strings/0x409/manufacturer"
-    echo "xx-os bring-up (Pixel 9)" >"$G/strings/0x409/product"
-    echo "xxos-$(arg androidboot.serialno tokay)" >"$G/strings/0x409/serialnumber"
+    echo "xx-os bring-up ($device)" >"$G/strings/0x409/product"
+    echo "xxos-$(arg androidboot.serialno "$device")" >"$G/strings/0x409/serialnumber"
     echo "ACM + NCM" >"$G/configs/c.1/strings/0x409/configuration"
     for fn in acm.usb0 ncm.usb0; do
         mkdir -p "$G/functions/$fn"
@@ -192,6 +246,10 @@ EOF
 fi
 
 dmesg >"$ev/dmesg-early"
+# Which firmware the drivers asked for and whether they got it (Panthor
+# names its Mali CSF file here; see make-initramfs.sh).
+grep -i -E 'firmware|panthor|mali|csf' "$ev/dmesg-early" >"$ev/firmware" || true
+ls -lR /lib/firmware/ >>"$ev/firmware" 2>/dev/null || true
 log "bring-up shell ready, root=$root"
 
 # --- 6. Root. -------------------------------------------------------------

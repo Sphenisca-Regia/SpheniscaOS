@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * xx-os additions that let Google's zumapro bootloader (ABL) take a mainline
+ * Tensor G4 device tree. Included last by xxos-zumapro-<board>.dts, after
+ * the mainline board file. build-kernel.sh copies this directory into
+ * arch/arm64/boot/dts/exynos/google/ and generates xxos-bootargs.h there.
+ *
+ * Every value below is recorded, with its source, in
+ * docs/pixel-9-pro-stock-dt.md. The board file defines XXOS_PANEL_W and
+ * XXOS_PANEL_H before including this file.
+ */
+
+#include "xxos-bootargs.h"
+
+/ {
+	/*
+	 * ABL picks the base device tree from vendor_kernel_boot by these
+	 * children. The four tuples are the four the stock zumapro base trees
+	 * carry (product 0x9875, A0/A1, FOPLP/IPOP packages), so one tree
+	 * matches whichever the phone's SoC reports.
+	 */
+	soc_compatible {
+		A0_FOPLP {
+			description = "A0,FOPLP";
+			product_id = <0x9875>;
+			major = <0>;
+			minor = <0>;
+			pkg_mode = <0>;
+		};
+
+		A0_IPOP {
+			description = "A0,IPOP";
+			product_id = <0x9875>;
+			major = <0>;
+			minor = <0>;
+			pkg_mode = <1>;
+		};
+
+		A1_FOPLP {
+			description = "A1,FOPLP";
+			product_id = <0x9875>;
+			major = <0>;
+			minor = <1>;
+			pkg_mode = <0>;
+		};
+
+		A1_IPOP {
+			description = "A1,IPOP";
+			product_id = <0x9875>;
+			major = <0>;
+			minor = <1>;
+			pkg_mode = <1>;
+		};
+	};
+
+	/*
+	 * ABL fills /ect with the location of the ECT table. zumapro.dtsi
+	 * already has the empty node; repeating it keeps this file correct on
+	 * its own.
+	 */
+	ect {
+	};
+
+	/*
+	 * Targets for the labels ABL's debug-policy (dpm) overlay refers to.
+	 * Without them the overlay cannot be merged. They sit in one disabled
+	 * container so that nothing probes them and the reserved-memory code
+	 * never sees them; the overlay only adds properties.
+	 */
+	xxos-abl-stubs {
+		status = "disabled";
+
+		dpm: dpm {
+		};
+
+		itmon: exynos-itmon {
+		};
+
+		log_arrdumppanic: log-array-panic {
+		};
+
+		log_preslcdump: log-preslcdump {
+		};
+
+		log_slcdump: log-slcdump {
+		};
+
+		log_bcm: log-bcm {
+		};
+	};
+
+	chosen {
+		/*
+		 * ABL ignores the vendor_boot command line: this is the
+		 * command line. build-kernel.sh writes it from the boot
+		 * profile (config.sh, xxos_bootargs).
+		 */
+		bootargs = XXOS_BOOTARGS;
+	};
+};
+
+#ifndef XXOS_PANEL_DECON
+/*
+ * First picture: scan out the bootloader's splash buffer. ABL leaves the
+ * panel link running from the splash carve-out at 0xfac00000 (the address
+ * the mainline tree gives cont_splash_mem); the mmio-init write sets DECON0
+ * auto-refresh so the command-mode panel keeps fetching it. DECON0 and DSIM0
+ * stay off: their probe resets the link and tears the splash down (comment
+ * in the mainline zumapro-caiman.dts). XXOS_PANEL_DECON swaps this for the
+ * DECON driver.
+ */
+&cont_splash_mem {
+	reg = <0x0 0xfac00000 (XXOS_PANEL_W * XXOS_PANEL_H * 4)>;
+	status = "okay";
+};
+
+&framebuffer0 {
+	width = <XXOS_PANEL_W>;
+	height = <XXOS_PANEL_H>;
+	stride = <(XXOS_PANEL_W * 4)>;
+	format = "a8r8g8b8";
+	status = "okay";
+};
+
+&decon_autorefresh_bit {
+	status = "okay";
+};
+
+&decon0 {
+	status = "disabled";
+};
+
+&dsim0 {
+	status = "disabled";
+};
+#endif
