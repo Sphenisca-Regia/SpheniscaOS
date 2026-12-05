@@ -121,7 +121,7 @@ runs (toggle on) or does not exist.
 - Log: `AppLog` ring buffer (300 lines) with file rotation, same
   shape as the Android one; messages are redacted (tokens, emails,
   and phone-number runs) and contact numbers are never logged.
-- Licenses/About screen lists the app (GPL-3.0) plus the suite note
+- Licenses/About screen lists the app (MPL-2.0) plus the suite note
   `Free and ad-free. Collects no personal data. Nothing here leaves
   your device.` No network anywhere: no `http`, `urllib`, `requests`,
   or socket code in `src/` (pinned by test).

@@ -33,4 +33,4 @@ cd ../xx-calculator && meson setup build --prefix=/usr && sudo meson install -C 
 
 ## License
 
-GPL-3.0-only.
+MPL-2.0. See [LICENSE](../LICENSE).

@@ -34,4 +34,8 @@ Read `design.md`, then `todo.md`, then `launcher/README.md`.
 
 ## License
 
-GPL-3.0.
+MPL-2.0, like the rest of SpheniscaOS (see [`LICENSE`](../LICENSE)); docs are CC-BY-4.0. Third-party
+parts keep their own licences: the GNOME on-screen keyboard layout
+(`launcher/data/gnome-osk/us.json`) is GPL-3.0-or-later, and the Wayland protocol files
+(`launcher/data/*.xml`, `wm/protocols/`) are MIT. Details in
+[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).

@@ -19,4 +19,4 @@ sh tools/snap_all.sh lane_shots
 ```
 
 See [PORT_SPEC.md](PORT_SPEC.md) for the Android → Linux mapping.
-License: GPL-3.0. See [LICENSE](../LICENSE).
+License: MPL-2.0. See [LICENSE](../LICENSE).
