@@ -52,6 +52,10 @@ caiman)
     DEF_OS_VERSION=16.0.0
     DEF_OS_PATCH_LEVEL=2026-05
     DEF_SECURITY_PATCH=2026-05-05
+    # AVB rollback index of the stock boot and init_boot footers (the SPL
+    # date as Unix time, 2026-05-05 00:00 UTC). Stock vendor_boot,
+    # vendor_kernel_boot and dtbo carry 0. Never set it higher (N2, N6).
+    DEF_BOOT_ROLLBACK_INDEX=1777939200
     ;;
 tokay)
     DEVICE_NAME="Pixel 9"
@@ -63,12 +67,15 @@ tokay)
     DEF_OS_VERSION=16.0.0
     DEF_OS_PATCH_LEVEL=2025-09
     DEF_SECURITY_PATCH=2025-09-05
+    # Not read from an image either: 0 is never above anything.
+    DEF_BOOT_ROLLBACK_INDEX=0
     ;;
 *) die "unknown XXOS_DEVICE '$DEVICE' (caiman or tokay)" ;;
 esac
 OS_VERSION=${OS_VERSION:-$DEF_OS_VERSION}
 OS_PATCH_LEVEL=${OS_PATCH_LEVEL:-$DEF_OS_PATCH_LEVEL}
 SECURITY_PATCH=${SECURITY_PATCH:-$DEF_SECURITY_PATCH}
+BOOT_ROLLBACK_INDEX=${BOOT_ROLLBACK_INDEX:-$DEF_BOOT_ROLLBACK_INDEX}
 
 # Builds and images per device: the mainline DTB and the board id differ.
 # Each track's output goes to $XXOS_OUT/<track>, or $XXOS_OUT/$XXOS_BUILD_NAME

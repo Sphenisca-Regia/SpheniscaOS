@@ -202,6 +202,48 @@ if [ ! -f "$key" ]; then
     mkdir -p "$(dirname "$key")"
     (umask 077 && openssl genrsa -out "$key" 2048 2>/dev/null)
 fi
+# Stock's AVB values, never higher (risk register N2, N6): the footers of
+# our slot-B images carry the rollback index stock's image of the same
+# partition carries (config.sh), and boot_props below stock's SPL. Equal
+# values are the default; lower ones are allowed, higher ones refused.
+avb_stock_check() {
+    case $BOOT_ROLLBACK_INDEX in
+    '' | *[!0-9]*) die "BOOT_ROLLBACK_INDEX '$BOOT_ROLLBACK_INDEX' is not a number" ;;
+    esac
+    [ "$BOOT_ROLLBACK_INDEX" -le "$DEF_BOOT_ROLLBACK_INDEX" ] ||
+        die "BOOT_ROLLBACK_INDEX $BOOT_ROLLBACK_INDEX is above stock's $DEF_BOOT_ROLLBACK_INDEX (N2, N6)"
+    [ "$(printf '%s\n%s\n' "$SECURITY_PATCH" "$DEF_SECURITY_PATCH" | sort | tail -n 1)" = "$DEF_SECURITY_PATCH" ] ||
+        die "SECURITY_PATCH $SECURITY_PATCH is after stock's $DEF_SECURITY_PATCH (N2, N6)"
+}
+avb_rollback() { # avb_rollback PARTITION: the rollback index for its footer
+    case $1 in
+    boot | init_boot) echo "$BOOT_ROLLBACK_INDEX" ;;
+    *) echo 0 ;;
+    esac
+}
+avb_stock_check
+# Slot b's own state, appended to the plan (docs/pixel-9-bringup.md 3.3).
+# The same word rules as the plan apply: nothing here may trip its checks.
+plan_slot_b_notes() {
+    _ok="owner OK at the time"
+    echo
+    echo "## Before step 4 (P4, read-only): slot b's state"
+    echo "fastboot getvar slot-unbootable:b    # P4, $_ok: yes on the owner's 9 Pro (2026-12-05)"
+    echo "fastboot getvar slot-successful:b    # P4, $_ok"
+    echo "fastboot getvar slot-retry-count:b   # P4, $_ok"
+    echo "fastboot getvar version-bootloader   # P4, $_ok: the current slot's only"
+    echo "# Slot b is marked unbootable (read before and after the unlock). Step 2"
+    echo "# does not need slot b. Writing slot b (step 3) clears its successful"
+    echo "# flag; making it the active slot (P7) gives it three tries; every boot"
+    echo "# that does not mark itself successful spends one, and after three the"
+    echo "# bootloader marks it unbootable again and falls back to the stock slot,"
+    echo "# which on a Pixel 9a overwrote the start of userdata. Plan for that."
+    echo "# T4: slot b's bootloader version must equal the stock slot's before the"
+    echo "# first slot-b boot. getvar reports only the current slot's, so slot b's"
+    echo "# is unknown. Equalising means installing the owner's own full OTA, no"
+    echo "# older than the anti-rollback counters (N2), until both slots carry the"
+    echo "# same bootloader (P9, $_ok). Until then step 4 does not run."
+}
 fits() { # fits IMAGE PARTITION SIZE: die unless IMAGE fits the partition
     n=$(wc -c <"$1")
     [ "$n" -le "$3" ] || die "$1 is $n bytes, over $2 ($3 bytes)"
@@ -214,7 +256,7 @@ footer() { # footer IMAGE PARTITION SIZE [extra avbtool args]
     [ "$(wc -c <"$f")" -lt "$size" ] || die "$f does not fit $part ($size bytes)"
     avbtool add_hash_footer --image "$f" --partition_name "$part" \
         --partition_size "$size" --key "$key" --algorithm SHA256_RSA2048 \
-        --rollback_index 0 "$@"
+        --rollback_index "$(avb_rollback "$part")" "$@"
     fits "$f" "$part" "$size"
 }
 boot_props="--prop com.android.build.boot.os_version:${OS_VERSION%%.*}
@@ -229,7 +271,7 @@ if [ -n "$ramboot" ]; then
     # shellcheck disable=SC2086 # boot_props split on purpose (no spaces inside)
     avbtool add_hash_footer --image "$ramboot" --partition_name boot \
         --dynamic_partition_size --key "$key" --algorithm SHA256_RSA2048 \
-        --rollback_index 0 $boot_props
+        --rollback_index "$(avb_rollback boot)" $boot_props
     n=$(wc -c <"$ramboot")
     echo "RAM-boot image: $((n / 1024)) KiB (limit $((RAMBOOT_WARN_SIZE / 1048576)) MiB)"
     [ "$n" -le "$RAMBOOT_WARN_SIZE" ] ||
@@ -287,6 +329,7 @@ ok="owner OK at the time"
     echo "# Power + Volume Down into fastboot, make the stock slot active again"
     echo "# (P7, $ok, doc section 7), reboot."
 } >"$plan"
+plan_slot_b_notes >>"$plan"
 
 # The plan's own rules: no wiping, nothing outside slot b, no verification
 # metadata, no slot switch spelled out, and every command tagged.

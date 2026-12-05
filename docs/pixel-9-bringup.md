@@ -369,9 +369,17 @@ image for CP1A.260505.005 (3.5):
 - `vendor_boot` and `vendor_kernel_boot` carry hash footers with no signature
   (algorithm NONE) and rollback index 0.
 
-Ours use rollback index 0. That an unlocked bootloader does not enforce rollback
-indexes is *assumed*; the 9a booted with 0 (*sourced*). tokay keeps 16.0.0 / 2025-09
-(the 9a's working values) until someone reads its other slot.
+Ours carry **stock's values, never higher** (*decision*, research T3; register N2 and
+N6 stay untouched): `boot` and `init_boot` get rollback index 1777939200 and security
+patch 2026-05-05, the other three 0, as stock (`DEF_BOOT_ROLLBACK_INDEX` in
+`config.sh`, read with `avbtool info_image` from the factory image, *sourced*).
+`make-boot-images.sh` refuses a `BOOT_ROLLBACK_INDEX` above stock's or a
+`SECURITY_PATCH` after it; lower values are allowed. Earlier builds used 0, which the 9a
+booted with (*sourced*); an unlocked bootloader enforcing rollback indexes is
+*assumed* not to happen, and a footer equal to stock's costs nothing if it does. A
+reversible default: `BOOT_ROLLBACK_INDEX=0` brings back the old footers. tokay keeps
+16.0.0 / 2025-09 (the 9a's working values) and rollback index 0 until someone reads its
+images.
 
 `make-boot-images.sh` fails when any image, before or after its footer, is larger than
 its partition (sizes in section 1).
@@ -384,6 +392,15 @@ its partition (sizes in section 1).
   unsuffixed names, never `bootloader` or its parts, `radio`, `modem`, `efs*`,
   `persist`, `devinfo` (register N1, N4, N5 in 3.7; the rule both Tensor ports keep,
   *sourced*).
+- **Slot B on the owner's phone is marked unbootable** (`slot-unbootable:b:yes`,
+  `slot-fastboot-ok:b:no`, `slot-successful:b:yes`, retry count 2), read with `getvar`
+  before and after the unlock on 2026-12-05 (*sourced*, the device-state notes in the
+  work area). The 9a's slot B was in the same state before its unlock (*sourced*,
+  Omamobile tegu notes). Nothing in a RAM boot (3.4) needs slot B. What makes it
+  bootable again is making it the active slot (P7): the bootloader then gives it fresh
+  tries (*sourced*, 9a notes); writing its images (P6) alone clears its successful mark
+  and is not recorded to clear the unbootable one (*assumed*). Both stay words here:
+  `FLASH-PLAN.txt` reads the three flags (P4) and does not spell the switch.
 - Making slot B active (P7) gives it **three** tries on the 9a's bootloader; each boot
   that is not marked successful uses one, including good ones; then the bootloader
   boots the other slot (*sourced*, 9a notes). A `fastboot flash` of the slot clears its
@@ -403,8 +420,13 @@ its partition (sizes in section 1).
   the reboot mode so a reset lands in fastboot (3.8).
 - **Slot firmware.** Bootloader components (`bl1`, `abl`, `bl31`, `tzsw`, `gsa`, ...)
   are slotted. The 9a's slot B carried older firmware than A, and Linux died on an
-  `HCRX_EL2` access until the firmware was equalised (*sourced*). Read
-  `version-bootloader` for both slots first (P4). If B is older, the **only** way we
+  `HCRX_EL2` access until the firmware was equalised (*sourced*). **T4: before the
+  first slot-B boot, slot B's bootloader version must be read and equal slot A's**
+  (P4) (*decision*). `getvar version-bootloader` reports only the current slot's
+  (*sourced*, the owner's `getvar all`: `ripcurrentpro-16.4-14791556` for A), so B's is
+  unknown today, and reading it needs B to be the current slot, which is a P7 switch
+  into a slot whose firmware is the unknown. Omamobile's advice is to skip the read and
+  sideload the full OTA instead (*reported*). If B differs or cannot be read, the **only** way we
   equalise it is Google's full OTA sideloaded twice (P9), never a flash of bootloader
   partitions (N1: zumapro has no USB rescue) and never an older build (N2: Pixel
   bootloaders have anti-rollback, *sourced*). The earlier plan to flash
@@ -825,9 +847,10 @@ In stock Android enable OEM unlocking; note the build (CP1A.260505.005 on
 2026-12-05). Bootloader, read-only (P4): `fastboot getvar all` saved to a file
 (product, slot flags, `version-bootloader`, `unlocked`, anti-rollback counters if
 shown). Unlock (P1; wipes stock Android's data; set it up again minimally, no
-accounts). Slot B's bootloader version: read it if `getvar` shows it per slot (P4);
-if it does not, the only way to read it is a slot switch (P7) and that is the owner's
-call (*decision*: not needed for a RAM boot, needed before slot B boots).
+accounts). Done 2026-12-05: `getvar` shows only the current slot's bootloader
+version, and slot B is marked unbootable (3.3). Slot B's version is still unknown; it
+is not needed for a RAM boot and must be settled before slot B boots (T4, 3.3: P4,
+then P9 with the owner's OK if it cannot be read or differs).
 *Go:* unlocked, stock Android boots on slot A, the inventory saved.
 *No-go:* OEM unlocking greyed out (carrier lock); stop. *Rollback:* none needed.
 
@@ -855,7 +878,8 @@ itself; `fastboot reboot` boots stock Android, untouched.
 **Boot 1b. Only if the RAM boot fails: mainline on slot B. ~1 h.**
 P4 checks, then P6: step 3 of `FLASH-PLAN.txt`, the five `_b` images (3.1). Then P7:
 make slot B active and reboot (step 4), each with the owner's OK at the time. Slot B's
-bootloader must not be older than A's (3.3; P9 otherwise, never N1).
+bootloader must equal A's (T4, 3.3; read it, or P9 first, never N1). Slot B is marked
+unbootable today; the P7 switch is what gives it tries (3.3).
 *Go:* as Boot 1. *No-go:* back in fastboot (`bootfailure`): check footers and header
 values (3.2), the DTB's `/soc_compatible` against the chip (`getvar` or the stock DT),
 the dtbo id. No erase (P8) as a fix: it is untested on zumapro. Black screen and no
