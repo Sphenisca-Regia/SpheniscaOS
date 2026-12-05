@@ -960,11 +960,13 @@ calibration that no factory image restores (*sourced*, both Tensor ports).
 11. **The RAM-boot size limit.** A ~155 MB `fastboot boot` hung an 8a's bootloader
     (*reported*). Mitigated by the unpadded `ramboot/boot.img` and the 64 MiB hard
     limit in `make-boot-images.sh` (3.4). The G4's limit is unknown.
-12. **Firmware versions.** The Mali CSF file comes from stock CP1A (vendor driver
-    r54p2), the GPU firmware the downstream kernel expects comes from the GrapheneOS
-    tree's driver, and Panthor may want a different file again. The path
-    `arch11.8` is *assumed* from Panthor's firmware list; `evidence/firmware` from
-    Boot 1 settles it. A mismatch costs the GPU, not the boot.
+12. **Firmware versions.** The mainline track's Mali CSF file is now the one
+    linux-firmware publishes for Panthor (`arm/mali/arch11.8/mali_csffw.bin`, pinned
+    commit and SHA-256 in `config.sh`); the GPU firmware the downstream kernel expects
+    comes from the GrapheneOS tree's driver (stock CP1A ships r54p2). Panthor's
+    `google,zuma-mali` data is shared with zumapro and its SLC partition is left out
+    for bring-up; `evidence/firmware` from Boot 1 settles whether it loads. A mismatch
+    costs the GPU, not the boot.
 
 ## 9. Decisions for the owner
 
@@ -987,9 +989,11 @@ calibration that no factory image restores (*sourced*, both Tensor ports).
    manifest is wanted.
 7. **Unlock the 9 Pro.** It is locked; unlocking wipes it (3.5). Recommended: yes,
    at Bench 0, with the factory zip already verified as the way back.
-8. **Which Mali firmware the mainline GPU gets.** Recommended: the stock file
-   (`mali_csffw-r54p2.bin`) at `arch11.8`, copied from the factory image in the work
-   area and never committed, until Boot 1 shows what Panthor asks for.
+8. **Which Mali firmware the mainline GPU gets.** Now the linux-firmware file
+   `arm/mali/arch11.8/mali_csffw.bin` at a pinned commit, fetched into the work area
+   at build time with its SHA-256 checked and never committed (*decision*, research
+   T8; reversible: `MALI_CSF_FW_SRC=mali_csffw-r54p2.bin` with `FIRMWARE_DIR` brings
+   back the stock file).
 9. **Whether tokay stays maintained.** The scripts keep it selectable
    (`XXOS_DEVICE=tokay`) at little cost. Recommended: keep it until M3 passes on the
    9 Pro, then decide.

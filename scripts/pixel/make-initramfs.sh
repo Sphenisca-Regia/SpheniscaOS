@@ -12,18 +12,51 @@
 #   FIRMWARE_DIR     a local copy of the phone's /vendor/firmware ...
 #   FIRMWARE_FILES   ... and what to take from it, space separated. Each
 #                    entry is GLOB (copied to /lib/firmware/) or FILE:PATH
-#                    (copied to /lib/firmware/PATH). On mainline the Mali
-#                    CSF firmware is expected and added for you:
-#                    $MALI_CSF_FW_SRC:$MALI_CSF_FW_PATH (config.sh), the
-#                    path Panthor requests. Firmware is Google's: it stays
-#                    in the work area, never in git.
+#                    (copied to /lib/firmware/PATH). The phone's firmware
+#                    is Google's: it stays in the work area, never in git.
+#
+# On mainline the Mali CSF firmware Panthor requests ($MALI_CSF_FW_PATH) is
+# added for you. By default (MALI_CSF_FW_SRC=linux-firmware, config.sh) it
+# is fetched from linux-firmware at a pinned commit into the work area and
+# checked against its recorded SHA-256; any other MALI_CSF_FW_SRC is a file
+# name in FIRMWARE_DIR, as before.
 #
 # Output: $XXOS_PIXEL_WORK/out/<device>/<track>/initramfs.cpio.lz4
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source-path=SCRIPTDIR source=config.sh
 . "$HERE/config.sh"
-need curl gpgv xz sha256sum bsdtar cpio lz4 readelf awk
+need curl gpgv xz sha256sum cpio lz4 readelf awk
+
+# A .deb's files, unpacked into DIR. bsdtar reads the ar archive directly;
+# without it dpkg-deb does the same job.
+unpack_deb() { # unpack_deb DEB DIR
+    if command -v bsdtar >/dev/null 2>&1; then
+        bsdtar -xOf "$1" 'data.tar.*' | bsdtar -xf - -C "$2"
+    else
+        need dpkg-deb tar
+        dpkg-deb --fsys-tarfile "$1" | tar -xf - -C "$2"
+    fi
+}
+command -v bsdtar >/dev/null 2>&1 || command -v dpkg-deb >/dev/null 2>&1 ||
+    die "missing host tool: bsdtar (or dpkg-deb)"
+
+# The Mali CSF firmware from linux-firmware (redistributable, see its
+# WHENCE), cached in the work area by commit and checked against the
+# SHA-256 config.sh records. Prints the cached file.
+fetch_mali_csf() {
+    _dir=$XXOS_PIXEL_WORK/firmware/linux-firmware-$LINUX_FIRMWARE_REF
+    _f=$_dir/$MALI_CSF_FW_PATH
+    if ! echo "$MALI_CSF_FW_SHA256  $_f" | sha256sum -c --quiet - >/dev/null 2>&1; then
+        mkdir -p "$(dirname "$_f")"
+        curl -fsSL -o "$_f.part" "$LINUX_FIRMWARE_URL/$MALI_CSF_FW_PATH?id=$LINUX_FIRMWARE_REF" ||
+            die "could not fetch $MALI_CSF_FW_PATH from linux-firmware"
+        echo "$MALI_CSF_FW_SHA256  $_f.part" | sha256sum -c --quiet - ||
+            die "$MALI_CSF_FW_PATH: SHA-256 differs from config.sh's MALI_CSF_FW_SHA256"
+        mv "$_f.part" "$_f"
+    fi
+    echo "$_f"
+}
 
 track=${1:-grapheneos}
 out=$(build_out "$track")
@@ -64,7 +97,7 @@ for pkg in $PACKAGES; do
     echo "$2  $deb" | sha256sum -c --quiet - || die "$deb hash mismatch"
     tmp=$out/unpack.$pkg
     rm -rf "$tmp" && mkdir -p "$tmp"
-    bsdtar -xOf "$deb" 'data.tar.*' | bsdtar -xf - -C "$tmp"
+    unpack_deb "$deb" "$tmp"
     # Fold everything into /usr (merged-usr), whatever the package used.
     for d in bin sbin lib; do
         if [ -d "$tmp/$d" ] && [ ! -L "$tmp/$d" ]; then
@@ -131,9 +164,18 @@ fw_files=${FIRMWARE_FILES:-}
 if [ "$track" = mainline ]; then
     # Panthor is built in and loads its firmware as it probes, from the
     # initramfs. Without it the GPU stays off; the display does not need it.
-    fw_files="$MALI_CSF_FW_SRC:$MALI_CSF_FW_PATH $fw_files"
-    [ -n "${FIRMWARE_DIR:-}" ] ||
-        echo "warning: no FIRMWARE_DIR; Panthor will not find $MALI_CSF_FW_PATH (GPU off)" >&2
+    if [ "$MALI_CSF_FW_SRC" = linux-firmware ]; then
+        csf=$(fetch_mali_csf)
+        mkdir -p "$(dirname "$stage/usr/lib/firmware/$MALI_CSF_FW_PATH")"
+        cp "$csf" "$stage/usr/lib/firmware/$MALI_CSF_FW_PATH"
+        echo "$MALI_CSF_FW_SHA256  $MALI_CSF_FW_PATH linux-firmware@$LINUX_FIRMWARE_REF" >"$out/firmware.sha256"
+        echo "firmware: linux-firmware@$(echo "$LINUX_FIRMWARE_REF" | cut -c1-12) $MALI_CSF_FW_PATH -> /lib/firmware/$MALI_CSF_FW_PATH"
+    else
+        rm -f "$out/firmware.sha256"
+        fw_files="$MALI_CSF_FW_SRC:$MALI_CSF_FW_PATH $fw_files"
+        [ -n "${FIRMWARE_DIR:-}" ] ||
+            echo "warning: no FIRMWARE_DIR; Panthor will not find $MALI_CSF_FW_PATH (GPU off)" >&2
+    fi
 fi
 if [ -n "${FIRMWARE_DIR:-}" ]; then
     [ -d "$FIRMWARE_DIR" ] || die "FIRMWARE_DIR $FIRMWARE_DIR is not a directory"

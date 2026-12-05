@@ -136,14 +136,27 @@ MAINLINE_DP_REF=11dc6858fc26a76ae010203259598df6bdeeda5e
 
 # Mali-G715 CSF firmware for Panthor. Panthor asks for
 # arm/mali/arch<major>.<minor>/mali_csffw.bin; G715 is arch 11 and the tree
-# lists arch11.8 (assumed until a boot logs the request). The phone's
-# /vendor/firmware has one file per vendor driver release; the running
-# driver is r54p2. Google's file: stays in the work area, never in git.
-MALI_CSF_FW_SRC=${MALI_CSF_FW_SRC:-mali_csffw-r54p2.bin}
+# lists arch11.8 (assumed until a boot logs the request).
+#   MALI_CSF_FW_SRC=linux-firmware (default)  the Panthor-ABI file from
+#       linux-firmware, fetched at LINUX_FIRMWARE_REF into the work area by
+#       make-initramfs.sh and checked against MALI_CSF_FW_SHA256. The commit
+#       that added it ("panthor: Add firmware for more Mali GPUs",
+#       2025-08-08; first tag 20250917); the same SHA-256 from
+#       git.kernel.org, gitlab.com and a distribution package (2026-12-05).
+#       Redistributable (WHENCE, LICENCE.mali_csffw), still never in git.
+#   MALI_CSF_FW_SRC=<file name in FIRMWARE_DIR>  e.g. mali_csffw-r54p2.bin,
+#       the phone's file for its own (kbase) driver: reported not to suit
+#       Panthor, kept as an experiment.
+# The default was the phone's file until 2026-12-05; set it back to undo.
+MALI_CSF_FW_SRC=${MALI_CSF_FW_SRC:-linux-firmware}
 MALI_CSF_FW_PATH=${MALI_CSF_FW_PATH:-arm/mali/arch11.8/mali_csffw.bin}
+LINUX_FIRMWARE_URL=${LINUX_FIRMWARE_URL:-https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain}
+LINUX_FIRMWARE_REF=930ef9046e3848df688d98b7d5e68154b031dc66
+MALI_CSF_FW_SHA256=98ef32f43f05d03711580fb78f44a5b24dcd1f8a2f3ab09a25410fb3d39d7e1d
 
 # --- Boot profile and command line --------------------------------------------
-# Google's bootloader ignores the vendor_boot command line on zumapro, so the
+# Google's bootloader ignores the vendor_boot command line on zumapro (reported
+# for one zuma phone and contradicted for another: research T6 tests it), so the
 # command line lives in our device tree's /chosen/bootargs; build-kernel.sh
 # writes it there from xxos_bootargs below. Rebuild the kernel (DTB) after
 # changing any of these.
