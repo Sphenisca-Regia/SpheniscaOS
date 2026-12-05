@@ -166,12 +166,20 @@ def handset_monitor(display):
     return None if index is None else monitors[index]
 
 
+def _connector(monitor) -> str:
+    try:
+        return monitor.get_connector() or ''
+    except Exception:
+        return ''
+
+
 _engaged: set[int] = set()
 # Docked (dock_controller): the lock UI goes where the picker says (the
 # monitor), covers can be decorated (the handset cover is the trackpad),
 # and listeners hear when a lock starts or ends.
 _ui_monitor_picker: Callable[[], object] | None = None
 _cover_hook: Callable[[object, object], None] | None = None
+_cover_release: Callable[[object, object], None] | None = None
 _state_listeners: list = []
 _ui_monitors: dict[int, object] = {}
 
@@ -183,10 +191,15 @@ def set_ui_monitor_picker(picker: Callable[[], object] | None) -> None:
     _ui_monitor_picker = picker
 
 
-def set_cover_hook(hook: Callable[[object, object], None] | None) -> None:
-    """``hook(cover_window, monitor)`` runs for every new cover."""
-    global _cover_hook
+def set_cover_hook(hook: Callable[[object, object], None] | None,
+                   release: Callable[[object, object], None] | None = None,
+                   ) -> None:
+    """``hook(cover_window, monitor)`` runs for every new cover;
+    ``release(cover_window, monitor)`` undoes it before that cover takes
+    the lock UI (its monitor lost the one it had)."""
+    global _cover_hook, _cover_release
     _cover_hook = hook
+    _cover_release = release
 
 
 def add_state_listener(callback: Callable[[], None]) -> None:
@@ -339,20 +352,34 @@ class SessionLock:
     on the handset monitor, a plain cover from ``make_cover`` on every
     other monitor, including monitors plugged in while locked. Both make
     a new, unrealized window per call; the library destroys them when the
-    lock ends. ``on_ended(failed)`` runs before that."""
+    lock ends. ``on_ended(failed)`` runs before that.
+
+    The library unmaps a monitor's window when that monitor goes away and
+    takes no second window for a monitor it already covers. So when the
+    UI's monitor goes (a dock unplugged while locked), ``adopt_ui(cover)``
+    moves the UI into the cover of the monitor that should carry it now
+    and returns True when it did. ``on_ui_resized(width, height)`` runs
+    when the UI's monitor changes size (a mode change or rotation)."""
 
     def __init__(self, make_ui: Callable[[], object],
                  make_cover: Callable[[], object],
                  on_ended: Callable[[bool], None] | None = None,
-                 module=None, display=None) -> None:
+                 module=None, display=None,
+                 adopt_ui: Callable[[object], bool] | None = None,
+                 on_ui_resized: Callable[[int, int], None] | None = None,
+                 ) -> None:
         self._make_ui = make_ui
         self._make_cover = make_cover
         self._on_ended = on_ended
+        self._adopt_ui = adopt_ui
+        self._on_ui_resized = on_ui_resized
         self._module = module if module is not None else _typelib()
         self._display = display
         self._instance = None
         self._ui_placed = False
-        self._covers: list = []
+        self._ui_monitor = None
+        self._covers: list[tuple[object, object]] = []
+        self._watched: list[tuple[object, list[int]]] = []
         self.active = False
         self.locked = False
         self._unlock_pending = False
@@ -405,11 +432,13 @@ class SessionLock:
     def _on_monitor(self, instance, monitor) -> None:
         if not self.active:
             return
+        self._watch(monitor)
         if not self._ui_placed:
             target = self._target_monitor()
-            if target is None or target == monitor:
-                self._ui_placed = True
-                _ui_monitors[id(self)] = monitor
+            # A monitor that already has a cover can take no UI window.
+            if (target is None or target == monitor
+                    or any(m == target for m, _c in self._covers)):
+                self._place_ui(monitor)
                 instance.assign_window_to_monitor(self._make_ui(), monitor)
                 return
         cover = self._make_cover()
@@ -419,12 +448,117 @@ class SessionLock:
                 hook(cover, monitor)
             except Exception as exc:  # noqa: BLE001
                 log.warning('lock cover hook failed: %s', exc)
-        self._covers.append(cover)
+        self._covers.append((monitor, cover))
         instance.assign_window_to_monitor(cover, monitor)
+
+    def _place_ui(self, monitor) -> None:
+        self._ui_placed = True
+        self._ui_monitor = monitor
+        _ui_monitors[id(self)] = monitor
+
+    # -- monitors leaving or changing size while locked -----------------
+
+    def _watch(self, monitor) -> None:
+        connect = getattr(monitor, 'connect', None)
+        if connect is None or any(m is monitor for m, _ids in self._watched):
+            return
+        ids: list[int] = []
+        try:
+            ids.append(connect('invalidate', self._on_monitor_gone))
+            ids.append(connect('notify::geometry', self._on_geometry))
+        except Exception:
+            log_exc('SessionLock._watch: monitor.connect')
+        self._watched.append((monitor, ids))
+
+    def _unwatch(self, monitor=None) -> None:
+        keep = []
+        for watched, ids in self._watched:
+            if monitor is not None and watched is not monitor:
+                keep.append((watched, ids))
+                continue
+            for handler in ids:
+                try:
+                    watched.disconnect(handler)
+                except Exception:
+                    log_exc('SessionLock._unwatch: monitor.disconnect')
+        self._watched = keep
+
+    def _on_monitor_gone(self, monitor, *_args) -> None:
+        """The library unmapped this monitor's window: forget its cover,
+        and if it carried the UI, put the UI on a monitor still here."""
+        self._unwatch(monitor)
+        if not self.active:
+            return
+        self._covers = [(m, c) for m, c in self._covers if m is not monitor]
+        if self._ui_monitor is not monitor:
+            return
+        log.info('session lock: the lock UI\'s monitor went away')
+        self._ui_placed = False
+        self._ui_monitor = None
+        _ui_monitors.pop(id(self), None)
+        self._replace_ui()
+        _notify_state()
+
+    def _replace_ui(self) -> bool:
+        """Move the UI into the cover that should carry it. With no cover
+        left (or no way to adopt one) the next monitor to appear gets the
+        UI instead."""
+        if self._ui_placed or self._adopt_ui is None or not self._covers:
+            return False
+        target = self._target_monitor()
+        chosen = next(((m, c) for m, c in self._covers if m == target), None)
+        if chosen is None:
+            shapes = []
+            for monitor, _cover in self._covers:
+                try:
+                    geo = monitor.get_geometry()
+                    shapes.append((monitor.get_connector() or '',
+                                   geo.width, geo.height))
+                except Exception:
+                    shapes.append(('', 0, 0))
+            index = handset_index(shapes)
+            chosen = self._covers[index or 0]
+        monitor, cover = chosen
+        release = _cover_release
+        if release is not None:
+            try:
+                release(cover, monitor)
+            except Exception as exc:  # noqa: BLE001
+                log.warning('lock cover release failed: %s', exc)
+        try:
+            adopted = bool(self._adopt_ui(cover))
+        except Exception as exc:  # noqa: BLE001
+            log.warning('lock UI could not move: %s', exc)
+            adopted = False
+        if not adopted:
+            return False
+        self._covers = [(m, c) for m, c in self._covers if c is not cover]
+        self._place_ui(monitor)
+        log.info('session lock: lock UI moved to %s',
+                 _connector(monitor) or 'another monitor')
+        self._report_size(monitor)
+        return True
+
+    def _on_geometry(self, monitor, *_args) -> None:
+        if self.active and monitor is self._ui_monitor:
+            self._report_size(monitor)
+
+    def _report_size(self, monitor) -> None:
+        callback = self._on_ui_resized
+        if callback is None:
+            return
+        try:
+            geo = monitor.get_geometry()
+            callback(int(geo.width), int(geo.height))
+        except Exception as exc:  # noqa: BLE001
+            log.warning('lock UI resize failed: %s', exc)
 
     def _on_locked(self, *_args) -> None:
         self.locked = True
         log.info('session locked')
+        if not self._ui_placed and self._replace_ui():
+            log.warning('session lock: no monitor matched the lock UI; '
+                        'it took a cover instead')
         if self._unlock_pending:
             self._unlock_pending = False
             self._instance.unlock()
@@ -445,7 +579,9 @@ class SessionLock:
         self.locked = False
         _engaged.discard(id(self))
         _ui_monitors.pop(id(self), None)
+        self._ui_monitor = None
         self._covers.clear()
+        self._unwatch()
         callback, self._on_ended = self._on_ended, None
         if callback is not None:
             callback(failed)

@@ -326,8 +326,9 @@ def _black(window) -> None:
     window.add_css_class('xx-dock-cover')
 
 
-def attach_touch(window, on_touch) -> None:
-    """Feed ``window``'s raw touch events to ``on_touch``."""
+def attach_touch(window, on_touch):
+    """Feed ``window``'s raw touch events to ``on_touch``; returns the
+    controller, so it can be taken off again."""
     from gi.repository import Gdk, Gtk
     kinds = {
         Gdk.EventType.TOUCH_BEGIN: 'begin',
@@ -356,6 +357,7 @@ def attach_touch(window, on_touch) -> None:
 
     legacy.connect('event', _event)
     window.add_controller(legacy)
+    return legacy
 
 
 # -- the controller -------------------------------------------------------
@@ -377,6 +379,7 @@ class DockController:
         self._applied = IDLE
         self._cover = None
         self._cover_monitor = None
+        self._cover_touch: dict[int, object] = {}
         self._gestures = None
         self._sink = None
         self._pointer = None
@@ -414,7 +417,8 @@ class DockController:
             import session_lock
             session_lock.set_ui_monitor_picker(self.surface_monitor)
             session_lock.add_state_listener(self.refresh)
-            session_lock.set_cover_hook(self._decorate_lock_cover)
+            session_lock.set_cover_hook(self._decorate_lock_cover,
+                                        self._undecorate_lock_cover)
         except Exception as exc:  # noqa: BLE001
             log.warning('dock: lock hooks unavailable: %s', exc)
         register = getattr(self._output_power, 'add_mode_listener', None)
@@ -482,6 +486,8 @@ class DockController:
         """Work out the plan for the current layout, mode and lock, and
         apply what changed."""
         layout = self._layout
+        if self._cover_touch and not self._is_locked():
+            self._cover_touch.clear()  # the lock's covers are gone
         plan = plan_for(self.mode(), layout.docked,
                         self._lock_ui_on_handset(),
                         layout.handset is not None)
@@ -636,10 +642,21 @@ class DockController:
         if handset is None or monitor != handset:
             return
         try:
-            attach_touch(cover, self._on_touch)
+            self._cover_touch[id(cover)] = attach_touch(cover, self._on_touch)
             _black(cover)
         except Exception as exc:  # noqa: BLE001
             log.warning('dock: lock cover is no trackpad: %s', exc)
+
+    def _undecorate_lock_cover(self, cover, _monitor) -> None:
+        """The lock UI moves into this cover (its monitor was unplugged):
+        it stops being the trackpad and is no longer painted black."""
+        controller = self._cover_touch.pop(id(cover), None)
+        try:
+            if controller is not None:
+                cover.remove_controller(controller)
+            cover.remove_css_class('xx-dock-cover')
+        except Exception as exc:  # noqa: BLE001
+            log.warning('dock: lock cover kept its trackpad: %s', exc)
 
     # -- backlight, output power, keyboard ------------------------------
 
