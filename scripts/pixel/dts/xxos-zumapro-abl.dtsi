@@ -62,16 +62,23 @@
 	};
 
 	/*
-	 * Targets for the labels ABL's debug-policy (dpm) overlay refers to.
-	 * Without them the overlay cannot be merged. They sit in one disabled
-	 * container so that nothing probes them and the reserved-memory code
-	 * never sees them; the overlay only adds properties.
+	 * The debug-policy (dpm) node ABL's dpm overlay writes into. It sits at
+	 * the root and enabled, where the stock tree has it, in case ABL finds
+	 * it by path or skips a disabled target. No driver binds it: it has no
+	 * compatible. Moving it back into the container below is the way to
+	 * undo this (docs/pixel-9-pro-stock-dt.md).
+	 */
+	dpm: dpm {
+	};
+
+	/*
+	 * Targets for the other labels the dpm overlay refers to. Without them
+	 * the overlay cannot be merged. They sit in one disabled container so
+	 * that nothing probes them and the reserved-memory code never sees
+	 * them; the overlay only adds properties.
 	 */
 	xxos-abl-stubs {
 		status = "disabled";
-
-		dpm: dpm {
-		};
 
 		itmon: exynos-itmon {
 		};

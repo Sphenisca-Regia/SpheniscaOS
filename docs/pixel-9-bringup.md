@@ -319,9 +319,11 @@ stock DT (`docs/pixel-9-pro-stock-dt.md`):
 - `/soc_compatible` with the four children the stock DTBs carry (product id `0x9875`,
   A0/A1, FOPLP/IPOP), so ABL accepts one DTB on any of the four chip variants
   (*assumed*: that ABL takes the same DTB for all four; stock ships four).
-- an empty `/ect`, `/chosen/bootargs` from the boot profile (3.6), and stub nodes
-  under `/xxos-abl-stubs` for the labels the dpm overlay targets (`dpm`, `itmon`,
-  `log_*`).
+- an empty `/ect`, `/chosen/bootargs` from the boot profile (3.6), an empty `/dpm` at
+  the root and enabled, as in the stock base DTB (*sourced*, base 7), and stub nodes
+  under the disabled `/xxos-abl-stubs` for the other labels the dpm overlay targets
+  (`itmon`, `log_*`). Putting `dpm` at the root is a reversible default (*decision*):
+  if ABL resolves it by path or skips disabled targets, a stub would fail the merge.
 - a `simple-framebuffer` on the splash carve-out (`XXOS_PANEL=splash`, the default),
   with the DECON and DSI nodes disabled and the DECON auto-refresh bit set through
   the mainline MMIO-init helper, so the bootloader's picture stays on the panel. On
@@ -515,11 +517,15 @@ changing it means rebuilding the kernel:
 | `serial` (default) | `earlycon=exynos4210,mmio32,0x10870000 console=tty0 console=ttySAC0,921600n8 tcpci_maxim.conf_sbu=1` | serial console from the first instruction; the Type-C driver leaves SBU on the UART, so no DP |
 | `dp` | `console=tty0 tcpci_maxim.conf_sbu=0` | log on the screen only; SBU free for DP AUX |
 
-Both add `clk_ignore_unused pd_ignore_unused printk.devkmsg=on bootconfig` and the
+Both add `clk_ignore_unused pd_ignore_unused printk.devkmsg=on bootconfig
+mem_sleep_default=s2idle` and the
 `xxos.*` keys our init reads (`root`, `device`, `profile`, `reset`). That
 `tcpci_maxim.conf_sbu` selects the SBU routing is *assumed* from the mainline driver's
 parameter; it is the knob the mainline DP work uses. First boots use `serial`
 (*decision*).
+`mem_sleep_default=s2idle` keeps a suspend to suspend-to-idle: firmware advertises PSCI
+system suspend, but mainline has no Tensor sleep sequence and `deep` never woke on a
+Pixel 9a (*reported*, Omamobile tegu notes). A reversible default (*decision*).
 
 ### 3.7 Brick-risk register: the plan's rules
 

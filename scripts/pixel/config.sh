@@ -183,6 +183,10 @@ xxos_bootargs() { # the kernel command line for the current profile
     dp) _ba="console=tty0 tcpci_maxim.conf_sbu=0" ;;
     esac
     _ba="$_ba clk_ignore_unused pd_ignore_unused printk.devkmsg=on bootconfig"
+    # Suspend to idle only. Firmware advertises PSCI system suspend, but
+    # mainline has no Tensor sleep sequence and "deep" was reported never to
+    # wake on a Pixel 9a (tegu). Drop this line to undo.
+    _ba="$_ba mem_sleep_default=s2idle"
     _ba="$_ba xxos.root=${XXOS_ROOT:-ram} xxos.device=$DEVICE"
     _ba="$_ba xxos.profile=$XXOS_BOOT_PROFILE xxos.reset=$XXOS_RESET_MODE"
     echo "$_ba${EXTRA_CMDLINE:+ $EXTRA_CMDLINE}"
