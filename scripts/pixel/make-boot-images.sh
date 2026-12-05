@@ -12,19 +12,20 @@
 #   XXOS_ROOT    ram (default), usb or PARTLABEL=userdata (see initramfs/init)
 #   EXTRA_CMDLINE  appended to the kernel command line
 #
-# Output in $XXOS_PIXEL_WORK/out/<track>/images: boot.img, vendor_boot.img,
+# Output in $XXOS_PIXEL_WORK/out/<device>/<track>/images: boot.img, vendor_boot.img,
 # init_boot.img (stand-in), dtbo.img and (downstream) vendor_kernel_boot.img,
 # each with an AVB hash footer signed by a local development key, plus
 # FLASH-PLAN.txt.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source-path=SCRIPTDIR source=config.sh
 . "$HERE/config.sh"
 need avbtool openssl dtc
 
 track=${1:-grapheneos}
 slot=${LINUX_SLOT:-}
 case $slot in a | b) ;; *) die "set LINUX_SLOT=a or b (the slot without Android)" ;; esac
-out=$XXOS_PIXEL_WORK/out/$track
+out=$XXOS_OUT/$track
 img=$out/images
 initramfs=$out/initramfs.cpio.lz4
 [ -f "$initramfs" ] || die "no $initramfs; run make-initramfs.sh $track"

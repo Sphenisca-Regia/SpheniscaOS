@@ -13,14 +13,15 @@
 #   FIRMWARE_FILES   ... and the file globs from it to include. Firmware is
 #                    Google's: it stays in the work area, never in git.
 #
-# Output: $XXOS_PIXEL_WORK/out/<track>/initramfs.cpio.lz4
+# Output: $XXOS_PIXEL_WORK/out/<device>/<track>/initramfs.cpio.lz4
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source-path=SCRIPTDIR source=config.sh
 . "$HERE/config.sh"
 need curl gpgv xz sha256sum bsdtar cpio lz4 readelf awk
 
 track=${1:-grapheneos}
-out=$XXOS_PIXEL_WORK/out/$track
+out=$XXOS_OUT/$track
 cache=$XXOS_PIXEL_WORK/cache/debian-$DEBIAN_SUITE-arm64
 stage=$out/initramfs.d
 mkdir -p "$out" "$cache"

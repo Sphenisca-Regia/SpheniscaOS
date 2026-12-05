@@ -1,21 +1,25 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# Build a kernel for the Pixel 9 (tokay) bring-up from a tree fetched by
-# fetch-kernel.sh, with xxos-debian.config applied, and check the result.
+# Build a kernel for the Pixel 9 Pro (caiman) or Pixel 9 (tokay, with
+# XXOS_DEVICE=tokay) bring-up from a tree fetched by fetch-kernel.sh, with
+# xxos-debian.config applied (and xxos-mainline.config on mainline), and
+# check the result.
 #
 #   build-kernel.sh grapheneos|aosp   Kleaf (Bazel) build of the caimito
 #                                     kernel: GKI built from source, Pixel
 #                                     modules, dtb, dtbo, vendor_kernel_boot
-#   build-kernel.sh mainline          make build: Image, tokay dtb, modules
+#   build-kernel.sh mainline          make build: Image, the device's dtb,
+#                                     modules
 #
-# Output: $XXOS_PIXEL_WORK/out/<track>/. Never touches a phone.
+# Output: $XXOS_PIXEL_WORK/out/<device>/<track>/. Never touches a phone.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source-path=SCRIPTDIR source=config.sh
 . "$HERE/config.sh"
 
 track=${1:-grapheneos}
 src=$XXOS_PIXEL_WORK/src/$track
-out=$XXOS_PIXEL_WORK/out/$track
+out=$XXOS_OUT/$track
 fragment=$HERE/xxos-debian.config
 [ -d "$src" ] || die "no source at $src; run fetch-kernel.sh $track first"
 mkdir -p "$out"

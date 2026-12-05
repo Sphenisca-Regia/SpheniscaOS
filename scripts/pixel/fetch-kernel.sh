@@ -1,15 +1,17 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# Fetch a pinned kernel source tree for the Pixel 9 (tokay) bring-up.
+# Fetch a pinned kernel source tree for the Pixel 9 Pro (caiman) bring-up
+# (or the Pixel 9, tokay: one tree serves both).
 #
 #   fetch-kernel.sh grapheneos   downstream 6.1, GrapheneOS's tree (default)
 #   fetch-kernel.sh aosp         downstream 6.1, Google's repo manifest
-#   fetch-kernel.sh mainline     community mainline tree with a tokay DT
+#   fetch-kernel.sh mainline     community mainline tree with caiman and tokay DTs
 #
 # Sources land in $XXOS_PIXEL_WORK/src/<track>. Re-running checks the pin
 # instead of fetching again. Network only; never touches a phone.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source-path=SCRIPTDIR source=config.sh
 . "$HERE/config.sh"
 
 track=${1:-grapheneos}
