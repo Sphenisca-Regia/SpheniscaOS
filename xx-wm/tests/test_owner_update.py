@@ -310,6 +310,28 @@ class TestUpdateNowRouting:
 
 
 class TestExecuteOwnerUpdate:
+    @pytest.fixture(autouse=True)
+    def power(self, monkeypatch):
+        import system_settings
+        state = {'now': (True, 'AC power connected.')}
+        monkeypatch.setattr(system_settings, 'power_for_update',
+                            lambda: state['now'])
+        return state
+
+    def test_low_battery_cancels_before_anything_runs(self, tmp_path,
+                                                      monkeypatch, power):
+        import settings_page
+        import update_checker
+        self, statuses = self._self(tmp_path)
+        power['now'] = (False, 'Battery at 12% — plug in or charge to 30%.')
+        planned: list = []
+        monkeypatch.setattr(update_checker, 'plan_update',
+                            lambda *a, **k: planned.append(a))
+        settings_page.SettingsPage._execute_owner_update(self, '/u.sh')
+        assert planned == []
+        assert statuses == ['Update cancelled: Battery at 12% — plug in '
+                            'or charge to 30%.']
+
     def _self(self, tmp_path):
         statuses: list = []
         self = types.SimpleNamespace(
