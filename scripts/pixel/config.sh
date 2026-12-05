@@ -133,3 +133,7 @@ MALI_CSF_FW_PATH=${MALI_CSF_FW_PATH:-arm/mali/arch11.8/mali_csffw.bin}
 DEBIAN_MIRROR=${DEBIAN_MIRROR:-https://deb.debian.org/debian}
 DEBIAN_SUITE=${DEBIAN_SUITE:-trixie}
 DEBIAN_KEYRING=${DEBIAN_KEYRING:-/usr/share/keyrings/debian-archive-keyring.gpg}
+
+# Where the initramfs userland comes from: debian (above) or alarm, the
+# locked Arch Linux ARM snapshot of scripts/alarm (docs/alarm-base.md).
+XXOS_DISTRO=${XXOS_DISTRO:-debian}

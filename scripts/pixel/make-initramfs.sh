@@ -8,7 +8,10 @@
 #   make-initramfs.sh grapheneos|aosp|mainline
 #
 # Optional environment:
-#   EXTRA_PACKAGES   more Debian packages to unpack (space separated)
+#   XXOS_DISTRO      debian (default): the packages below from the Debian
+#                    archive; alarm: from the locked Arch Linux ARM snapshot
+#                    (scripts/alarm/initramfs-packages.sh, docs/alarm-base.md)
+#   EXTRA_PACKAGES   more packages to unpack (space separated)
 #   FIRMWARE_DIR     a local copy of the phone's /vendor/firmware ...
 #   FIRMWARE_FILES   ... and what to take from it, space separated. Each
 #                    entry is GLOB (copied to /lib/firmware/) or FILE:PATH
@@ -31,6 +34,12 @@ cache=$XXOS_PIXEL_WORK/cache/debian-$DEBIAN_SUITE-arm64
 stage=$out/initramfs.d
 mkdir -p "$out" "$cache"
 
+if [ "$XXOS_DISTRO" = alarm ]; then
+    rm -rf "$stage"
+    mkdir -p "$stage/usr/bin" "$stage/usr/sbin" "$stage/usr/lib" "$stage/bin" "$stage/lib"
+    sh "$HERE/../alarm/initramfs-packages.sh" "$stage"
+else
+[ "$XXOS_DISTRO" = debian ] || die "unknown XXOS_DISTRO '$XXOS_DISTRO' (debian or alarm)"
 PACKAGES="busybox-static libc6 libdrm2 libdrm-common libdrm-tests evtest ${EXTRA_PACKAGES:-}"
 
 # --- Signed index -----------------------------------------------------------
@@ -82,6 +91,7 @@ rm -rf "$stage/usr/share/doc" "$stage/usr/share/man" "$stage/usr/share/locale" \
 # libdrm-tests also ships tests for other GPUs, which want their own libdrm
 # flavours. Only the generic KMS tools are wanted.
 rm -f "$stage"/usr/bin/amdgpu_* "$stage"/usr/bin/etnaviv_* "$stage"/usr/bin/tegra-*
+fi
 
 # Real /lib and /bin with links into /usr, so a vendor ramdisk unpacked
 # over this one can still add /lib/modules.
