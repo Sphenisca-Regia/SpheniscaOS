@@ -121,13 +121,26 @@ lock screen (6-digit PIN, fingerprint when hardware supports), notification shad
 
 ### Notification shade & quick settings
 
-- **One full-height sheet** on the theme's page color: everything below the content is the same sheet (no dim over the app), with a grab handle at the bottom edge. A tap below the content, a swipe up anywhere, Escape or back closes it.
-- **Header**: time over a caps date line on the left; tapping it expands an inline text-first month calendar (no events — just the month). A caps **SETTINGS** text action on the date line, right, opens the Settings page and collapses the shade. No power button: the power menu lives on the hardware key's long-press.
-- **Now playing** (only while a player exists): an outline card, title and source on the left, previous / play-pause / next glyph keys on the right (play-pause the one inverted key), a 2 px progress line under it.
-- **Tiles**: square-ish outline chips (8 px radius), inverted while on; the state line carries the real state (Wi-Fi network, Bluetooth device) when there is one. WiFi, Bluetooth, Data, Airplane always visible; Torch, DnD, Focus, Auto-brightness, Location, Hotspot in the expanded tier, opened by a quiet chevron centered under the tiles (no caption). Hardware-gated tiles stay hidden until the device supports them.
-- **Brightness and volume sliders** always visible under the tiles (not gated on expand): flat rows of glyph, 2 px track with a bar thumb, tabular value. No brightness HUD.
-- Notification list below, flat on the sheet like an inbox (hairlines between rows; title up to two lines, body up to four): swipe to dismiss, clear all. With nothing to show, the whole section is hidden.
-- One radius (8 px) and one 20 px gutter across header, media, tiles, sliders and notifications.
+The layout and touch rules follow a phone shade the owner singled out ("the shade from omamobile alone is a drastic improvement UI wise"), redrawn in this design language: monochrome, the configured font, glyphs as text, no images. Credit for the adapted parts is in `THIRD_PARTY.md`.
+
+- **One full-height sheet** on the theme's page color, with a grab handle at the bottom edge. Closing: a tap below the content, Escape or back; an upward drag that passes 60 px on release, or an upward flick of 900 px/s or faster. The sheet dims while it is pushed up, so letting go reads as closing. A pull down of 40 px over the header or tiles opens the full tile pages; over the notification list it just scrolls.
+- **Header**: time over a caps date line, with the battery appended when it is known (`SAT 5 DEC · 44%`, `44%+` while charging, as on the status bar). Tapping it expands an inline text-first month calendar (no events, just the month). A caps **SETTINGS** text action on the date line opens Settings and collapses the shade. Privacy indicators sit beside it while a camera, microphone or location is in use. No power button: the power menu lives on the hardware key's long-press.
+- **Now playing**: shown only while a player is playing or paused (a stopped player stays the media keys' target but leaves the card away; playerctld ranks after real players). It is an outline card, with title and source on the left and previous / play-pause / next glyph keys on the right (play-pause is the one inverted key). Under them run a 2 px progress line and a tabular `1:30 / 4:00`.
+- **Tiles** are wide, two to a row. Each has a glyph, then a title over a state line, then a hairline and a chevron. Tapping the body toggles the tile. The chevron opens details: Wi-Fi and Bluetooth open their panel inside the sheet, other tiles open their Settings page. Holding a tile opens Settings. An "on" tile is filled and outlined in the foreground. The state line carries the real state (network, device, "No modem").
+  - Missing hardware greys the tile and says why.
+  - Missing software leaves the tile off the sheet.
+  - The collapsed sheet shows the first four tiles. A quiet chevron opens the rest as pages of `quick_tiles_page_size` with dots under them; swipe sideways to turn the page. The pencil beside the dots opens edit mode: tap to remove, hold and drag to move, tap under "Add tiles" to add, and Reset (asks once) restores the built-in order. The order is the `quick_tiles` config key.
+- **Wi-Fi and Bluetooth panels** replace the tiles in the sheet, with a back glyph, the title, the radio's switch and a Settings glyph at the top.
+  - Wi-Fi lists Connected, Available and "Saved, not in range". There is one row per network, strongest first. Tap to connect, or to join with an inline password field. Hold for Disconnect or Forget. An 802.1X network goes to Settings.
+  - Bluetooth lists Paired and Available. Unnamed devices sit behind a "Show N unnamed devices" row. Tap to connect or pair; the pairing code is asked inline. Hold for Disconnect, Rename or Forget. The battery shows when the device reports it.
+  - Failures read in words ("Wrong password", "Pairing failed. Check the code"). A Bluetooth scan runs for 12 seconds.
+- **Brightness and volume sliders** stay under the tiles: flat rows of glyph, a 2 px track with a bar thumb, and a tabular value. No brightness HUD.
+- **Notifications** sit below, flat on the sheet like an inbox: a caps NOTIFICATIONS caption with the count, then hairlines between rows. The title runs up to two lines and the body up to four, and runs of one app share a header.
+  - A row follows the finger sideways past a 12 px dead zone and fades as it goes. It leaves once it passes 35% of its width, or after a flick that way once it has moved a tenth; otherwise it springs back.
+  - **CLEAR ALL** asks first: one tap turns it into **CLEAR ALL?** for four seconds, and a second tap clears. Resident rows stay.
+  - With nothing to show, the whole section is hidden.
+- One radius (8 px) and one 20 px gutter across header, media, tiles, panels, sliders and notifications.
+- **Borders**: the CSS invariants in `todo.md` (no borders outside Settings) hold here with one exception. The shade's outlines are its own: the 1 px tile outline (dashed in edit mode), the media card's outline, and the outlined prompt in the Wi-Fi and Bluetooth panels. Everything else is borderless.
 
 ### Docked monitor (river with xxwm)
 
