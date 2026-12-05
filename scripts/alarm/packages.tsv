@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: MPL-2.0
+# The SpheniscaOS package set on Arch Linux ARM (aarch64), with the Debian
+# (trixie) package it replaces. snapshot.sh locks every set and its full
+# dependency closure; make-rootfs.sh installs the "image" set (plus any set
+# named in ROOTFS_SETS); make-initramfs.sh unpacks the "initramfs" set.
+#
+#   image      installed in the phone root
+#   later      locked now, installed once the hardware is up (modem, ...)
+#   build      to build river (patched), xxwm and xx-keyboard; not in the image
+#   initramfs  unpacked into the busybox initramfs (scripts/pixel)
+#
+# ALARM versions and the packages missing from ALARM: docs/alarm-base.md.
+# set	alarm	debian	why
+# --- Base and firmware ------------------------------------------------------
+image	base	(debootstrap minbase) systemd-sysv	filesystem, glibc, bash, coreutils, systemd, pacman
+image	archlinuxarm-keyring	debian-archive-keyring	ALARM package signing keys for pacman on the phone
+image	sudo	sudo	admin access for the user
+image	openssh	openssh-server	ssh over USB NCM during bring-up (not enabled by default)
+image	ca-certificates	ca-certificates	TLS trust store
+image	linux-firmware-other	firmware-misc-nonfree	carries arm/mali/arch11.8/mali_csffw.bin (Panthor)
+image	wireless-regdb	wireless-regdb	cfg80211 regulatory database
+# --- Graphics -------------------------------------------------------------------
+image	mesa	libgl1-mesa-dri libegl-mesa0 libgbm1	panfrost gallium driver (Panthor kernel driver), Mesa 26.3
+image	vulkan-panfrost	mesa-vulkan-drivers	PanVK
+image	vulkan-icd-loader	libvulkan1	Vulkan loader
+image	mesa-utils	mesa-utils	eglinfo/glxinfo for bring-up
+image	vulkan-tools	vulkan-tools	vulkaninfo for bring-up
+image	libdrm	libdrm2 libdrm-tests	modetest
+# --- Compositor and session --------------------------------------------------------
+image	river	(not in Debian)	river 0.5 runtime closure; replaced by our patched build (xx-wm/wm/river)
+image	wlroots0.20	(not in trixie)	river's wlroots
+image	greetd	greetd	login manager; [initial_session] starts XX-WM
+image	wlr-randr	wlr-randr	output scale in the river session
+image	wl-clipboard	wl-clipboard	clipboard tools used by XX-WM
+image	grim	grim	screenshots
+image	wtype	wtype	text injection used by XX-WM
+image	wlsunset	wlsunset	night light
+image	brightnessctl	brightnessctl	backlight
+image	xdg-desktop-portal	xdg-desktop-portal	portals
+image	xdg-desktop-portal-gtk	xdg-desktop-portal-gtk	portals
+image	xdg-desktop-portal-wlr	xdg-desktop-portal-wlr	screen sharing portal
+image	foot	foot	terminal for bring-up
+# --- GTK and Python (XX-WM shell) ----------------------------------------------------
+image	gtk4	libgtk-4-1 gir1.2-gtk-4.0	toolkit
+image	libadwaita	libadwaita-1-0 gir1.2-adw-1	toolkit
+image	gtk4-layer-shell	libgtk4-layer-shell0 gir1.2-gtk4layershell-1.0 gir1.2-gtk4sessionlock-1.0	layer shell and session lock
+image	python	python3	shell runtime
+image	python-gobject	python3-gi	GI bindings
+image	python-cairo	python3-gi-cairo python3-cairo	cairo bindings
+image	python-pywayland	python3-pywayland	Wayland protocol client
+image	python-phonenumbers	python3-phonenumbers	dialer, contacts
+image	python-cryptography	python3-cryptography	auth, email
+image	python-zeroconf	python3-zeroconf	share
+image	python-ytmusicapi	python3-ytmusicapi	music
+image	python-pillow	python3-pil	images
+image	python-dateutil	python3-dateutil	calendar
+image	python-libevdev	python3-libevdev	input
+image	python-pynacl	python3-nacl	share
+image	python-requests	python3-requests	network
+image	python-secretstorage	python3-secretstorage	secrets
+image	python-pyopenssl	python3-openssl	email
+image	python-numpy	python3-numpy	captions, vitals
+image	python-fonttools	python3-fonttools	fonts
+image	gst-python	python3-gst-1.0	media from Python
+image	libsecret	gir1.2-secret-1	secrets
+image	libnotify	gir1.2-notify-0.7	notifications
+image	gsettings-desktop-schemas	gsettings-desktop-schemas	gsettings
+image	adwaita-icon-theme	adwaita-icon-theme	icons
+image	noto-fonts	fonts-noto-core	fonts
+image	ttf-jetbrains-mono	fonts-jetbrains-mono	fonts
+image	ttf-jetbrains-mono-nerd	(not in Debian)	fonts
+image	ttf-space-mono-nerd	(not in Debian)	fonts
+# --- Media --------------------------------------------------------------------------
+image	gstreamer	gstreamer1.0-tools gir1.2-gstreamer-1.0	media
+image	gst-plugins-base	gstreamer1.0-plugins-base gir1.2-gst-plugins-base-1.0	media
+image	gst-plugins-good	gstreamer1.0-plugins-good	media
+image	gst-plugins-bad	gstreamer1.0-plugins-bad	media
+image	gst-libav	gstreamer1.0-libav	media
+image	yt-dlp	yt-dlp	media
+image	nodejs	nodejs	yt-dlp JavaScript challenges
+image	zbar	zbar-tools	QR codes (auth)
+image	sqlite	sqlite3	sqlite3 CLI used by apps
+# --- Networking -----------------------------------------------------------------------
+image	networkmanager	network-manager	Wi-Fi and mobile data (nmcli)
+image	wpa_supplicant	wpasupplicant	Wi-Fi backend
+image	nftables	nftables	firewall (XX-WM settings)
+image	iptables	iptables	nftables backend (Arch's iptables replaces iptables-nft)
+image	avahi	avahi-daemon	discovery (share)
+image	bluez	bluez	Bluetooth
+image	bluez-utils	bluez	bluetoothctl
+image	openssl	openssl	certificates (auth, share)
+# --- Audio -------------------------------------------------------------------------------
+image	pipewire	pipewire	audio server
+image	pipewire-pulse	pipewire-pulse	PulseAudio protocol
+image	pipewire-alsa	pipewire-alsa	ALSA clients
+image	wireplumber	wireplumber	session manager
+image	alsa-ucm-conf	alsa-ucm-conf	use-case maps
+image	alsa-utils	alsa-utils	amixer, aplay
+image	libpulse	pulseaudio-utils	pactl (used by XX-WM)
+image	pipewire-jack	pipewire-jack	pins the JACK provider to PipeWire (else jack2)
+# --- Phone services ------------------------------------------------------------------------
+image	polkit	polkitd gir1.2-polkit-1.0	privileged settings
+image	upower	upower	battery
+image	iio-sensor-proxy	iio-sensor-proxy	rotation, light
+image	geoclue	geoclue-2.0	location
+image	feedbackd	feedbackd	haptics, LEDs, sounds
+image	evtest	evtest	input debugging
+later	modemmanager	modemmanager	modem (once the modem is up)
+later	libqmi	libqmi-utils	modem
+later	libmbim	libmbim-utils	modem
+# --- Build (river, xxwm, xx-keyboard, our own packages) ------------------------------------
+build	base-devel	build-essential	makepkg for our own packages
+build	zig	(not in Debian)	river 0.5 needs Zig 0.16
+build	rust	rustc cargo	xxwm
+build	wayland	libwayland-dev	river, xxwm
+build	wayland-protocols	wayland-protocols	river, xx-keyboard
+build	libxkbcommon	libxkbcommon-dev	river
+build	libinput	libinput-dev	river
+build	libevdev	libevdev-dev	river
+build	pixman	libpixman-1-dev	river
+build	pkgconf	pkg-config	builds
+build	git	git	builds
+build	meson	meson	xx-wm, xx-keyboard
+build	ninja	ninja-build	xx-wm, xx-keyboard
+build	gettext	gettext	xx-keyboard
+build	libgmobile	libgmobile-dev	xx-keyboard (Arch name of gmobile)
+build	gtk3	libgtk-3-dev	xx-keyboard
+build	libhandy	libhandy-1-dev	xx-keyboard
+build	gnome-desktop	libgnome-desktop-3-dev	xx-keyboard
+build	json-glib	libjson-glib-dev	xx-keyboard
+build	dconf	dconf-cli	xx-keyboard
+build	hunspell	libhunspell-dev	xx-keyboard
+build	hunspell-en_us	hunspell-en-us	xx-keyboard
+build	npm	npm	media tooling
+# --- Initramfs (scripts/pixel/make-initramfs.sh, XXOS_DISTRO=alarm) ----------------------------
+initramfs	busybox	busybox-static	PID 1 and the shell
+initramfs	glibc	libc6	modetest and evtest
+initramfs	libdrm	libdrm2 libdrm-common libdrm-tests	modetest
+initramfs	evtest	evtest	input probe
