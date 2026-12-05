@@ -778,7 +778,7 @@ an open problem on every Tensor port.
     `python3 -I` and checks the board id/rev it wrote with its `dump`.
   - Missing: `repo` (only for the AOSP manifest); `qemu-aarch64` (without it
     `make-initramfs.sh` skips the busybox applet check).
-- **Build machine** (valkyrie, through the farm scheduler; 2026-12-05): clang and
+- **Build machine** (through the job scheduler; 2026-12-05): clang and
   `ld.lld` 19.1.7 (`/usr/lib/llvm-19/bin`, not on `PATH`), `flex`, `bison`, `bc`,
   `lz4`, `dtc`, `curl`, `gpg` and `dpkg-deb` are there. Not there, and not installed:
   `mkbootimg` (the scripts fall back to AOSP's copy in `tools/aosp/`, copied over),
