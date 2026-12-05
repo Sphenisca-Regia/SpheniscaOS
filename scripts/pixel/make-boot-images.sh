@@ -1,133 +1,199 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# Pack the Android v4 boot images for one Linux slot of the Pixel 9 Pro
-# (caiman; XXOS_DEVICE=tokay for the Pixel 9) and write the fastboot
-# commands that would flash them. It does not run them: flashing is a
-# person at the bench with the checklist in docs/pixel-9-bringup.md
-# section 7.
+# Pack the images for the Pixel 9 Pro (caiman; XXOS_DEVICE=tokay for the
+# Pixel 9) and write FLASH-PLAN.txt, the fastboot steps an owner may take
+# with them. It only writes files: nothing here talks to a phone. Every step
+# of the plan is the owner's decision at the bench (docs/pixel-9-bringup.md
+# section 7 and the brick-risk register there).
 #
-#   LINUX_SLOT=b make-boot-images.sh grapheneos|aosp|mainline
+#   make-boot-images.sh mainline         both paths below
+#   make-boot-images.sh grapheneos|aosp  slot-B layout with Google's DTB
 #
-# Environment:
-#   XXOS_DEVICE  caiman (default) or tokay, see config.sh
-#   LINUX_SLOT   a or b, the slot that does NOT hold the working Android
-#   XXOS_ROOT    ram (default), usb or PARTLABEL=userdata (see initramfs/init)
-#   EXTRA_CMDLINE  appended to the kernel command line
+# Two ways to boot, both on the inactive slot B only (slot A keeps the
+# stock system; there is no option for slot A):
 #
-# Output in $XXOS_PIXEL_WORK/out/<device>/<track>/images: boot.img,
-# vendor_boot.img, init_boot.img (stand-in), dtbo.img and (downstream)
-# vendor_kernel_boot.img, each with an AVB hash footer signed by a local
-# development key and padded to its partition; ramboot/ with unpadded
-# boot.img and vendor_boot.img for a RAM boot; FLASH-PLAN.txt. Fails if an
-# image does not fit its partition.
+#   ramboot/boot.img  RAM boot (mainline): Image-ramboot.gz from
+#       `build-kernel.sh mainline ramboot`, which carries our device tree and
+#       the initramfs, so `fastboot boot` needs nothing from the phone's own
+#       partitions. Writes nothing to the phone.
+#   slot-b/*.img      ABL-native slot-B layout: boot (kernel), init_boot
+#       (empty ramdisk), vendor_boot (empty ramdisk fragment),
+#       vendor_kernel_boot (our DTB and the initramfs; Google's bootloader
+#       reads the base DTB from here) and dtbo (one entry with the board's
+#       id/rev, so the bootloader finds a match).
+#
+# The kernel command line is in the device tree (/chosen/bootargs), built
+# from the boot profile (config.sh); this script refuses a kernel built for
+# another profile. Images carry AVB hash footers signed by a local
+# development key (doc section 3.2) and are checked against their
+# partition sizes.
+#
+# Output: $XXOS_PIXEL_WORK/out/<device>/<track>/images (see build_out in
+# config.sh). Nothing is flashed.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source-path=SCRIPTDIR source=config.sh
 . "$HERE/config.sh"
-need avbtool openssl dtc
+need avbtool openssl dtc cpio lz4 gzip sha256sum python3
 
-track=${1:-grapheneos}
-slot=${LINUX_SLOT:-}
-case $slot in a | b) ;; *) die "set LINUX_SLOT=a or b (the slot without Android)" ;; esac
-out=$XXOS_OUT/$track
+track=${1:-mainline}
+# Linux lives on slot B and nowhere else (brick-risk register N5).
+case ${LINUX_SLOT:-b} in
+b) ;;
+*) die "Linux goes on slot b only; slot a keeps the stock system" ;;
+esac
+out=$(build_out "$track")
 img=$out/images
-initramfs=$out/initramfs.cpio.lz4
-[ -f "$initramfs" ] || die "no $initramfs; run make-initramfs.sh $track"
-rm -rf "$img" && mkdir -p "$img"
+rm -rf "$img"
+mkdir -p "$img/slot-b"
 
-# mkbootimg: the host's, else the copy in a downstream tree.
+# mkbootimg: the host's, else the copy in tools/aosp or a downstream tree.
 MKBOOTIMG=${MKBOOTIMG:-$(command -v mkbootimg || true)}
-for t in grapheneos aosp; do
+for f in "$XXOS_PIXEL_WORK/tools/aosp/mkbootimg/mkbootimg.py" \
+    "$XXOS_PIXEL_WORK/src/grapheneos/tools/mkbootimg/mkbootimg.py" \
+    "$XXOS_PIXEL_WORK/src/aosp/tools/mkbootimg/mkbootimg.py"; do
     [ -n "$MKBOOTIMG" ] && break
-    f=$XXOS_PIXEL_WORK/src/$t/tools/mkbootimg/mkbootimg.py
-    [ -f "$f" ] && MKBOOTIMG="python3 $f"
+    [ -f "$f" ] && MKBOOTIMG="python3 -I $f"
 done
-[ -n "$MKBOOTIMG" ] || die "no mkbootimg (install android-tools or fetch a downstream tree)"
+[ -n "$MKBOOTIMG" ] || die "no mkbootimg (android-tools, or fetch tools/aosp/mkbootimg)"
+MKDTBOIMG=${MKDTBOIMG:-$XXOS_PIXEL_WORK/tools/aosp/libufdt/utils/src/mkdtboimg.py}
 
-cmdline="console=tty0 clk_ignore_unused pd_ignore_unused printk.devkmsg=on bootconfig"
-cmdline="$cmdline xxos.root=${XXOS_ROOT:-ram} xxos.device=$DEVICE"
+mkboot() { # mkbootimg with the shared arguments
+    # shellcheck disable=SC2086 # MKBOOTIMG may be "python3 -I path"
+    $MKBOOTIMG --header_version 4 "$@"
+}
 
+# Google's boot.img carries an LZ4 legacy-frame kernel (the magic of the
+# stock caiman kernel, docs/pixel-9-pro-stock-dt.md section 2); repack ours
+# the same way.
+kernel_lz4() { # kernel_lz4 IMAGE.gz OUT
+    gzip -dc "$1" | lz4 -l -12 -q - "$2"
+}
+
+# An empty initramfs (one directory, so the archive is not zero bytes) for
+# init_boot and the vendor_boot fragment: the real one is in
+# vendor_kernel_boot, which the kernel unpacks after these.
+empty=$img/empty.cpio.lz4
+mkdir -p "$img/empty.d/xxos"
+(cd "$img/empty.d" && find . | cpio -o -H newc -R 0:0 --quiet) | lz4 -l -9 -q >"$empty"
+rm -rf "$img/empty.d"
+
+# --- Track inputs ---------------------------------------------------------------
 case $track in
-grapheneos | aosp)
-    dist=$out/dist
-    kernel=$dist/Image.lz4
-    # DP notifications on; swiotlb as the stock vendor_boot sets it. The
-    # stock caiman command line (CP1A.260505.005) does not disable the
-    # memory cgroup, which systemd needs; neither do we. Firmware is found
-    # in /lib/firmware, the kernel's default path.
-    cmdline="$cmdline exynos_drm.dp_enabled=1 swiotlb=noforce"
-    for f in "$kernel" "$dist/vendor_kernel_boot.img" "$dist/dtbo.img"; do
-        [ -f "$f" ] || die "missing $f; run build-kernel.sh $track"
-    done
-    cp "$dist/vendor_kernel_boot.img" "$img/vendor_kernel_boot.img"
-    cp "$dist/dtbo.img" "$img/dtbo.img"
-    dtb_args=
-    ;;
 mainline)
-    kernel=$out/Image.gz
     dtb=$out/$(basename "$MAINLINE_DTB")
-    for f in "$kernel" "$dtb"; do
+    initramfs=$out/initramfs.cpio.lz4
+    for f in "$out/Image.gz" "$dtb" "$out/build.info"; do
         [ -f "$f" ] || die "missing $f; run build-kernel.sh mainline"
     done
-    dtb_args="--dtb $dtb"
-    # A minimal overlay carrying the device's board id, so the bootloader finds
-    # a matching dtbo entry without applying Android's overlays to the
-    # mainline tree (the approach the Pixel 9a mainline port uses).
-    MKDTIMG=${MKDTIMG:-$(command -v mkdtimg || true)}
-    for t in grapheneos aosp; do
-        [ -n "$MKDTIMG" ] && break
-        f=$XXOS_PIXEL_WORK/src/$t/prebuilts/kernel-build-tools/linux-x86/bin/mkdtimg
-        [ -x "$f" ] && MKDTIMG=$f
-    done
-    if [ -n "$MKDTIMG" ]; then
-        cat >"$img/board.dts" <<EOF
+    [ -f "$initramfs" ] || die "no $initramfs; run make-initramfs.sh mainline"
+    # The device tree carries the command line of the profile it was built
+    # with; refuse to pack one built for another profile.
+    want=$(xxos_bootargs)
+    have=$(sed -n 's/^bootargs=//p' "$out/build.info")
+    [ "$have" = "$want" ] || die "the kernel was built for another boot profile:
+  built:   $have
+  current: $want
+rebuild with build-kernel.sh mainline (same XXOS_* settings as now)"
+    kernel_lz4 "$out/Image.gz" "$img/Image.lz4"
+    kernel=$img/Image.lz4
+    # A one-entry dtbo with the board's id/rev. Its overlay only adds a
+    # property at the root and refers to no label, so it applies to any
+    # base. The stock table's entries carry board_id/board_rev at their
+    # root too (stock DT doc section 4).
+    cat >"$img/board.dts" <<EOF
 /dts-v1/;
 /plugin/;
+
 / {
 	board_id = <$BOARD_ID>;
 	board_rev = <$BOARD_REV>;
+
 	fragment@0 {
 		target-path = "/";
-		__overlay__ { xxos,board = "$DEVICE"; };
+		__overlay__ {
+			xxos,board = "$DEVICE";
+		};
 	};
 };
 EOF
-        dtc -@ -I dts -O dtb -o "$img/board.dtbo" "$img/board.dts"
-        "$MKDTIMG" create "$img/dtbo.img" --page_size=4096 \
-            --id=/:board_id --rev=/:board_rev "$img/board.dtbo"
-    else
-        echo "warning: no mkdtimg; the plan erases dtbo instead" >&2
-    fi
+    dtc -@ -q -I dts -O dtb -o "$img/board.dtbo" "$img/board.dts"
+    [ -f "$MKDTBOIMG" ] || die "no mkdtboimg.py at $MKDTBOIMG (AOSP libufdt, docs/pixel-9-pro-stock-dt.md section 1)"
+    python3 -I "$MKDTBOIMG" create "$img/slot-b/dtbo.img" --page_size=4096 \
+        --id="$BOARD_ID" --rev="$BOARD_REV" "$img/board.dtbo" >/dev/null
+    python3 -I "$MKDTBOIMG" dump "$img/slot-b/dtbo.img" >"$img/dtbo.dump"
+    grep -q "id = $(printf '%08x' "$BOARD_ID")" "$img/dtbo.dump" ||
+        die "dtbo.img does not carry board id $BOARD_ID (see $img/dtbo.dump)"
+    grep -q "rev = $(printf '%08x' "$BOARD_REV")" "$img/dtbo.dump" ||
+        die "dtbo.img does not carry board rev $BOARD_REV (see $img/dtbo.dump)"
+    # The base device tree and the initramfs. mkbootimg's default load
+    # addresses are the stock ones (kernel 0x10008000, ramdisk 0x11000000,
+    # tags 0x10000100, dtb 0x11f00000).
+    mkboot --pagesize 2048 --dtb "$dtb" \
+        --ramdisk_type platform --ramdisk_name xxos \
+        --vendor_ramdisk_fragment "$initramfs" \
+        --vendor_boot "$img/slot-b/vendor_kernel_boot.img"
+    # Empty vendor_boot: on zumapro the bootloader ignores its command line
+    # (survey 3.2), so it carries none.
+    mkboot --pagesize 2048 \
+        --ramdisk_type platform --ramdisk_name xxos-empty \
+        --vendor_ramdisk_fragment "$empty" \
+        --vendor_boot "$img/slot-b/vendor_boot.img"
     ;;
-*) die "unknown track '$track'" ;;
+grapheneos | aosp)
+    dist=$out/dist
+    kernel=$dist/Image.lz4
+    initramfs=$out/initramfs.cpio.lz4
+    for f in "$kernel" "$dist/vendor_kernel_boot.img" "$dist/dtbo.img"; do
+        [ -f "$f" ] || die "missing $f; run build-kernel.sh $track"
+    done
+    [ -f "$initramfs" ] || die "no $initramfs; run make-initramfs.sh $track"
+    # Google's DTB and first-stage modules come in the dist
+    # vendor_kernel_boot and dtbo; our initramfs rides in vendor_boot. The
+    # command line is the one in Google's DTB; the vendor_boot one is kept
+    # for bootloaders that read it.
+    cp "$dist/vendor_kernel_boot.img" "$dist/dtbo.img" "$img/slot-b/"
+    mkboot --pagesize 2048 \
+        --vendor_cmdline "$(xxos_bootargs) swiotlb=noforce" \
+        --ramdisk_type platform --ramdisk_name xxos \
+        --vendor_ramdisk_fragment "$initramfs" \
+        --vendor_boot "$img/slot-b/vendor_boot.img"
+    ;;
+*) die "unknown track '$track' (mainline, grapheneos or aosp)" ;;
 esac
-cmdline="$cmdline ${EXTRA_CMDLINE:-}"
 
-# --- Images -----------------------------------------------------------------
-# shellcheck disable=SC2086 # MKBOOTIMG may be "python3 path"
-$MKBOOTIMG --header_version 4 \
-    --kernel "$kernel" \
+mkboot --kernel "$kernel" \
     --os_version "$OS_VERSION" --os_patch_level "$OS_PATCH_LEVEL" \
-    --output "$img/boot.img"
-# shellcheck disable=SC2086 # MKBOOTIMG and dtb_args split on purpose
-$MKBOOTIMG --header_version 4 --pagesize 2048 \
-    $dtb_args \
-    --vendor_cmdline "$cmdline" \
-    --ramdisk_type platform --ramdisk_name xxos \
-    --vendor_ramdisk_fragment "$initramfs" \
-    --vendor_boot "$img/vendor_boot.img"
-# A stand-in init_boot with an almost empty ramdisk, for the case where the
-# bootloader refuses a slot whose init_boot is erased (the plan's fallback).
-mkdir -p "$img/init_boot.d/xxos"
-(cd "$img/init_boot.d" && find . | cpio -o -H newc -R 0:0 --quiet) | lz4 -l -9 -q >"$img/init_boot.cpio.lz4"
-rm -rf "$img/init_boot.d"
-# shellcheck disable=SC2086 # MKBOOTIMG may be "python3 path"
-$MKBOOTIMG --header_version 4 \
-    --ramdisk "$img/init_boot.cpio.lz4" \
+    --output "$img/slot-b/boot.img"
+mkboot --ramdisk "$empty" \
     --os_version "$OS_VERSION" --os_patch_level "$OS_PATCH_LEVEL" \
-    --output "$img/init_boot.img"
+    --output "$img/slot-b/init_boot.img"
 
-# --- AVB hash footers with a local development key -------------------------
+# --- RAM boot (mainline) -----------------------------------------------------------
+ramboot=
+if [ "$track" = mainline ]; then
+    if [ -f "$out/Image-ramboot.gz" ] && [ -f "$out/ramboot.info" ]; then
+        have=$(sed -n 's/^bootargs=//p' "$out/ramboot.info")
+        [ "$have" = "$want" ] || die "Image-ramboot.gz was built for another boot profile:
+  built:   $have
+  current: $want
+rebuild with build-kernel.sh mainline ramboot"
+        # The initramfs built in must be the current one.
+        built=$(sed -n 's/^initramfs_sha256=//p' "$out/ramboot.info")
+        now=$(lz4 -dc "$initramfs" | sha256sum | cut -d' ' -f1)
+        [ "$built" = "$now" ] || die "Image-ramboot.gz carries an older initramfs; rebuild with build-kernel.sh mainline ramboot"
+        mkdir -p "$img/ramboot"
+        kernel_lz4 "$out/Image-ramboot.gz" "$img/Image-ramboot.lz4"
+        mkboot --kernel "$img/Image-ramboot.lz4" \
+            --os_version "$OS_VERSION" --os_patch_level "$OS_PATCH_LEVEL" \
+            --output "$img/ramboot/boot.img"
+        ramboot=$img/ramboot/boot.img
+    else
+        echo "note: no Image-ramboot.gz; run build-kernel.sh mainline ramboot for the RAM-boot image" >&2
+    fi
+fi
+
+# --- AVB hash footers with a local development key ---------------------------------
 # A Pixel 9a refused unfooted images and booted footed ones (doc 3.2). The
 # key is generated here and stays in the work area; an unlocked bootloader
 # does not check whose it is.
@@ -143,7 +209,8 @@ fits() { # fits IMAGE PARTITION SIZE: die unless IMAGE fits the partition
 footer() { # footer IMAGE PARTITION SIZE [extra avbtool args]
     f=$1 part=$2 size=$3
     shift 3
-    # The footer and hash tree need room after the image itself.
+    avbtool erase_footer --image "$f" 2>/dev/null || true
+    # The footer needs room after the image itself.
     [ "$(wc -c <"$f")" -lt "$size" ] || die "$f does not fit $part ($size bytes)"
     avbtool add_hash_footer --image "$f" --partition_name "$part" \
         --partition_size "$size" --key "$key" --algorithm SHA256_RSA2048 \
@@ -153,85 +220,86 @@ footer() { # footer IMAGE PARTITION SIZE [extra avbtool args]
 boot_props="--prop com.android.build.boot.os_version:${OS_VERSION%%.*}
     --prop com.android.build.boot.security_patch:$SECURITY_PATCH"
 
-# RAM-boot copies first, from the unpadded images: `fastboot stage
-# vendor_boot.img` then `fastboot boot boot.img` sends whole files, and the
-# partition copies below are padded to 64 MiB each. Footed to their own size.
-mkdir -p "$img/ramboot"
-cp "$img/boot.img" "$img/vendor_boot.img" "$img/ramboot/"
-fits "$img/ramboot/boot.img" boot "$BOOT_SIZE"
-fits "$img/ramboot/vendor_boot.img" vendor_boot "$VENDOR_BOOT_SIZE"
-# shellcheck disable=SC2086 # boot_props split on purpose (no spaces inside)
-avbtool add_hash_footer --image "$img/ramboot/boot.img" --partition_name boot \
-    --dynamic_partition_size --key "$key" --algorithm SHA256_RSA2048 \
-    --rollback_index 0 $boot_props
-avbtool add_hash_footer --image "$img/ramboot/vendor_boot.img" \
-    --partition_name vendor_boot --dynamic_partition_size --key "$key" \
-    --algorithm SHA256_RSA2048 --rollback_index 0
-ramboot=$(($(wc -c <"$img/ramboot/boot.img") + $(wc -c <"$img/ramboot/vendor_boot.img")))
-echo "RAM-boot payload (boot + staged vendor_boot): $((ramboot / 1024)) KiB"
-if [ "$ramboot" -gt "$RAMBOOT_WARN_SIZE" ]; then
-    echo "warning: RAM-boot payload over $((RAMBOOT_WARN_SIZE / 1048576)) MiB." >&2
-    echo "  On a Pixel 8a, fastboot boot of ~155 MB hung the bootloader and" >&2
-    echo "  ~77 MB worked (reported by macos-pixel8a). Flash the slot instead" >&2
-    echo "  or slim the initramfs." >&2
+# The RAM-boot image is sent whole, so it is footed to its own size, not
+# padded to the partition. Its payload is bounded: on a Pixel 8a a ~155 MB
+# `fastboot boot` hung the bootloader and ~77 MB worked (reported by
+# macos-pixel8a, not measured on a G4).
+if [ -n "$ramboot" ]; then
+    fits "$ramboot" boot "$BOOT_SIZE"
+    # shellcheck disable=SC2086 # boot_props split on purpose (no spaces inside)
+    avbtool add_hash_footer --image "$ramboot" --partition_name boot \
+        --dynamic_partition_size --key "$key" --algorithm SHA256_RSA2048 \
+        --rollback_index 0 $boot_props
+    n=$(wc -c <"$ramboot")
+    echo "RAM-boot image: $((n / 1024)) KiB (limit $((RAMBOOT_WARN_SIZE / 1048576)) MiB)"
+    [ "$n" -le "$RAMBOOT_WARN_SIZE" ] ||
+        die "the RAM-boot image is over $((RAMBOOT_WARN_SIZE / 1048576)) MiB; slim the initramfs"
 fi
 
+s=$img/slot-b
 # shellcheck disable=SC2086 # boot_props split on purpose (no spaces inside)
-footer "$img/boot.img" boot "$BOOT_SIZE" $boot_props
-footer "$img/vendor_boot.img" vendor_boot "$VENDOR_BOOT_SIZE"
-footer "$img/init_boot.img" init_boot "$INIT_BOOT_SIZE" \
+footer "$s/boot.img" boot "$BOOT_SIZE" $boot_props
+footer "$s/init_boot.img" init_boot "$INIT_BOOT_SIZE" \
     --prop "com.android.build.init_boot.os_version:${OS_VERSION%%.*}" \
     --prop "com.android.build.init_boot.security_patch:$SECURITY_PATCH"
-if [ -f "$img/vendor_kernel_boot.img" ]; then
-    avbtool erase_footer --image "$img/vendor_kernel_boot.img" 2>/dev/null || true
-    footer "$img/vendor_kernel_boot.img" vendor_kernel_boot "$VENDOR_KERNEL_BOOT_SIZE"
-fi
-if [ -f "$img/dtbo.img" ]; then
-    avbtool erase_footer --image "$img/dtbo.img" 2>/dev/null || true
-    footer "$img/dtbo.img" dtbo "$DTBO_SIZE"
-fi
+footer "$s/vendor_boot.img" vendor_boot "$VENDOR_BOOT_SIZE"
+footer "$s/vendor_kernel_boot.img" vendor_kernel_boot "$VENDOR_KERNEL_BOOT_SIZE"
+footer "$s/dtbo.img" dtbo "$DTBO_SIZE"
 
-# --- The plan, as text -----------------------------------------------------------
+# --- The plan, as text -------------------------------------------------------------
+# Words the plan must never contain are kept out of this text too, so the
+# check at the end can be strict.
 plan=$img/FLASH-PLAN.txt
+ok="owner OK at the time"
 {
-    echo "# xx-os $DEVICE_NAME ($DEVICE), track $track, Linux on slot $slot."
-    echo "# Generated $(date -u +%Y-%m-%dT%H:%MZ). Read docs/pixel-9-bringup.md 7 first."
-    echo "# Phone in bootloader fastboot (power + volume down), not fastbootd."
+    echo "# xx-os $DEVICE_NAME ($DEVICE), track $track. Linux on slot b only."
+    echo "# Generated $(date -u +%Y-%m-%dT%H:%MZ); profile $XXOS_BOOT_PROFILE, panel $XXOS_PANEL."
+    echo "# Nothing here runs by itself. Each step is tagged with its brick-risk"
+    echo "# id (docs/pixel-9-bringup.md, risk register) and needs the owner's OK"
+    echo "# at the time, every time. Slot b partitions only; nothing is wiped;"
+    echo "# the other slot keeps $FALLBACK_OS."
+    echo "# Phone in bootloader fastboot (Power + Volume Down), not fastbootd."
     echo
-    echo "fastboot getvar product            # must say $DEVICE"
-    echo "fastboot getvar current-slot       # must NOT be $slot (the other slot keeps $FALLBACK_OS)"
-    echo "fastboot getvar unlocked           # must say yes"
+    echo "## Step 1 (P4, read-only)"
+    echo "fastboot getvar product            # P4, $ok: must say $DEVICE (N8)"
+    echo "fastboot getvar unlocked           # P4, $ok: must say yes"
+    echo "fastboot getvar current-slot       # P4, $ok: must not be b"
     echo
-    echo "fastboot flash boot_$slot $img/boot.img"
-    echo "fastboot flash vendor_boot_$slot $img/vendor_boot.img"
-    if [ -f "$img/vendor_kernel_boot.img" ]; then
-        echo "fastboot flash vendor_kernel_boot_$slot $img/vendor_kernel_boot.img"
+    echo "## Step 2 (P3, writes nothing): RAM boot"
+    if [ -n "$ramboot" ]; then
+        echo "fastboot boot $ramboot   # P3, $ok"
+        echo "# Back to fastboot: hold Power for 30 s, or Volume Down + Power ~20 s."
     else
-        echo "fastboot erase vendor_kernel_boot_$slot   # the DTB comes from vendor_boot"
+        echo "# (no RAM-boot image in this build: build-kernel.sh mainline ramboot)"
     fi
-    echo "fastboot erase init_boot_$slot            # our ramdisk is in vendor_boot"
-    echo "#   if the bootloader then refuses the slot: fastboot flash init_boot_$slot $img/init_boot.img"
-    if [ -f "$img/dtbo.img" ]; then
-        echo "fastboot flash dtbo_$slot $img/dtbo.img"
-    else
-        echo "fastboot erase dtbo_$slot"
-    fi
-    echo "fastboot --set-active=$slot"
-    echo "fastboot reboot"
     echo
-    echo "# Or, without flashing, a RAM boot of the same kernel and ramdisk"
-    echo "# ($((ramboot / 1024)) KiB; see the doc on the size limit):"
-    echo "#   fastboot stage $img/ramboot/vendor_boot.img"
-    echo "#   fastboot boot $img/ramboot/boot.img"
+    echo "## Step 3 (P6): write slot b"
+    for p in boot init_boot vendor_boot vendor_kernel_boot dtbo; do
+        echo "fastboot flash ${p}_b $s/$p.img   # P6, $ok"
+    done
     echo
-    echo "# Rollback: power + volume down into fastboot, then"
-    echo "#   fastboot --set-active=$( [ "$slot" = a ] && echo b || echo a ) && fastboot reboot"
+    echo "## Step 4 (P7): boot slot b"
+    echo "# Making slot b the active slot is its own decision (P7, $ok)."
+    echo "# It is not written out here: follow docs/pixel-9-bringup.md section 7."
+    echo "fastboot reboot   # P7, $ok: only after that switch"
+    echo
+    echo "## Way back"
+    echo "# Power + Volume Down into fastboot, make the stock slot active again"
+    echo "# (P7, $ok, doc section 7), reboot."
 } >"$plan"
 
-# Every partition the plan writes or erases is on the Linux slot.
-bad=$(grep -E '^fastboot (flash|erase) ' "$plan" | awk -v s="_$slot" '
-    { if (substr($3, length($3) - 1) != s) print $3 }')
-[ -z "$bad" ] || die "plan touches partitions outside slot $slot: $bad"
+# The plan's own rules: no wiping, nothing outside slot b, no verification
+# metadata, no slot switch spelled out, and every command tagged.
+for pat in 'erase' 'format' '_a([^a-z0-9]|$)' 'vbmeta' 'set.active' 'flashing' 'oem '; do
+    ! grep -niE "$pat" "$plan" || die "FLASH-PLAN.txt matches forbidden '$pat'"
+done
+bad=$(grep -E '^fastboot ' "$plan" | grep -vE "# P[0-9]+, $ok" || true)
+[ -z "$bad" ] || die "untagged steps in FLASH-PLAN.txt: $bad"
+bad=$(grep -E '^fastboot flash ' "$plan" | awk '
+    $3 !~ /^(boot|init_boot|vendor_boot|vendor_kernel_boot|dtbo)_b$/ { print $3 }')
+[ -z "$bad" ] || die "plan writes partitions outside the slot-b set: $bad"
 
-ls -l "$img"
-echo "plan: $plan (not executed)"
+(cd "$img" && find . -name '*.img' -type f | sort | xargs sha256sum) >"$img/SHA256SUMS"
+rm -f "$empty"
+find "$img" -name '*.img' -type f -exec ls -l {} + | awk '{ print $5, $NF }'
+echo "plan: $plan (nothing was flashed)"
