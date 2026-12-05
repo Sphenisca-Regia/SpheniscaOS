@@ -764,12 +764,25 @@ class DisplayManager:
             self._notify_blank_changed()
 
     def _on_output_power_failed(self) -> None:
-        """The compositor refused our mode change: that change never
-        happened, so the mirrored blank state stays as it was. The backend
-        already marked itself dead; future blank/wake use backlight/wlopm.
-        """
+        """The backend gave up on a mode change (the compositor kept
+        refusing it, or never confirmed it): that change most likely never
+        happened, so the mirrored blank state stays as it was. A screen
+        the shell wants on must not stay dark: power it on with wlopm and
+        bring the backlight back. A refused blank needs nothing, the
+        backlight is already off."""
         log.warning('output power mode change refused by compositor; '
                     'keeping mirrored blank state (%s)', self._blanked)
+        if self._blanked:
+            return
+
+        def _io() -> None:
+            try:
+                _wlopm('on')
+            except Exception:
+                log_exc('display_manager._on_output_power_failed: wlopm')
+            self._restore_backlight()
+
+        _run_io(_io)
 
     def _set_output_power(self, on: bool) -> bool:
         """Power all outputs off/on over the output-power protocol. True

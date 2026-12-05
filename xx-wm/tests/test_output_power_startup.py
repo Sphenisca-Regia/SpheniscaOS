@@ -265,6 +265,34 @@ class TestModeMirroring:
         assert backend.available is False
         assert backend.set_all(False) is False
 
+    def test_failed_wake_powers_on_with_wlopm_and_backlight(
+            self, dm_env, monkeypatch):
+        """A wake the backend gave up on must not leave the screen dark:
+        wlopm powers the outputs on and a dark backlight comes back."""
+        wlopm: list = []
+        monkeypatch.setattr(display_manager, '_wlopm',
+                            lambda mode: wlopm.append(mode) or True)
+        backend = FakeOutputPower(mode=True)
+        mgr, _changes = _build(monkeypatch, backend)
+        assert mgr._blanked is False
+        dm_env['level'] = '0'
+        backend.fire_failed()
+        assert wlopm == ['on']
+        assert dm_env['sets'][-1] == '200'
+        assert mgr._blanked is False
+
+    def test_failed_blank_leaves_the_screen_alone(self, dm_env,
+                                                  monkeypatch):
+        wlopm: list = []
+        monkeypatch.setattr(display_manager, '_wlopm',
+                            lambda mode: wlopm.append(mode) or True)
+        backend = FakeOutputPower(mode=True)
+        mgr, _changes = _build(monkeypatch, backend)
+        backend.fire_mode(False)
+        backend.fire_failed()
+        assert wlopm == []
+        assert mgr._blanked is True
+
 
 class TestBackendListenerFanout:
     @pytest.fixture
