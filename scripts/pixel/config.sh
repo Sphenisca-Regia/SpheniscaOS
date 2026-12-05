@@ -71,7 +71,12 @@ OS_PATCH_LEVEL=${OS_PATCH_LEVEL:-$DEF_OS_PATCH_LEVEL}
 SECURITY_PATCH=${SECURITY_PATCH:-$DEF_SECURITY_PATCH}
 
 # Builds and images per device: the mainline DTB and the board id differ.
+# Each track's output goes to $XXOS_OUT/<track>, or $XXOS_OUT/$XXOS_BUILD_NAME
+# to keep several builds of one track apart (see build_out).
 XXOS_OUT=$XXOS_PIXEL_WORK/out/$DEVICE
+build_out() { # build_out TRACK: the output directory of a track's build
+    echo "$XXOS_OUT/${XXOS_BUILD_NAME:-$1}"
+}
 
 # Partition sizes, the same on caiman and tokay: both BoardConfig.mk files in
 # device/google/caimito (commit 6f455bcfcb5ee238424fc3b4099d88f66606e0de)
@@ -112,7 +117,12 @@ MAINLINE_URL=https://github.com/Trijal08/kernel-mainline.git
 MAINLINE_BRANCH=zumapro-google-caimito
 MAINLINE_REF=9b8a7eeda5a20fb6fff389154d9e9783ac310b26
 MAINLINE_DEFCONFIG=zumapro_defconfig
-MAINLINE_DTB=exynos/google/zumapro-$DEVICE.dtb
+# Our board tree (scripts/pixel/dts/): the mainline one plus what Google's
+# bootloader needs. build-kernel.sh copies it into MAINLINE_DTS_DIR.
+MAINLINE_DTS_DIR=arch/arm64/boot/dts/exynos/google
+MAINLINE_DTB=exynos/google/xxos-zumapro-$DEVICE.dtb
+# The kernel patches build-kernel.sh applies (scripts/pixel/kernel-patches/).
+MAINLINE_PATCHES="0001-arm64-boot-with-a-built-in-device-tree.patch"
 
 # Reference pin, not fetched by default: the caiman DisplayPort branch, head
 # of 2026-09-17 (read 2026-12-05). Its DT change is also in the main tree
@@ -128,6 +138,55 @@ MAINLINE_DP_REF=11dc6858fc26a76ae010203259598df6bdeeda5e
 # driver is r54p2. Google's file: stays in the work area, never in git.
 MALI_CSF_FW_SRC=${MALI_CSF_FW_SRC:-mali_csffw-r54p2.bin}
 MALI_CSF_FW_PATH=${MALI_CSF_FW_PATH:-arm/mali/arch11.8/mali_csffw.bin}
+
+# --- Boot profile and command line --------------------------------------------
+# Google's bootloader ignores the vendor_boot command line on zumapro, so the
+# command line lives in our device tree's /chosen/bootargs; build-kernel.sh
+# writes it there from xxos_bootargs below. Rebuild the kernel (DTB) after
+# changing any of these.
+#
+# The USB-C SBU pair carries either the debug UART or the DisplayPort AUX
+# channel, never both in one boot:
+#   XXOS_BOOT_PROFILE=serial (default)  earlycon and a serial console; the
+#                       Type-C driver leaves SBU on the UART, so no DP
+#   XXOS_BOOT_PROFILE=dp                console on the screen only; SBU is
+#                       free for DP AUX
+# The serial profile also needs the UART routed to SBU by the bootloader
+# (fastboot oem uart enable: risk P2, docs/pixel-9-bringup.md).
+XXOS_BOOT_PROFILE=${XXOS_BOOT_PROFILE:-serial}
+case $XXOS_BOOT_PROFILE in
+serial | dp) ;;
+*) die "unknown XXOS_BOOT_PROFILE '$XXOS_BOOT_PROFILE' (serial or dp)" ;;
+esac
+# USI0 UART, ttySAC0. The Samsung earlycon driver keeps the rate the
+# bootloader set (3,000,000 after "fastboot oem uart config 3000000"); the
+# kernel console reprograms it to XXOS_CONSOLE's rate. 921600 by default:
+# WoodenWillis found 3 M unreliable on the host side.
+XXOS_EARLYCON=exynos4210,mmio32,0x10870000
+XXOS_CONSOLE=${XXOS_CONSOLE:-ttySAC0,921600n8}
+# What the bring-up init does to the PMIC's reboot-mode cell at start:
+# "bootloader" makes any later reset, watchdog included, come back to
+# fastboot; "keep" leaves it alone.
+XXOS_RESET_MODE=${XXOS_RESET_MODE:-bootloader}
+# First picture: "splash" keeps the bootloader's splash buffer on the panel
+# (simple-framebuffer); "decon" hands the panel to the DECON DRM driver.
+XXOS_PANEL=${XXOS_PANEL:-splash}
+case $XXOS_PANEL in
+splash | decon) ;;
+*) die "unknown XXOS_PANEL '$XXOS_PANEL' (splash or decon)" ;;
+esac
+
+xxos_bootargs() { # the kernel command line for the current profile
+    # The last console= is /dev/console; tty0 also shows the log on screen.
+    case $XXOS_BOOT_PROFILE in
+    serial) _ba="earlycon=$XXOS_EARLYCON console=tty0 console=$XXOS_CONSOLE tcpci_maxim.conf_sbu=1" ;;
+    dp) _ba="console=tty0 tcpci_maxim.conf_sbu=0" ;;
+    esac
+    _ba="$_ba clk_ignore_unused pd_ignore_unused printk.devkmsg=on bootconfig"
+    _ba="$_ba xxos.root=${XXOS_ROOT:-ram} xxos.device=$DEVICE"
+    _ba="$_ba xxos.profile=$XXOS_BOOT_PROFILE xxos.reset=$XXOS_RESET_MODE"
+    echo "$_ba${EXTRA_CMDLINE:+ $EXTRA_CMDLINE}"
+}
 
 # --- Debian for the bring-up initramfs and the first root. Stable is trixie. ----
 DEBIAN_MIRROR=${DEBIAN_MIRROR:-https://deb.debian.org/debian}

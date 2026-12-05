@@ -26,7 +26,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 need curl gpgv xz sha256sum bsdtar cpio lz4 readelf awk
 
 track=${1:-grapheneos}
-out=$XXOS_OUT/$track
+out=$(build_out "$track")
 cache=$XXOS_PIXEL_WORK/cache/debian-$DEBIAN_SUITE-arm64
 stage=$out/initramfs.d
 mkdir -p "$out" "$cache"
