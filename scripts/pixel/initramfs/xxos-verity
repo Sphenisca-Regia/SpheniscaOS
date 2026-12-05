@@ -1,0 +1,164 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: MPL-2.0
+# shellcheck shell=sh
+# xxos-verity: a read-only root behind dm-verity, from parameters that the
+# signed initramfs carries. The init calls it; it also runs on a build host,
+# for the tests (test-xxos-verity.sh) and to check an image before flashing.
+#
+# Why the parameters live in the initramfs: the initramfs is inside
+# init_boot or vendor_boot, which vbmeta_b hashes, so when the bootloader is
+# locked the root hash is as trusted as the kernel. The root partition may
+# be named on the kernel command line; that is safe, because a partition
+# with other contents does not match the root hash.
+#
+#   xxos-verity check PARAMS                 refuse a bad parameters file
+#   xxos-verity table PARAMS DEV             print the dm-verity table line
+#   xxos-verity verify PARAMS DEV            check every block in userspace
+#                                            (veritysetup verify; no mapper)
+#   xxos-verity open PARAMS DEV NAME         map DEV as /dev/mapper/NAME,
+#                                            read-only, with veritysetup or
+#                                            else dmsetup
+#
+# PARAMS is the file `avb.sh hashtree` writes next to the image (IMAGE.verity),
+# installed by make-initramfs.sh as /etc/xxos/verity.params. Lines are
+# NAME=VALUE; nothing in it is run. Every value is checked before use:
+#
+#   VERITY_PARTITION       the AVB partition name (lower case, digits, _)
+#   VERITY_VERSION         1
+#   VERITY_HASH_ALG        sha256 or sha512
+#   VERITY_DATA_BLOCK_SIZE, VERITY_HASH_BLOCK_SIZE   512, 1024, 2048 or 4096
+#   VERITY_DATA_BLOCKS     how many data blocks (> 0)
+#   VERITY_HASH_OFFSET     byte offset of the tree in DEV, a whole number of
+#                          hash blocks, at or after the data
+#   VERITY_SALT            hex
+#   VERITY_ROOT_HASH       hex, the length of the hash
+#   VERITY_ON_CORRUPTION   optional: restart (default, as Android does) or
+#                          panic
+#
+# Exit status is non-zero on any problem, and `open` then leaves nothing
+# mapped: the caller must not fall back to an unverified root.
+set -eu
+
+die() {
+    echo "xxos-verity: $*" >&2
+    exit 1
+}
+
+load() { # load PARAMS: set P_* from the file, refusing anything odd
+    [ -f "$1" ] || die "no parameters file $1"
+    P_PARTITION='' P_VERSION='' P_ALG='' P_DBS='' P_HBS='' P_BLOCKS=''
+    P_OFFSET='' P_SALT='' P_ROOT='' P_ON='' seen=' '
+    n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        case $line in '' | '#'*) continue ;; esac
+        key=${line%%=*}
+        val=${line#*=}
+        [ "$key" != "$line" ] || die "$1:$n: not NAME=VALUE"
+        case $seen in *" $key "*) die "$1:$n: $key given twice" ;; esac
+        seen="$seen$key "
+        case $key in
+        VERITY_PARTITION) P_PARTITION=$val ;;
+        VERITY_VERSION) P_VERSION=$val ;;
+        VERITY_HASH_ALG) P_ALG=$val ;;
+        VERITY_DATA_BLOCK_SIZE) P_DBS=$val ;;
+        VERITY_HASH_BLOCK_SIZE) P_HBS=$val ;;
+        VERITY_DATA_BLOCKS) P_BLOCKS=$val ;;
+        VERITY_HASH_OFFSET) P_OFFSET=$val ;;
+        VERITY_SALT) P_SALT=$val ;;
+        VERITY_ROOT_HASH) P_ROOT=$val ;;
+        VERITY_ON_CORRUPTION) P_ON=$val ;;
+        *) die "$1:$n: unknown name $key" ;;
+        esac
+    done <"$1"
+
+    for k in PARTITION VERSION HASH_ALG DATA_BLOCK_SIZE HASH_BLOCK_SIZE \
+        DATA_BLOCKS HASH_OFFSET SALT ROOT_HASH; do
+        case $seen in *" VERITY_$k "*) ;; *) die "$1: VERITY_$k missing" ;; esac
+    done
+    case $P_PARTITION in '' | *[!a-z0-9_]*) die "bad VERITY_PARTITION '$P_PARTITION'" ;; esac
+    [ "$P_VERSION" = 1 ] || die "VERITY_VERSION '$P_VERSION': only 1"
+    case $P_ALG in
+    sha256) hexlen=64 ;;
+    sha512) hexlen=128 ;;
+    *) die "VERITY_HASH_ALG '$P_ALG': sha256 or sha512" ;;
+    esac
+    for v in "$P_DBS" "$P_HBS"; do
+        case $v in 512 | 1024 | 2048 | 4096) ;; *) die "block size '$v': 512, 1024, 2048 or 4096" ;; esac
+    done
+    number "$P_BLOCKS" VERITY_DATA_BLOCKS
+    number "$P_OFFSET" VERITY_HASH_OFFSET
+    [ "$P_BLOCKS" -gt 0 ] || die "VERITY_DATA_BLOCKS is 0"
+    [ $((P_OFFSET % P_HBS)) = 0 ] || die "VERITY_HASH_OFFSET $P_OFFSET is not a whole number of $P_HBS-byte blocks"
+    [ "$P_OFFSET" -ge $((P_BLOCKS * P_DBS)) ] || die "VERITY_HASH_OFFSET $P_OFFSET lies inside the data"
+    hex "$P_SALT" VERITY_SALT
+    hex "$P_ROOT" VERITY_ROOT_HASH
+    [ "${#P_ROOT}" = "$hexlen" ] || die "VERITY_ROOT_HASH has ${#P_ROOT} hex digits, $P_ALG needs $hexlen"
+    case ${P_ON:-restart} in
+    restart) P_ON=restart_on_corruption ;;
+    panic) P_ON=panic_on_corruption ;;
+    *) die "VERITY_ON_CORRUPTION '$P_ON': restart or panic" ;;
+    esac
+}
+
+number() { # number VALUE NAME: plain decimal, no leading zero, 18 digits at most
+    case $1 in '' | *[!0-9]* | 0?*) die "$2 '$1' is not a number" ;; esac
+    [ "${#1}" -le 18 ] || die "$2 '$1' is too large"
+}
+
+hex() { # hex VALUE NAME: lower-case hex, an even number of digits
+    case $1 in '' | *[!0-9a-f]*) die "$2 '$1' is not lower-case hex" ;; esac
+    [ $((${#1} % 2)) = 0 ] || die "$2 has an odd number of hex digits"
+}
+
+need_dev() { # need_dev DEV: a block device, or a regular file for the host checks
+    [ -b "$1" ] || [ -f "$1" ] || die "no device $1"
+}
+
+table() { # table DEV: the dm-verity table, data and tree on the same device
+    echo "0 $((P_BLOCKS * P_DBS / 512)) verity $P_VERSION $1 $1 $P_DBS $P_HBS $P_BLOCKS $((P_OFFSET / P_HBS)) $P_ALG $P_ROOT $P_SALT 1 $P_ON"
+}
+
+vs_args() { # the veritysetup options for these parameters
+    echo "--no-superblock --format=$P_VERSION --hash=$P_ALG --data-block-size=$P_DBS --hash-block-size=$P_HBS --data-blocks=$P_BLOCKS --hash-offset=$P_OFFSET --salt=$P_SALT"
+}
+
+cmd=${1:-}
+[ $# -ge 2 ] || die "usage: xxos-verity check|table|verify|open PARAMS [DEV [NAME]]"
+load "$2"
+case $cmd in
+check)
+    [ $# = 2 ] || die "usage: xxos-verity check PARAMS"
+    echo "xxos-verity: $2 is good: $P_PARTITION, $P_ALG root $P_ROOT"
+    ;;
+table)
+    [ $# = 3 ] || die "usage: xxos-verity table PARAMS DEV"
+    table "$3"
+    ;;
+verify)
+    [ $# = 3 ] || die "usage: xxos-verity verify PARAMS DEV"
+    need_dev "$3"
+    command -v veritysetup >/dev/null 2>&1 || die "no veritysetup"
+    # shellcheck disable=SC2046 # the options are separate words on purpose
+    veritysetup verify "$3" "$3" "$P_ROOT" $(vs_args) ||
+        die "$3 does not match root hash $P_ROOT"
+    echo "xxos-verity: every block of $3 matches $P_ROOT"
+    ;;
+open)
+    [ $# = 4 ] || die "usage: xxos-verity open PARAMS DEV NAME"
+    need_dev "$3"
+    case $4 in '' | *[!a-z0-9_-]*) die "bad mapping name '$4'" ;; esac
+    if command -v veritysetup >/dev/null 2>&1; then
+        # shellcheck disable=SC2046 # the options are separate words on purpose
+        veritysetup open "$3" "$4" "$3" "$P_ROOT" $(vs_args) \
+            "--$(echo "$P_ON" | tr _ -)" || die "veritysetup could not map $3"
+    elif command -v dmsetup >/dev/null 2>&1; then
+        dmsetup create "$4" --readonly --table "$(table "$3")" ||
+            die "dmsetup could not map $3"
+    else
+        die "neither veritysetup nor dmsetup in this initramfs"
+    fi
+    echo "xxos-verity: /dev/mapper/$4 is $3 under dm-verity, root $P_ROOT"
+    ;;
+*) die "unknown command '$cmd'" ;;
+esac
