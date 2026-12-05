@@ -108,8 +108,6 @@ GLYPH_EXPAND = _g(0xF0140)
 GLYPH_COLLAPSE = _g(0xF0143)
 GLYPH_CLOSE = _g(0xF0156)
 GLYPH_BT_CONNECTED = _g(0xF00B1)
-GLYPH_BATTERY = _g(0xF0079)
-GLYPH_CHARGING = _g(0xF0084)
 GLYPH_WARNING = _g(0xF0026)
 DATA_BARS = (_g(0xF08BF), _g(0xF08BC), _g(0xF08BD), _g(0xF08BE))
 WIFI_BARS = (_g(0xF092F), _g(0xF091F), _g(0xF0922), _g(0xF0925), _g(0xF0928))
@@ -423,19 +421,85 @@ def page_release(dx: float, velocity_x: float, width: float, page: int,
     return max(0, min(max(0, count - 1), target))
 
 
-def notifications_title(count: int) -> str:
-    return f'Notifications · {count}' if count > 0 else 'Notifications'
-
-
-def battery_text(percent, charging: bool = False) -> str:
-    if percent is None:
-        return ''
-    glyph = GLYPH_CHARGING if charging else GLYPH_BATTERY
-    return f'{glyph} {int(percent)}%'
-
-
 def slider_text(percent) -> str:
     try:
         return f'{max(0, min(100, int(round(percent))))}%'
     except (TypeError, ValueError):
         return ''
+
+
+# --- the media card --------------------------------------------------------
+# Which player the card may show and the time line under it. MPRIS status
+# strings (PlaybackStatus) and microseconds (mpris:length, Position).
+
+MEDIA_SHOWN = ('Playing', 'Paused')
+_PROXY_PLAYERS = ('playerctld',)
+
+
+def media_card_shows(status: str) -> bool:
+    """The card is for a player that is playing or paused; a stopped one
+    is left out (the hardware media keys still reach it)."""
+    return status in MEDIA_SHOWN
+
+
+def is_proxy_player(bus_name: str, desktop_entry: str = '') -> bool:
+    """playerctld repeats another player, so it ranks after real ones."""
+    name = (bus_name or '').lower()
+    entry = (desktop_entry or '').lower()
+    return any(p in name or entry == p for p in _PROXY_PLAYERS)
+
+
+def media_time_text(seconds) -> str:
+    """m:ss, or h:mm:ss from an hour."""
+    try:
+        s = max(0, int(float(seconds)))
+    except (TypeError, ValueError, OverflowError):
+        s = 0
+    h, rest = divmod(s, 3600)
+    m, r = divmod(rest, 60)
+    if h:
+        return f'{h}:{m:02d}:{r:02d}'
+    return f'{m}:{r:02d}'
+
+
+def media_timeline_text(position_us, length_us) -> str:
+    """'1:23 / 4:56' while both are known; '' otherwise."""
+    try:
+        length = float(length_us)
+        position = float(position_us)
+    except (TypeError, ValueError):
+        return ''
+    if not (length > 0) or not math.isfinite(length) \
+            or not math.isfinite(position):
+        return ''
+    position = max(0.0, min(length, position))
+    return (f'{media_time_text(position / 1e6)} / '
+            f'{media_time_text(length / 1e6)}')
+
+
+class DragVelocity:
+    """The speed of a drag from its last few updates, for GestureDrag
+    (which reports offsets only). ``now`` is seconds, monotonic."""
+
+    WINDOW_S = 0.1
+
+    def __init__(self) -> None:
+        self._points: list[tuple[float, float]] = []
+
+    def reset(self) -> None:
+        self._points.clear()
+
+    def add(self, offset: float, now: float) -> None:
+        self._points.append((float(now), float(offset)))
+        cutoff = float(now) - self.WINDOW_S
+        while len(self._points) > 2 and self._points[0][0] < cutoff:
+            self._points.pop(0)
+
+    def velocity(self) -> float:
+        """px/s over the window; 0 with fewer than two points."""
+        if len(self._points) < 2:
+            return 0.0
+        (t0, x0), (t1, x1) = self._points[0], self._points[-1]
+        if t1 <= t0:
+            return 0.0
+        return (x1 - x0) / (t1 - t0)

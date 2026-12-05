@@ -199,6 +199,10 @@ class _FakeButton:
     def set_margin_top(self, value):
         pass
 
+    def remove_css_class(self, css):
+        if css in self.classes:
+            self.classes.remove(css)
+
     def click(self):
         callback, _args = self.handlers['clicked']
         return callback(self)
@@ -771,9 +775,13 @@ class TestShadeSurface:
         hidden = []
         shade.hide_shade = lambda: hidden.append(1)
         callback, args = swipes[0].handlers['swipe']
+        # A flick up (CLOSE_FLING_PX_S) closes; a slow one is left to the
+        # drag-end distance rule, and a flick down never closes.
         callback(swipes[0], 0.0, -300.0, *args)
+        assert hidden == []
+        callback(swipes[0], 0.0, -1000.0, *args)
         assert hidden == [1]
-        callback(swipes[0], 0.0, 300.0, *args)
+        callback(swipes[0], 0.0, 1000.0, *args)
         assert hidden == [1]
 
     def test_header_labels_and_buttons_fit(self, monkeypatch):
@@ -1151,3 +1159,229 @@ class TestTileDetailLookups:
         src = inspect.getsource(
             quick_actions.QuickActionsPanel._sync_sliders_to_live_state_async)
         assert '_spawn_panel_worker' in src
+
+
+# --- touch: row swipe, sheet release, clear-all confirm ----------------------
+
+class _RowBox:
+    def __init__(self, width=400):
+        self.width = width
+        self.start = 0
+        self.end = 0
+        self.opacity = 1.0
+
+    def get_width(self):
+        return self.width
+
+    def set_margin_start(self, value):
+        self.start = value
+
+    def set_margin_end(self, value):
+        self.end = value
+
+    def set_opacity(self, value):
+        self.opacity = value
+
+
+class _Clock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+class TestShadeTouch:
+    def _shade(self, monkeypatch):
+        _pin_shade_gtk(monkeypatch)
+        shade = _bare_shade()
+        shade._revealer = _FakeRevealer()
+        shade._revealer.set_opacity = lambda v: setattr(
+            shade._revealer, 'opacity', v)
+        clock = _Clock()
+        shade._now_s = clock
+        dismissed = []
+        shade.dismiss = lambda nid, **_kw: dismissed.append(nid)
+        hidden = []
+        shade.hide_shade = lambda: hidden.append(1)
+        return shade, clock, dismissed, hidden
+
+    def _swipe(self, shade, clock, box, points, step=0.05):
+        for dx in points[:-1]:
+            shade._on_notif_drag(box, dx, 7)
+            clock.t += step
+        shade._on_notif_drag_end(box, points[-1], 7)
+
+    def test_small_moves_do_not_shift_the_row(self, monkeypatch):
+        shade, _clock, _d, _h = self._shade(monkeypatch)
+        box = _RowBox()
+        shade._on_notif_drag(box, 8, 7)
+        assert (box.start, box.end, box.opacity) == (0, 0, 1.0)
+        shade._on_notif_drag(box, -100, 7)
+        assert box.end == 100 and box.start == 0
+        assert 0.4 <= box.opacity < 1.0
+
+    def test_slow_short_swipe_springs_back(self, monkeypatch):
+        shade, clock, dismissed, _h = self._shade(monkeypatch)
+        box = _RowBox(400)
+        # 120 px of 400 is 30%: under the 35% line, and slow.
+        self._swipe(shade, clock, box, [20, 60, 100, 120], step=0.2)
+        assert dismissed == []
+        assert (box.start, box.end, box.opacity) == (0, 0, 1.0)
+
+    def test_past_35_percent_dismisses(self, monkeypatch):
+        shade, clock, dismissed, _h = self._shade(monkeypatch)
+        box = _RowBox(400)
+        self._swipe(shade, clock, box, [40, 90, 150, 150], step=0.3)
+        assert dismissed == [7]
+
+    def test_a_flick_dismisses_early(self, monkeypatch):
+        shade, clock, dismissed, _h = self._shade(monkeypatch)
+        box = _RowBox(400)
+        # 60 px (15%) in 30 ms: well past 900 px/s, the same way.
+        self._swipe(shade, clock, box, [-20, -40, -60], step=0.015)
+        assert dismissed == [7]
+
+    def test_flick_back_toward_rest_does_not_dismiss(self, monkeypatch):
+        shade, clock, dismissed, _h = self._shade(monkeypatch)
+        box = _RowBox(400)
+        self._swipe(shade, clock, box, [80, 130, 100, 60], step=0.02)
+        assert dismissed == []
+
+    def test_unmeasured_row_falls_back_to_fixed_distance(self, monkeypatch):
+        shade, clock, dismissed, _h = self._shade(monkeypatch)
+        box = _RowBox(0)
+        self._swipe(shade, clock, box, [50, 100, 139], step=0.5)
+        assert dismissed == []
+        self._swipe(shade, clock, box, [50, 100, 141], step=0.5)
+        assert dismissed == [7]
+
+    def _sheet(self, shade, clock, dys, dx=0.0, step=0.05, start_y=10.0):
+        gesture = _FakeGesture()
+        shade._on_sheet_drag_begin(gesture, 0.0, start_y)
+        for dy in dys[:-1]:
+            clock.t += step
+            shade._on_sheet_drag_update(gesture, dx, dy)
+        clock.t += step
+        shade._on_sheet_drag_end(gesture, dx, dys[-1])
+        return gesture
+
+    def test_drag_up_past_close_distance_closes(self, monkeypatch):
+        shade, clock, _d, hidden = self._shade(monkeypatch)
+        gesture = self._sheet(shade, clock, [-20, -45, -70], step=0.2)
+        assert gesture.claimed
+        assert hidden == [1]
+        assert shade._revealer.opacity == 1.0
+
+    def test_short_slow_drag_up_stays(self, monkeypatch):
+        shade, clock, _d, hidden = self._shade(monkeypatch)
+        self._sheet(shade, clock, [-20, -40, -50], step=0.2)
+        assert hidden == []
+
+    def test_short_flick_up_closes(self, monkeypatch):
+        shade, clock, _d, hidden = self._shade(monkeypatch)
+        self._sheet(shade, clock, [-20, -40, -50], step=0.01)
+        assert hidden == [1]
+
+    def test_sideways_drag_never_closes(self, monkeypatch):
+        shade, clock, _d, hidden = self._shade(monkeypatch)
+        self._sheet(shade, clock, [-20, -40, -90], dx=-200, step=0.02)
+        assert hidden == []
+
+    def test_sheet_dims_while_pushed_up(self, monkeypatch):
+        shade, clock, _d, _h = self._shade(monkeypatch)
+        gesture = _FakeGesture()
+        shade._on_sheet_drag_begin(gesture, 0.0, 10.0)
+        shade._on_sheet_drag_update(gesture, 0.0, -60)
+        assert 0.5 <= shade._revealer.opacity < 1.0
+
+    def _with_tiles(self, shade, over):
+        expanded = []
+        grid = _FakeBox()
+        grid.get_visible = lambda: False
+        panel = SimpleNamespace(
+            tier2_grid=grid, get_height=lambda: 200, _editing=False,
+            _detail_key=None)
+        shade.quick_actions = panel
+        shade._outer = SimpleNamespace(
+            translate_coordinates=lambda _w, x, y: (
+                True, x, y if over else 500.0))
+        shade._toggle_expand = lambda _b: expanded.append(1)
+        return panel, expanded
+
+    def test_pull_down_over_tiles_expands(self, monkeypatch):
+        shade, clock, _d, hidden = self._shade(monkeypatch)
+        _panel, expanded = self._with_tiles(shade, over=True)
+        self._sheet(shade, clock, [20, 45], step=0.1)
+        assert expanded == [1] and hidden == []
+
+    def test_pull_down_over_the_list_does_not_expand(self, monkeypatch):
+        shade, clock, _d, _h = self._shade(monkeypatch)
+        _panel, expanded = self._with_tiles(shade, over=False)
+        self._sheet(shade, clock, [20, 45], step=0.1)
+        assert expanded == []
+
+    def test_pull_down_leaves_edit_mode_and_panels_alone(self, monkeypatch):
+        shade, clock, _d, _h = self._shade(monkeypatch)
+        panel, expanded = self._with_tiles(shade, over=True)
+        panel._editing = True
+        self._sheet(shade, clock, [20, 45], step=0.1)
+        panel._editing = False
+        panel._detail_key = 'wifi'
+        self._sheet(shade, clock, [20, 45], step=0.1)
+        assert expanded == []
+
+
+class TestClearAllConfirm:
+    def _shade(self, monkeypatch):
+        _pin_shade_gtk(monkeypatch)
+        timers = {}
+        removed = []
+
+        def _add(ms, cb):
+            timers[len(timers) + 50] = (ms, cb)
+            return len(timers) + 49
+
+        monkeypatch.setattr(notification_shade.GLib, 'timeout_add', _add)
+        monkeypatch.setattr(notification_shade.GLib, 'source_remove',
+                            removed.append)
+        shade = _bare_shade()
+        shade._revealer = _FakeRevealer()
+        shade._build_content()
+        cleared = []
+        shade.clear_all = lambda: cleared.append(1)
+        return shade, timers, removed, cleared
+
+    def test_first_tap_asks_second_clears(self, monkeypatch):
+        shade, timers, removed, cleared = self._shade(monkeypatch)
+        button = shade._clear_btn
+        button.click()
+        assert cleared == []
+        assert button.label == 'CLEAR ALL?'
+        assert 'confirm' in button.classes
+        assert [ms for ms, _cb in timers.values()] == [4000]
+        button.click()
+        assert cleared == [1]
+        assert button.label == 'CLEAR ALL'
+        assert 'confirm' not in button.classes
+        assert len(removed) == 1
+
+    def test_the_question_times_out(self, monkeypatch):
+        shade, timers, _removed, cleared = self._shade(monkeypatch)
+        button = shade._clear_btn
+        button.click()
+        (_ms, expire), = timers.values()
+        assert expire() is False
+        assert button.label == 'CLEAR ALL'
+        button.click()
+        assert cleared == []
+        assert button.label == 'CLEAR ALL?'
+
+
+def test_date_line_marks_charging_like_the_status_bar():
+    from datetime import datetime
+    when = datetime(2026, 10, 17, 10, 58)
+    assert notification_shade.format_shade_date(when, 44, True) == \
+        'SAT 17 OCT · 44%+'
+    assert notification_shade.format_shade_date(when, None, True) == \
+        'SAT 17 OCT'

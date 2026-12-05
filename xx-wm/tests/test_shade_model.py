@@ -249,11 +249,6 @@ def test_thresholds_are_sane():
 
 
 def test_text_helpers():
-    assert m.notifications_title(0) == 'Notifications'
-    assert m.notifications_title(3) == 'Notifications · 3'
-    assert m.battery_text(None) == ''
-    assert m.battery_text(97) == m.GLYPH_BATTERY + ' 97%'
-    assert m.battery_text(50, charging=True) == m.GLYPH_CHARGING + ' 50%'
     assert m.slider_text(49.6) == '50%'
     assert m.slider_text(150) == '100%'
     assert m.slider_text(None) == ''
@@ -262,3 +257,19 @@ def test_text_helpers():
 def test_layout_round_trips_through_json():
     layout = m.move(m.remove(m.defaults(), 'night'), 5, 0)
     assert m.sanitize(json.loads(json.dumps(layout))) == layout
+
+
+def test_drag_velocity():
+    v = m.DragVelocity()
+    assert v.velocity() == 0.0
+    v.add(0, 1.0)
+    assert v.velocity() == 0.0
+    v.add(30, 1.02)
+    v.add(60, 1.04)
+    assert round(v.velocity()) == 1500
+    # Old points fall out of the 100 ms window: a pause then a slow move.
+    v.add(60, 1.50)
+    v.add(62, 1.52)
+    assert abs(v.velocity()) < 200
+    v.reset()
+    assert v.velocity() == 0.0
