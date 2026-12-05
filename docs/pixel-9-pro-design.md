@@ -299,14 +299,14 @@ Each has an exit test. M3 and M5 are gates: failing one changes the product.
 | M0 | Fix list | P0 and P1 items in `../xx-wm/docs/review-2026-11-11.md` closed | Any |
 | M1 | Compositor prototype | Checklist passes on river (else sway): handset policy, keyboard resizes the app, lock survives a shell kill, monitor hot-plug, dwindle with the owner's binds | Librem 5 or laptop |
 | M2 | Docked session | Section 2 "Docked" works end to end, phone screen as trackpad | Librem 5 or laptop |
-| M3 | **Gate: Linux graphics on the Pixel** | Stock kernel boots to a shell; panel shows a picture through normal Linux graphics; touch works; the monitor appears. Software rendering is enough | Spare Pixel 9 |
+| M3 | **Gate: Linux graphics on the Pixel** | Stock kernel boots to a shell; panel shows a picture through normal Linux graphics; touch works; the monitor appears. Software rendering is enough | Pixel 9 Pro (bring-up phone) |
 | M4 | XX-WM on the Pixel | Handset and docked session running, unaccelerated | Pixel |
 | M5 | **Gate: calls** | SIM, data, SMS, then a voice call on the owner's carrier | Pixel |
 | M6 | Acceleration | Open GPU driver working; browser usable on the monitor | Pixel |
 | M7 | Daily-driver hardware | Audio, camera, fingerprint, GPS, suspend with acceptable standby | Pixel |
 | M8 | Public alpha | Own key, re-locked bootloader, A/B updates, installer, status table, contributor guide | — |
 
-M0–M2 need no Pixel and start now. M3 needs the spare phone, a serial debug adapter
+M0–M2 need no Pixel and start now. M3 needs the bring-up phone, a serial debug adapter
 and a DisplayPort dock. M3 and M5 can run in parallel once there is a shell.
 
 **If M3 fails** (no usable Linux graphics): the handset can still be built on route C
@@ -337,8 +337,10 @@ Settled since this was written:
 
 - The OS name is **xx-os**. Apps drop the `xx-` from visible names and keep it in
   commands, ids and data directories.
-- The bring-up phone is a **Pixel 9 (`tokay`)**, not the 9 Pro. Same Tensor G4 and
-  modem; a separate device port. The 9 Pro stays a target.
+- The bring-up phone is a **Pixel 9 Pro (`caiman`)** (owner, 2026-12-05), the
+  target itself. It replaces the Pixel 9 (`tokay`) named on 2026-11-12: same Tensor G4
+  and modem, so the bring-up scripts keep tokay selectable (`XXOS_DEVICE=tokay`). Its
+  other slot keeps stock Android as the fallback. Plan: `pixel-9-bringup.md`.
 - The carrier is **Verizon**. A 1.8 V USB serial adapter is on order for M3.
 
 Still open:
