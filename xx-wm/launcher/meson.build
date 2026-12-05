@@ -86,6 +86,7 @@ install_data(
     'src/ipc.py',
     'src/keybind_sheet.py',
     'src/keyboard_layouts.py',
+    'src/lock_glance.py',
     'src/lock_lines.py',
     'src/lock_screen.py',
     'src/main.py',
