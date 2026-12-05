@@ -1,7 +1,9 @@
 #!/bin/busybox sh
 # SPDX-License-Identifier: MPL-2.0
 # shellcheck shell=sh
-# xx-os bring-up init for the Pixel 9 (tokay). PID 1 of the first boots.
+# xx-os bring-up init for the Pixel 9 Pro (caiman) and Pixel 9 (tokay).
+# PID 1 of the first boots. make-boot-images.sh puts xxos.device=<codename>
+# on the command line.
 #
 # Brings up a USB gadget (ACM serial + NCM network) as the debug channel,
 # loads modules in Android's order, keeps every block device read-only,
@@ -56,6 +58,7 @@ arg() { # arg NAME DEFAULT: value of NAME= on the kernel command line
 
 # --- 1. Keep every disk read-only unless it is the requested root. -------
 root=$(arg xxos.root ram)
+device=$(arg xxos.device pixel)
 guard_disks() {
     for b in /sys/class/block/*; do
         name=${b##*/}
@@ -79,7 +82,7 @@ for f in model compatible; do
 done
 ls /proc/device-tree/reserved-memory >"$ev/dt-reserved-memory" 2>/dev/null || true
 ls /proc/device-tree/chosen >"$ev/dt-chosen" 2>/dev/null || true
-cp -r /sys/fs/pstore "$ev/pstore" 2>/dev/null || true
+cp -R /sys/fs/pstore "$ev/pstore" 2>/dev/null || true
 log "evidence in $ev"
 
 # --- 3. Kernel modules. ---------------------------------------------------
@@ -124,13 +127,19 @@ fi
 [ -x /sbin/mdev ] && mdev -s
 
 # --- 4. Watchdog. ---------------------------------------------------------
-# If the bootloader or a driver left a watchdog running (stock Android runs
-# gs_watchdogd for this), keep petting it; otherwise leave it stopped.
+# Pet every watchdog there is. Mainline's driver starts both Tensor G4
+# cluster watchdogs at probe and the kernel pets them only until someone
+# opens the device; sysfs "state" reads "inactive" for such a watchdog, so
+# it cannot tell us which ones run. Stock Android pets them from
+# gs_watchdogd; a Pixel 8a port reports resets until something did.
+# Opening a stopped watchdog starts it, which is fine: busybox keeps
+# petting it (every 5 s, timeout 30 s) for as long as the phone is up.
 for w in /sys/class/watchdog/watchdog*; do
-    [ -e "$w/state" ] || continue
-    if [ "$(cat "$w/state")" = active ]; then
-        watchdog -t 5 "/dev/${w##*/}"
-        log "petting active ${w##*/}"
+    [ -c "/dev/${w##*/}" ] || continue
+    if watchdog -T 30 -t 5 "/dev/${w##*/}"; then
+        log "petting ${w##*/} ($(cat "$w/identity" 2>/dev/null))"
+    else
+        log "could not open /dev/${w##*/}"
     fi
 done
 
@@ -143,8 +152,8 @@ gadget_up() {
     echo 0x0104 >"$G/idProduct" # multifunction composite gadget
     mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409"
     echo "xx-os" >"$G/strings/0x409/manufacturer"
-    echo "xx-os bring-up (Pixel 9)" >"$G/strings/0x409/product"
-    echo "xxos-$(arg androidboot.serialno tokay)" >"$G/strings/0x409/serialnumber"
+    echo "xx-os bring-up ($device)" >"$G/strings/0x409/product"
+    echo "xxos-$(arg androidboot.serialno "$device")" >"$G/strings/0x409/serialnumber"
     echo "ACM + NCM" >"$G/configs/c.1/strings/0x409/configuration"
     for fn in acm.usb0 ncm.usb0; do
         mkdir -p "$G/functions/$fn"
@@ -192,6 +201,10 @@ EOF
 fi
 
 dmesg >"$ev/dmesg-early"
+# Which firmware the drivers asked for and whether they got it (Panthor
+# names its Mali CSF file here; see make-initramfs.sh).
+grep -i -E 'firmware|panthor|mali|csf' "$ev/dmesg-early" >"$ev/firmware" || true
+ls -lR /lib/firmware/ >>"$ev/firmware" 2>/dev/null || true
 log "bring-up shell ready, root=$root"
 
 # --- 6. Root. -------------------------------------------------------------

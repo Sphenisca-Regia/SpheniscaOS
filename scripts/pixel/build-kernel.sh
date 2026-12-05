@@ -21,22 +21,23 @@ track=${1:-grapheneos}
 src=$XXOS_PIXEL_WORK/src/$track
 out=$XXOS_OUT/$track
 fragment=$HERE/xxos-debian.config
+mainline_fragment=$HERE/xxos-mainline.config
 [ -d "$src" ] || die "no source at $src; run fetch-kernel.sh $track first"
 mkdir -p "$out"
 
 # Every CONFIG_X=y line of the fragment must be =y in the built config, and
 # every "is not set" line must not be =y.
-check_config() {
-    cfg=$1 bad=0
-    grep -E '^CONFIG_[A-Z0-9_]+=y$' "$fragment" | while read -r line; do
+check_config() { # check_config CONFIG [FRAGMENT], default xxos-debian.config
+    cfg=$1 frag=${2:-$fragment} bad=0
+    grep -E '^CONFIG_[A-Z0-9_]+=y$' "$frag" | while read -r line; do
         grep -qx "$line" "$cfg" || { echo "missing: $line" >&2; exit 1; }
     done || bad=1
-    grep -E '^# CONFIG_[A-Z0-9_]+ is not set$' "$fragment" |
+    grep -E '^# CONFIG_[A-Z0-9_]+ is not set$' "$frag" |
         sed 's/^# \(CONFIG_[A-Z0-9_]*\) is not set$/\1/' | while read -r sym; do
         ! grep -qx "$sym=y" "$cfg" || { echo "still set: $sym" >&2; exit 1; }
     done || bad=1
-    [ "$bad" = 0 ] || die "$cfg does not carry xxos-debian.config"
-    echo "config check passed: $cfg"
+    [ "$bad" = 0 ] || die "$cfg does not carry $(basename "$frag")"
+    echo "config check passed: $cfg ($(basename "$frag"))"
 }
 
 build_downstream() {
@@ -88,9 +89,11 @@ build_mainline() {
     bld=$out/build
     mk() { make -C "$src" O="$bld" ARCH=arm64 LLVM=1 -j"$(nproc)" "$@"; }
     mk "$MAINLINE_DEFCONFIG"
-    "$src/scripts/kconfig/merge_config.sh" -m -O "$bld" "$bld/.config" "$fragment"
+    "$src/scripts/kconfig/merge_config.sh" -m -O "$bld" "$bld/.config" \
+        "$fragment" "$mainline_fragment"
     mk olddefconfig
     check_config "$bld/.config"
+    check_config "$bld/.config" "$mainline_fragment"
     mk Image.gz dtbs modules
     rm -rf "$out/modules"
     mk modules_install INSTALL_MOD_PATH="$out/modules" INSTALL_MOD_STRIP=1
