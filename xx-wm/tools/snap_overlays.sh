@@ -170,6 +170,47 @@ $SHADE_SEED
 win.set_visible(False)
 EOF
 
+# The Wi-Fi and Bluetooth panels in the sheet, over made-up networks and
+# devices (never the host's own).
+SHADE_RADIOS="import system_settings as _ss
+from system_settings import BtDevice, WifiNetwork
+_ss.wifi_enabled = lambda *a, **k: True
+_ss.list_wifi = lambda *a, **k: [
+    WifiNetwork('HomeNet', 82, 'WPA2', True),
+    WifiNetwork('Cafe Guest', 61, '', False),
+    WifiNetwork('Neighbour 5G', 44, 'WPA2 WPA3', False),
+    WifiNetwork('Campus', 30, 'WPA2 802.1X', False)]
+_ss.saved_wifi_ssids = lambda *a, **k: ['HomeNet', 'Library']
+_ss.bt_powered = lambda *a, **k: True
+_ss.list_bt_devices = lambda *a, **k: [
+    BtDevice('01:00:00:00:00:01', 'Earbuds', True, True,
+             appearance=(37 << 6) | 1, battery=80),
+    BtDevice('01:00:00:00:00:02', 'Desk keyboard', True, False,
+             icon='input-keyboard'),
+    BtDevice('01:00:00:00:00:03', 'Kitchen speaker', False, False,
+             cls=0x240414, rssi=-52),
+    BtDevice('01:00:00:00:00:04', '01-00-00-00-00-04', False, False,
+             rssi=-80)]
+_ss.start_bt_discovery = lambda *a, **k: True"
+
+nav shade-wifi <<EOF
+$SHADE_OPEN
+$SHADE_RADIOS
+sh._toggle_expand(None)
+$SHADE_SEED
+qa._show_detail_panel('wifi')
+win.set_visible(False)
+EOF
+
+nav shade-bt <<EOF
+$SHADE_OPEN
+$SHADE_RADIOS
+sh._toggle_expand(None)
+$SHADE_SEED
+qa._show_detail_panel('bt')
+win.set_visible(False)
+EOF
+
 nav call-incoming <<EOF
 from gi.repository import Gtk
 from call_ui import CallUI
@@ -236,7 +277,7 @@ EOF
 
 # shot -> minimum expected size (WxH). Full-screen surfaces must be exactly
 # the snap size; overlay pills just need a sane non-empty window.
-SHOTS="recents-empty:$SIZE recents-cards:$SIZE shade:$SIZE shade-expanded:$SIZE shade-empty:$SIZE shade-long:$SIZE call-incoming:$SIZE call-active:$SIZE power:$SIZE hud-volume:100x40 banner:200x60"
+SHOTS="recents-empty:$SIZE recents-cards:$SIZE shade:$SIZE shade-expanded:$SIZE shade-empty:$SIZE shade-long:$SIZE shade-wifi:$SIZE shade-bt:$SIZE call-incoming:$SIZE call-active:$SIZE power:$SIZE hud-volume:100x40 banner:200x60"
 RECENTS_SLOW="recents-empty recents-cards"
 # SNAP_OVERLAYS_ONLY="shade shade-long" renders just those shots.
 if [ -n "${SNAP_OVERLAYS_ONLY:-}" ]; then

@@ -219,6 +219,87 @@ button.qa-slider-glyph {{
     font-size: 12px;
     color: {muted};
 }}
+.qa-panel-head {{
+    min-height: 44px;
+}}
+.qa-panel-title {{
+    font-size: 15px;
+    font-weight: 600;
+    color: {fg};
+}}
+.qa-panel-message {{
+    font-size: 12px;
+    font-weight: 600;
+    color: {fg};
+    margin: 0 4px;
+}}
+.qa-panel-prompt {{
+    border: 1px solid alpha({fg}, 0.40);
+    border-radius: 8px;
+    padding: 10px 12px 4px 12px;
+}}
+.qa-panel-prompt-title {{
+    font-size: 14px;
+    font-weight: 600;
+    color: {fg};
+}}
+.qa-panel-prompt-body {{
+    font-size: 12px;
+    color: {muted};
+}}
+entry.qa-panel-entry,
+passwordentry.qa-panel-entry {{
+    min-height: 40px;
+    background: none;
+    border: none;
+    border-bottom: 1px solid alpha({fg}, 0.55);
+    border-radius: 0;
+    box-shadow: none;
+    color: {fg};
+}}
+.qa-panel-section {{
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    color: {muted};
+    margin: 12px 4px 4px 4px;
+}}
+.qa-panel-note {{
+    font-size: 12px;
+    color: {muted};
+    margin: 6px 4px;
+}}
+button.qa-panel-row {{
+    background: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 8px;
+    min-height: 52px;
+    padding: 0 8px;
+    color: {fg};
+}}
+button.qa-panel-row:active {{
+    background: alpha({fg}, 0.08);
+}}
+button.qa-panel-row.active {{
+    background: alpha({fg}, 0.10);
+}}
+.qa-panel-glyph {{
+    font-size: 20px;
+    min-width: 28px;
+    color: alpha({fg}, 0.75);
+}}
+.qa-panel-name {{
+    font-size: 14px;
+    color: {fg};
+}}
+.qa-panel-status {{
+    font-size: 12px;
+    color: {muted};
+}}
+.qa-panel-trailing {{
+    font-size: 14px;
+    color: alpha({fg}, 0.60);
+}}
 """
 
 
