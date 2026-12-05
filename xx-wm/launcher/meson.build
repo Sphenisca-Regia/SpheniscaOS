@@ -130,6 +130,7 @@ install_data(
     'src/settings_storage.py',
     'src/settings_ui.py',
     'src/settings_updates.py',
+    'src/shade_model.py',
     'src/shell_log.py',
     'src/sim_pin.py',
     'src/smart_lock.py',

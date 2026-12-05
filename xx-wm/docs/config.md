@@ -91,6 +91,21 @@ migration steps are ever required.
 | `muted_apps` | dict | `{}` | `{app_id: until_epoch}` from "Disable for…" — notifications are discarded until the deadline. Expires silently; excluded from backups. |
 | `lock_screen_notifications` | string | `"summary"` | `summary` (app + summary rows), `count`, or `off`. Hidden while DnD is active. |
 
+### Notification shade tiles
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `quick_tiles` | list\|null | `null` → the built-in order | The shade's quick tiles, in order. The first four are the collapsed row; the expanded sheet pages through the rest. Keys: `wifi`, `bt`, `data`, `airplane`, `torch`, `dnd`, `focus`, `nope`, `saver`, `caffeine`, `record`, `captions`, `auto_br`, `location`, `hotspot`, `night`, `tailscale`. Unknown keys and repeats are dropped; anything that is not a list means the built-in order; `[]` is an empty sheet. Seeded silently once with the order the shade had before tiles were configurable (`wifi bt data airplane`, then the rest), so an upgrade moves nothing. Set by the shade's edit mode (pencil, then tap to remove, hold and drag to move, tap under "Add tiles" to add; Reset restores the built-in order). |
+| `quick_tiles_page_size` | int | `8` | Tiles per page of the expanded shade, 2–12; anything else is 8. |
+
+Tiles whose hardware is missing stay on the sheet, greyed, and say why
+("No modem", "No flash LED", "No adapter", "No Wi-Fi radio", "No
+sensor", "No GNSS", "No power profiles"). Tiles whose software is not
+installed (Screen record without `wf-recorder`, Captions without
+`xx-captions`, Tailnet without `tailscale`, Night light without
+`wlsunset`/`gammastep`) are left off the sheet and out of "Add tiles"
+until it is installed.
+
 ### Screen capture
 
 Power + Volume-down takes a screenshot (`grim`) to

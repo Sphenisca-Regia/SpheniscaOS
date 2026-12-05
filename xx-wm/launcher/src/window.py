@@ -682,6 +682,11 @@ class ShellWindow(Adw.ApplicationWindow):
             migrate_launcher_prefs(self.config, self.gesture_config)
         except Exception:
             log_exc('window.__init__: migrate_launcher_prefs')
+        try:
+            from config import migrate_quick_tiles
+            migrate_quick_tiles(self.config)
+        except Exception:
+            log_exc('window.__init__: migrate_quick_tiles')
 
         # Blank-driven auto-lock: DisplayManager reports blank/wake via
         # on_blank_changed; _lock_src is the pending "dark long enough"
