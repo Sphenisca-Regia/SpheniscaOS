@@ -18,6 +18,7 @@ What was taken, rewritten in Python and GTK4 rather than copied:
 | XX-WM file | Taken from | What |
 |---|---|---|
 | `launcher/src/shade_model.py` | `TilesModel.js`, `NotificationsModel.js`, `NotificationRow.qml`, `QuickSettings.qml` | The tile-layout rules (sanitize, parse a list, move, add, remove, pages, quick row, the "always one page" rule), the mobile-data signal-bar rule, the notification swipe outcome (35% of the width, or a 900 px/s flick past a tenth), the row fade, the sheet's pull and close distances, the confirm timeout, the unavailable-state wording ("No modem" and the like). The tile catalogue, glyphs and keys are XX-WM's own. |
+| `launcher/src/shade_tiles.py` | `Tile.qml`, `EditTile.qml`, `SliderRow.qml`, `QuickSettings.qml` | The wide tile's anatomy (glyph, title and state line, a hairline divider and a chevron for details), the greyed unavailable tile, the edit-mode tile with its add/remove badge, the page dots and edit button below the pages, the slider row's glyph-track-percent layout. Drawn with XX-WM's monochrome theme colours and font; outlines and fills are XX-WM's own. |
 
 The full MIT notice:
 

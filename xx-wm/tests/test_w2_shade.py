@@ -56,6 +56,7 @@ _install_fake_gi()
 
 import notification_shade  # noqa: E402
 import quick_actions  # noqa: E402
+import shade_model  # noqa: E402
 
 for _name in [n for n in sys.modules if n == 'gi' or n.startswith('gi.')]:
     del sys.modules[_name]
@@ -146,6 +147,9 @@ class _FakeLabel:
 
     def set_margin_bottom(self, value):
         pass
+
+    def set_tooltip_text(self, text):
+        self.tooltip = text
 
 
 class _FakeButton:
@@ -561,9 +565,13 @@ class TestFormatTileState:
     def test_wifi_shows_ssid_while_on(self):
         assert quick_actions.format_tile_state('wifi', True, 'HomeNet') == 'HomeNet'
 
-    def test_wifi_without_ssid_shows_on(self):
-        assert quick_actions.format_tile_state('wifi', True, None) == 'On'
-        assert quick_actions.format_tile_state('wifi', True, '') == 'On'
+    def test_wifi_without_ssid_says_not_connected(self):
+        # The wide tile's state line says what a bare 'On' hid: the radio
+        # is on but joined to nothing.
+        assert quick_actions.format_tile_state('wifi', True, None) == \
+            'Not connected'
+        assert quick_actions.format_tile_state('wifi', True, '') == \
+            'Not connected'
 
     def test_wifi_off_ignores_detail(self):
         assert quick_actions.format_tile_state('wifi', False, 'HomeNet') == 'Off'
@@ -983,12 +991,14 @@ class TestApplyThemeProviders:
         assert 'background-color: #00FF00' not in css
         assert '.xx-tile.active' in css
 
-    def test_tiles_come_from_shared_builder(self):
+    def test_tiles_come_from_shade_tiles(self):
+        # The wide tiles are built in one place (shade_tiles.WideTile) and
+        # quick_actions only asks for them.
         src = Path(__file__).parent.parent.joinpath(
             'launcher', 'src', 'quick_actions.py').read_text(
                 encoding='utf-8')
-        assert 'glyph_tile' in src
-        assert 'qa-tile' not in src
+        assert 'shade_tiles.WideTile(' in src
+        assert 'widgets.glyph_tile(' not in src
 
     def test_slider_css_uses_theme_not_libadwaita(self):
         css = quick_actions.theme_css(_preset())
@@ -1024,11 +1034,18 @@ class TestBrightnessRow:
         panel.sliders_box = _FakeBox()
         panel._build_sliders()
         assert panel._bright_row.visible is True
-        glyphs = [img for row in panel.sliders_box.children
-                  for img in row.children if isinstance(img, _FakeImage)]
-        assert [g.tooltip for g in glyphs] == ['Brightness', 'Volume']
-        assert [g.icon_name for g in glyphs] == [
-            'xx-shade-brightness-symbolic', 'xx-shade-volume-symbolic']
+        # Glyphs are Nerd Font text, never images; the volume glyph mutes.
+        glyphs = [w for row in panel.sliders_box.children
+                  for w in row.children
+                  if 'qa-slider-glyph' in getattr(w, 'classes', [])]
+        assert not [w for row in panel.sliders_box.children
+                    for w in row.children if isinstance(w, _FakeImage)]
+        assert [g.tooltip for g in glyphs] == ['Brightness', 'Mute']
+        assert isinstance(glyphs[0], _FakeLabel)
+        assert glyphs[0].text == shade_model.GLYPH_BRIGHTNESS
+        assert isinstance(glyphs[1], _FakeButton)
+        assert glyphs[1].label == shade_model.GLYPH_VOLUME
+        assert 'clicked' in glyphs[1].handlers
         readouts = [lbl for lbl in _walk(panel.sliders_box, _FakeLabel)
                     if 'qa-readout' in lbl.classes]
         assert len(readouts) == 2

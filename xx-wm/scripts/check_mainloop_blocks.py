@@ -136,6 +136,10 @@ ALLOW = {
         'location/hotspot availability probe worker.',
     ('quick_actions.py', 'available'):
         'location/hotspot availability probe worker.',
+    ('quick_actions.py', '_nm_device_types'):
+        'tile query worker (refresh_states _work via _query_presence).',
+    ('quick_actions.py', '_toggle_sink_mute'):
+        'volume-glyph mute worker (_toggle_mute _work).',
     ('quick_actions.py', '_get_volume_pct'):
         'slider expand batch worker (_read_slider_values).',
     ('settings_page.py', '_gsm_connection_name'):

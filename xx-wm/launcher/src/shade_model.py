@@ -143,7 +143,7 @@ UNAVAILABLE = {
     'torch': 'No flash LED',
     'saver': 'No power profiles',
     'auto_br': 'No sensor',
-    'location': 'No GNSS',
+    'location': 'Unavailable',
     'hotspot': 'No Wi-Fi radio',
     'night': 'Not installed',
     'record': 'Not installed',
@@ -167,6 +167,26 @@ def info(key: str) -> TileInfo | None:
 def title(key: str) -> str:
     t = _BY_KEY.get(key)
     return t.title if t else str(key)
+
+
+# What a narrow wide tile says when the catalogue title would not fit
+# (half a 360 px screen, glyph and chevron included). The full title stays
+# in the tooltip, the chevron's label and the edit grid.
+SHORT_TITLES = {
+    'bt': 'Bluetooth',
+    'data': 'Data',
+    'airplane': 'Airplane',
+    'dnd': 'DND',
+    'saver': 'Saver',
+    'record': 'Record',
+    'auto_br': 'Auto',
+    'night': 'Night',
+}
+
+
+def short_title(key: str) -> str:
+    """The title a tile shows on the sheet (SHORT_TITLES, else title)."""
+    return SHORT_TITLES.get(key) or title(key)
 
 
 def defaults() -> list[str]:
@@ -346,8 +366,6 @@ def state_line(key: str, active: bool | None, detail: str = '',
     if active is None:
         return '…'
     if not active:
-        if key in ('wifi', 'bt') and detail:
-            return detail
         return 'Off'
     if key in ('wifi', 'bt', 'nope', 'data') and detail:
         return detail

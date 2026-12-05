@@ -125,10 +125,14 @@ def test_tailnet_toggle_is_working_until_the_worker_answers(monkeypatch):
     assert panel._state_labels['tailscale'].text == 'flx1'
 
 
-def test_tiles_use_the_shared_glyph_builder():
+def test_tiles_are_wide_glyph_text_tiles():
+    # Wide tiles: a Nerd Font glyph as text, title, state line, and a
+    # chevron for details; no icon images on the tiles themselves.
     src = (SRC / 'quick_actions.py').read_text(encoding='utf-8')
-    assert 'widgets.glyph_tile(' in src
-    assert 'widgets.glyph_tile_state(' in src
+    assert 'shade_tiles.WideTile(' in src
+    tiles = (SRC / 'shade_tiles.py').read_text(encoding='utf-8')
+    assert 'Gtk.Image' not in tiles
+    assert 'GLYPH_CHEVRON' in tiles
 
 
 # --- header ----------------------------------------------------------------------
