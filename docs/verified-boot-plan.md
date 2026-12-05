@@ -670,6 +670,14 @@ P14, and back through the wipe of P15.
 
 ## 13. Decisions for the owner
 
+**Owner, 2026-12-05: "I like your recommendations."** That settles the recommended option of D2 to D9 and D11:
+lock in Phase 1 first; Linux marks slot B successful (D3, in principle: the `devinfo` write becomes its own
+owner-gated register row when it is implemented); two keys, never lock with test keys; a verified image root as the
+target; a passphrase for the disk, dm-integrity not at first; date rollback indexes raised only for security fixes;
+`pvmfw` in `vbmeta_b` for the first lock; restart on corruption; lock first only a phone whose wipe costs nothing.
+Still open: **D1** (the register rows stay as they are until approved row by row), D4's key location and ceremony,
+D10 and D12. Every phone step still needs owner OK at the time.
+
 - **D1. The register rows** of section 8: revised N3 and N6, and P12, P13, P14 and
   P15. Approve, narrow or refuse each.
 - **D2. Phases.** Recommended: lock in Phase 1 (stock on A as the fallback, Linux on
