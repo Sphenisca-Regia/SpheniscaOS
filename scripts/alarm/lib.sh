@@ -115,6 +115,16 @@ toolroot_run() {
         sh "$TOOLROOT" "$ALARM_WORK" "$src" "$ALARM_MIRROR" "$@"
 }
 
+# latest_snapshot: the id of the most recently completed snapshot in
+# $ALARM_WORK (DONE holds the completion time, UTC ISO 8601), or nothing.
+latest_snapshot() {
+    for done in "$ALARM_WORK"/*/DONE; do
+        [ -f "$done" ] || continue
+        d=${done%/DONE}
+        printf '%s\t%s\n' "$(head -n 1 "$done")" "${d##*/}"
+    done | sort | tail -n 1 | cut -f2
+}
+
 # The inside paths, for scripts running in the tool root.
 IN_WORK=/work
 IN_DEVKEY_DIR=/work/keys/sphenisca-repo-DEV-ONLY.gnupg

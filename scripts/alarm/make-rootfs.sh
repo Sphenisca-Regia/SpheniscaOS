@@ -50,8 +50,7 @@ if [ "${1:-}" != --inner ]; then
     if [ $# -ge 1 ]; then
         id=$1
     else
-        # shellcheck disable=SC2012 # ids are plain names
-        id=$(ls -1 "$ALARM_WORK"/*/DONE 2>/dev/null | sed 's|/DONE$||; s|.*/||' | sort | tail -n 1)
+        id=$(latest_snapshot)
         [ -n "$id" ] || die "no complete snapshot in $ALARM_WORK; run snapshot.sh"
     fi
     case $id in *[!A-Za-z0-9._-]* | '') die "bad snapshot id '$id'" ;; esac
