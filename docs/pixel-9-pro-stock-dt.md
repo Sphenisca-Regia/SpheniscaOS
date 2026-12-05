@@ -360,6 +360,9 @@ Points asked for:
 ## 11. Reserved memory: stock against our compiled DTB (T14, desk part)
 
 Ours = `out/caiman/mainline-real/dt-check/xxos-zumapro-caiman.dtb`, 13 children (*sourced*).
+The first full build's DTB (`out/caiman/mainline-real/xxos-zumapro-caiman.dtb`, 2026-12-05,
+the same in the RAM-boot kernel) has the same 13 regions with the same `reg`, `no-map` and
+`status` (*sourced*, compared node by node), so this section holds for it.
 Same base and size in both: `gsa@90200000`, `tpu_fw@92e00000`, `aoc@94000000`,
 `dss_log_reserved`, `debug_kinfo_reserved`, ramoops (ours `ramoops@fd3ff000`, same console
 and pmsg sizes), `bldr_log_reserved`, and the three modem regions (ours named
