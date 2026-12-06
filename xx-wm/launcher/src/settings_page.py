@@ -13,7 +13,7 @@ _SETTINGS_SECTION_KEYS = ('wifi', 'bluetooth', 'mobile', 'apps', 'appearance',
                           'charging', 'batteryuse', 'screentime', 'medical',
                           'recording', 'captions', 'nearby', 'findmy', 'about',
                           'storage', 'security', 'services', 'firewall',
-                          'nope')
+                          'nope', 'fingerprint')
 
 # The top-level menu (Android Settings style): one row per category, each
 # opening a subpage that holds only its sections, in this order. Grouped
@@ -35,8 +35,9 @@ SETTINGS_CATEGORIES: tuple = (
     ('battery', 'Battery', ('battery', 'standby', 'charging',
                             'batteryuse')),
     ('apps', 'Apps', ('screentime', 'apps', 'nope')),
-    ('privacy', 'Privacy & security', ('lock', 'smart_lock', 'permissions',
-                                       'security', 'findmy', 'medical')),
+    ('privacy', 'Privacy & security', ('lock', 'fingerprint', 'smart_lock',
+                                       'permissions', 'security', 'findmy',
+                                       'medical')),
     ('storage', 'Storage & backup', ('storage', 'backup')),
     ('system', 'System', ('system', 'keyboard', 'gestures', 'developer',
                           'services', 'firewall', 'about', 'shell')),
@@ -1014,6 +1015,7 @@ import settings_battery_use
 import settings_charging
 import settings_display
 import settings_dock
+import settings_fingerprint
 import settings_firewall
 import settings_keyboard
 import settings_launcher
@@ -1043,6 +1045,7 @@ def _settings_sections() -> list[tuple[str, type[_Section]]]:
         ('storage', settings_storage.StorageSection),
         ('security', settings_security.SecuritySection),
         ('lock', settings_lock.LockSection),
+        ('fingerprint', settings_fingerprint.FingerprintSection),
         ('mobile', MobileSection),
         ('services', settings_services.ServicesSection),
         ('firewall', settings_firewall.FirewallSection),

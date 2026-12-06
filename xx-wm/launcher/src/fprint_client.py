@@ -145,6 +145,14 @@ def enroll_prompt(done: int, total: int) -> str:
     return 'Lift, then touch again'
 
 
+def enroll_progress(done: int, total: int) -> str:
+    """'3 of 12 · Lift, then touch again' (no count when unknown)."""
+    prompt = enroll_prompt(done, total)
+    if total > 0:
+        return '%d of %d · %s' % (min(done, total), total, prompt)
+    return prompt
+
+
 def error_kind(error) -> str:
     """A GLib.Error from a D-Bus call -> no-device, busy, denied, none,
     unsupported, cancelled, unknown or failed."""

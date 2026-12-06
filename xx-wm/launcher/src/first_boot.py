@@ -476,7 +476,8 @@ def _store_pin(config, pin: str) -> None:
 
 class FirstBootWizard(Gtk.Window):
     """
-    First-run setup (keyboard, PIN, theme, status bar, timezone) followed by the usage walkthrough:
+    First-run setup (keyboard, PIN, fingerprint when there is a sensor,
+    theme, status bar, timezone) followed by the usage walkthrough:
     an interactive gesture tour, shade / DnD & Focus / config-file pages, and
     a try-the-keyboard step when squeekboard is present. `tour_only=True`
     replays just the walkthrough (`xx-wm --welcome`).
@@ -536,6 +537,16 @@ class FirstBootWizard(Gtk.Window):
         self._stack.add_named(self._build_keyboard_step(), 'keyboard')
         self._stack.add_named(self._build_pin_step(), 'pin')
         self._stack.add_named(self._build_pin_confirm_step(), 'pin_confirm')
+        # Optional, after a PIN, and only with a sensor that has nothing
+        # enrolled (first_boot_fingerprint); asked now so the answer is in
+        # by the time the PIN is confirmed.
+        self._fp_step = None
+        if not tour_only:
+            from first_boot_fingerprint import FingerprintStep
+            self._fp_step = FingerprintStep()
+            self._stack.add_named(self._build_fingerprint_step(),
+                                  'fingerprint')
+            self._fp_step.prefetch()
         self._stack.add_named(self._build_theme_step(), 'theme')
         # After the look is picked: the top strip that keeps apps clear of
         # the camera hole, sized on the real screen before first use.
@@ -1192,7 +1203,55 @@ class FirstBootWizard(Gtk.Window):
             self._confirm_dots.set_text('')
             return
         _store_pin(self._config, self._pin_entered)
-        self._stack.set_visible_child_name('theme')
+        self._stack.set_visible_child_name(self._after_pin_step())
+
+    def _after_pin_step(self) -> str:
+        """'fingerprint' when the sensor check said there is one with
+        nothing enrolled (the step then resets its text), else 'theme'."""
+        step = getattr(self, '_fp_step', None)
+        if step is None or not step.offered:
+            return 'theme'
+        step.enter()
+        return 'fingerprint'
+
+    def _build_fingerprint_step(self) -> Gtk.Widget:
+        from first_boot_fingerprint import TITLE
+        page = self._page()
+
+        status = Gtk.Label(label='', justify=Gtk.Justification.CENTER,
+                           wrap=True)
+        status.add_css_class('wizard-subtitle')
+        status.set_xalign(0.5)
+        status.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        status.set_max_width_chars(30)
+
+        action_btn = Gtk.Button(label='')
+        action_btn.add_css_class('wizard-next')
+        action_btn.set_hexpand(True)
+        action_btn.connect('clicked', lambda _b: self._fp_step.on_action())
+
+        skip_btn = Gtk.Button(label='Skip')
+        skip_btn.add_css_class('flat')
+        skip_btn.add_css_class('wizard-skip')
+        skip_btn.set_hexpand(True)
+        skip_btn.connect('clicked', lambda _b: self._fp_step.on_skip())
+
+        def _set_action(label: str, sensitive: bool) -> None:
+            action_btn.set_label(label)
+            action_btn.set_sensitive(sensitive)
+            # Once added, Next is the only way on.
+            skip_btn.set_visible(label != 'Next')
+
+        self._fp_step.bind(
+            status.set_text, _set_action,
+            lambda: self._stack.set_visible_child_name('theme'))
+        self._fp_step.enter()
+
+        page.append(self._title_block(TITLE))
+        page.append(self._centered(status))
+        page.append(action_btn)
+        page.append(skip_btn)
+        return page
 
     def _on_theme_next(self, _btn: Gtk.Button) -> None:
         self._config.set_theme(self._selected_theme)

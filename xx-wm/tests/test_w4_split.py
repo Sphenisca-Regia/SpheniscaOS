@@ -164,7 +164,8 @@ def test_settings_registry_order_and_shape():
     keys = [key for key, _cls in settings_page.SETTINGS_SECTIONS]
     assert keys == ['system', 'wifi', 'bluetooth', 'sound', 'battery',
                     'charging', 'batteryuse', 'screentime',
-                    'backup', 'storage', 'security', 'lock', 'mobile',
+                    'backup', 'storage', 'security', 'lock', 'fingerprint',
+                    'mobile',
                     'services', 'firewall',
                     'apps', 'nope', 'appearance', 'display', 'keyboard',
                     'launcher', 'standby', 'permissions', 'smart_lock',
