@@ -26,6 +26,8 @@ Evidence tags as in the design doc: *verified* (done or read by us, with the dat
 
 ## 1. Decision record
 
+**Accepted by the owner, 2026-12-05: "yes arch officially"** (answers in section 8).
+
 **Decision (proposed; owner preference of 2026-12-05).** The owner would much prefer
 ALARM over Debian, *if practical*. This work tests "if practical". On the evidence
 below it is practical, at the costs listed. The design docs still say Debian. The edits
@@ -533,6 +535,33 @@ follow from that. The rules marked *proposed* are not scripted yet.
   costs freshness, not working phones.
 
 ## 8. Open questions for the owner
+
+**Owner answers, 2026-12-05** (orchestrator's reading where the owner left it open):
+
+1. **Keys:** we hold a release key pair (public and private) ourselves; the development
+   key is a separate key named `-dev` and never signs a release. Hosting is still open;
+   `Server =` stays a placeholder until then.
+2. **Modem:** "whichever is more reliable". The oFono binder plugin needs an Android
+   radio HAL over binder, which a mainline system without a container does not run, so
+   it does not apply here. The front end is **ModemManager** (in ALARM, what the shell
+   and apps speak); behind it a bridge to the phone's own modem daemons (Samsung's modem
+   protocol), late work after the NV backup (P5; research §14, T19).
+3. **"We should just make our own distro":** SpheniscaOS becomes its own distribution
+   on the ALARM base, with its own signed repository, PKGBUILDs for our software
+   (lisgd, patched river, `xxwm`, XX-WM, `xx-keyboard`), a keyring package and its own
+   `os-release`.
+4. **qemu-user binfmt:** yes, on valkyrie (the build host; nothing is built on main-rig).
+5. **Mali CSF firmware** (orchestrator): linux-firmware's `arch11.8/mali_csffw.bin`,
+   redistributable and pinned. Google's r54p2 only as a test fallback, taken from the
+   user's own phone and never redistributed.
+6. **First boot** (orchestrator): as proposed. Password locked until first boot sets
+   one; sshd installed, not enabled; the HTTPS mirror; weekly cadence; keep 8 snapshots
+   plus every promoted one.
+7. **Kernel modules** (orchestrator): the kernel becomes a package in our repository
+   (kernel, modules, `depmod`), owned by the kernel lane's follow-up; the rootfs installs
+   it from the repository. Vendor firmware is never in the repository.
+8. **ALARM is the official base.** Apply section 9; keep the Debian path until Boot 2
+   passes on ALARM.
 
 1. **The release repository key.** Who holds it, where it lives (offline, a hardware
    token), and where the repository is hosted. This decides the `Server =` line
