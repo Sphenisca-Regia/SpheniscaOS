@@ -482,6 +482,14 @@ class TestLockListWhileLocked:
         import lock_screen
         monkeypatch.setattr(lock_screen.Gtk, 'Button', _LineButton,
                             raising=False)
+        # The cards themselves are GTK widgets; this checks what reaches
+        # the list, so each card and the 'more' line record their text.
+        monkeypatch.setattr(
+            lock_screen.LockScreen, '_make_card',
+            lambda _self, card, _key, _expanded: _LineButton(
+                f'{card.app} \u2014 {card.summary}'))
+        monkeypatch.setattr(lock_screen.LockScreen, '_make_more_line',
+                            staticmethod(_LineButton))
 
     def _app(self, lock, locked=True):
         import types

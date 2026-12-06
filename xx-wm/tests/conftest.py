@@ -22,6 +22,8 @@ os.environ['XX_WM_SYSFS_CLASS'] = os.path.join(_TEST_CACHE, 'no-sysfs')
 # xdg-desktop-portal (and its compositor backend) even on a private bus.
 # Children (dbus-run-session, Broadway runs) inherit all of it.
 os.environ['XX_WM_NO_POLKIT_AGENT'] = '1'
+# Nor the host's fprintd or proximity sensor (fprint_client.system_bus).
+os.environ['XX_WM_NO_SENSOR_BUS'] = '1'
 os.environ['ADW_DISABLE_PORTAL'] = '1'
 os.environ['GTK_USE_PORTAL'] = '0'
 if 'no-portals' not in os.environ.get('GDK_DEBUG', '').split(','):
@@ -49,6 +51,8 @@ finally:
         if name == 'gi' or name.startswith('gi.')
     }
 
+_REAL_GI_USERS = ('fprint_client', 'pocket_check')
+
 
 @pytest.fixture(scope='session', autouse=True)
 def _real_gi_modules():
@@ -63,13 +67,28 @@ def _real_gi_modules():
     mid-suite even though it imported cleanly. Re-install the captured
     real modules once up front; fakes installed later by fixtures or test
     bodies (which manage their own save/restore) are left untouched.
+
+    The D-Bus clients in _REAL_GI_USERS make real GLib and Gio calls (the
+    fake fprintd and sensor tests). settings_page and first_boot import
+    them, so a collection-time stub can be what they bound to GLib and
+    Gio; they get the real namespaces back too.
     """
     saved = {
         name: sys.modules.pop(name) for name in list(sys.modules)
         if name == 'gi' or name.startswith('gi.')
     }
     sys.modules.update(_REAL_GI_MODULES)
+    rebound = []
+    for modname in _REAL_GI_USERS:
+        mod = sys.modules.get(modname)
+        for attr in ('Gio', 'GLib'):
+            real = _REAL_GI_MODULES.get('gi.repository.' + attr)
+            if mod is not None and real is not None and hasattr(mod, attr):
+                rebound.append((mod, attr, getattr(mod, attr)))
+                setattr(mod, attr, real)
     yield
+    for mod, attr, old in rebound:
+        setattr(mod, attr, old)
     for name in list(sys.modules):
         if name == 'gi' or name.startswith('gi.'):
             del sys.modules[name]
@@ -95,6 +114,22 @@ def _config_saves_write_at_once():
     if config is not None and hasattr(config, 'enable_deferred_saves'):
         config.flush_saves()
         config.enable_deferred_saves(False)
+
+
+@pytest.fixture(autouse=True)
+def _no_host_fingerprint_gate(monkeypatch):
+    """The fingerprint gate never reads or writes the developer's runtime
+    directory, no gate made by one test leaks into the next, and nothing
+    reaches the host's fprintd or sensor proxy: the system bus reads as
+    absent unless a test hands in its own."""
+    import fprint_client
+    monkeypatch.setattr(fprint_client, '_gate_path', lambda: '')
+    monkeypatch.setattr(fprint_client, 'system_bus', lambda done: done(None))
+    yield
+    lock_screen = sys.modules.get('lock_screen')
+    cls = getattr(lock_screen, 'LockScreen', None)
+    if cls is not None and isinstance(cls, type):
+        cls._fp_gate = None
 
 
 @pytest.fixture(autouse=True)

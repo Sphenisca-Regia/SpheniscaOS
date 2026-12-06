@@ -30,7 +30,10 @@ Hardware shortcuts (handled via evdev):
   - Power + Volume Down simultaneously → on_screenshot()
   - Volume Up / Down                   → +5% / -5% media volume
   - Media/headset keys (press only)    → on_media_key('play-pause'/'next'/'previous')
-  - KEY_WAKEUP (tap-to-wake panels)    → wake (press only, any node)
+  - KEY_WAKEUP (tap-to-wake panels)    → wake (press only, any node) unless
+                                         double_tap_wake is off, a call is
+                                         live, or the proximity sensor says
+                                         the phone is covered (pocket check)
   - Touch                              → idle reset only (never wakes: pocket safety)
 """
 from __future__ import annotations
@@ -462,8 +465,18 @@ class DisplayManager:
         output_power: object | None = None,
         on_power_press: Callable[[], None] | None = None,
         on_media_key: Callable[[str], bool | None] | None = None,
+        get_double_tap_wake: Callable[[], bool] | None = None,
+        pocket_check: Callable[[Callable[[bool | None], None]], None]
+        | None = None,
     ) -> None:
         self._on_wake        = on_wake
+        # Double tap to wake (KEY_WAKEUP from the panel): a live-config
+        # switch, and an optional proximity check that keeps a covered
+        # phone dark. check(done) calls done(True) when covered, False when
+        # clear and None when it cannot tell; only True skips the wake.
+        self._get_double_tap_wake = get_double_tap_wake
+        self._pocket_check = pocket_check
+        self._pocket_pending = False
         self._on_power_menu  = on_power_menu
         self._on_screenshot  = on_screenshot
         self._on_fingerprint = on_fingerprint
@@ -948,13 +961,12 @@ class DisplayManager:
             return GLib.SOURCE_REMOVE
 
         # --- Tap-to-wake panel: the controller's double-tap gesture
-        # arrives as KEY_WAKEUP, a deliberate wake (the panel firmware
-        # filters pocket brushes), so it wakes like the power key but
-        # never blanks. Press only.
+        # arrives as KEY_WAKEUP. It wakes like the power key but never
+        # blanks, and only through _double_tap_wake's checks. Press only.
         if ev_type == EV_KEY and code == KEY_WAKEUP:
             if value == 1:
                 if self._blanked:
-                    self._wake()
+                    self._double_tap_wake()
                 else:
                     self.reset_idle()
             return GLib.SOURCE_REMOVE
@@ -977,6 +989,47 @@ class DisplayManager:
                 self.reset_idle()
 
         return GLib.SOURCE_REMOVE
+
+    def _double_tap_wake(self) -> None:
+        """A double tap on the dark panel. Stays dark when the setting is
+        off or a call is live (the call's own proximity blanking owns the
+        screen then, and a cheek can double-tap). Otherwise the pocket check
+        runs first and only a covered sensor keeps the screen dark: no
+        sensor, no answer or an error still wakes."""
+        getter = self._get_double_tap_wake
+        if getter is not None:
+            try:
+                enabled = bool(getter())
+            except Exception:
+                log_exc('display_manager._double_tap_wake: get_double_tap_wake')
+                enabled = True
+            if not enabled:
+                return
+        if 'call' in self._inhibitors:
+            return
+        check = self._pocket_check
+        if check is None:
+            self._wake()
+            return
+        if self._pocket_pending:
+            return  # one reading at a time; the first answer decides
+        self._pocket_pending = True
+
+        def _done(near: bool | None) -> None:
+            self._pocket_pending = False
+            if near is True:
+                log.info('double tap ignored: proximity sensor covered')
+                return
+            if self._blanked:
+                self._wake()
+
+        try:
+            check(_done)
+        except Exception:
+            log_exc('display_manager._double_tap_wake: pocket_check')
+            self._pocket_pending = False
+            if self._blanked:
+                self._wake()
 
     def _voldown_really_held(self) -> bool:
         """The kernel's view of the volume-down key on the node that

@@ -444,6 +444,7 @@ class XXWMApplication(Adw.Application):
         # Must be started after shell window exists so on_wake can show lock screen.
         from display_manager import DisplayManager, _take_screenshot
         from media_controls import MprisWatcher
+        from pocket_check import PocketCheck
         from power_menu import PowerMenu
         from hud import Hud
         # Same live-config rule as window.py's own PowerMenu: without it this
@@ -482,6 +483,10 @@ class XXWMApplication(Adw.Application):
             # A frozen player is thawed before the key reaches it.
             on_media_key=self._standby.wrap_media_key(
                 self._mpris.handle_media_key),
+            # Double tap to wake: live config, and one proximity reading
+            # first so a covered phone stays dark.
+            get_double_tap_wake=lambda: self._shell.config.double_tap_wake,
+            pocket_check=PocketCheck(),
         )
         self._shell._display_mgr = self._display_mgr
         self._start_idle_services()

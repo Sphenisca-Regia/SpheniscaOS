@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Lock screen lifecycle: fingerprint verify only on a lit, visible lock and
-only on verify-match; lockout state failures fail closed and are logged;
-the clock tick runs only while the lock is shown; unlock wipes the PIN."""
+"""Lock screen lifecycle: fingerprint verify (fprintd over D-Bus, a fake
+Verify here) only on a lit, visible lock, only on a match and only while
+the FingerprintGate allows; lockout state failures fail closed and are
+logged; the clock tick runs only while the lock is shown; unlock wipes the
+PIN; a dark screen goes back to the glance."""
 import inspect
 import logging
-import subprocess
 import types
 
 import pytest
@@ -42,30 +43,19 @@ class _Key:
         self.sensitive = bool(value)
 
 
-class _Proc:
-    def __init__(self, out='', returncode=0, hang=False):
-        self.out = out
-        self.returncode = None
-        self._rc = returncode
-        self.hang = hang
-        self.terminated = False
-        self.killed = False
+class _Toggle:
+    def __init__(self, on=False):
+        self.on = on
+        self.visible = True
 
-    def terminate(self):
-        self.terminated = True
+    def set_reveal_child(self, on):
+        self.on = bool(on)
 
-    def kill(self):
-        self.killed = True
-        self.returncode = -9
+    def get_reveal_child(self):
+        return self.on
 
-    def wait(self, timeout=None):
-        return self.returncode
-
-    def communicate(self, timeout=None):
-        if self.hang:
-            raise subprocess.TimeoutExpired('fprintd-verify', timeout)
-        self.returncode = self._rc
-        return self.out, None
+    def set_visible(self, on):
+        self.visible = bool(on)
 
 
 class _Config:
@@ -103,8 +93,20 @@ class _Config:
 _BOUND = (
     '_unlock', '_start_lockout', '_tick_lockout', '_set_keypad_sensitive',
     '_refresh_dots', '_shake', '_persist_lockout_state', '_update_fp_hint',
-    '_fp_result', '_fp_thread', '_refresh_clock', '_tick_clock',
+    '_refresh_clock', '_tick_clock',
 )
+
+
+def _gate(pin=True, fails=0):
+    """A FingerprintGate with no state file: PIN entered (or not) this
+    boot, ``fails`` misses so far."""
+    import fprint_client
+    gate = fprint_client.FingerprintGate(path='', boot_id='test-boot')
+    if pin:
+        gate.note_pin()
+    for _ in range(fails):
+        gate.note_no_match()
+    return gate
 
 
 def _lock(config=None, blanked=False, fp=True):
@@ -115,7 +117,9 @@ def _lock(config=None, blanked=False, fp=True):
         dots_label=_Label(), error_label=_Label(), lockout_label=_Label(),
         _fp_hint=_Label(), clock_label=_Label(), date_label=_Label(),
         _keypad_btns=[_Key() for _ in range(3)],
-        visible=True, unlocked=0, verifies=0,
+        _pin_revealer=_Toggle(), _swipe_hint=_Toggle(), _expanded=set(),
+        _fp_gate=_gate(), _fp_op=None, _fp_gen=0,
+        visible=True, unlocked=0, verifies=0, glance_shown=0,
         app=types.SimpleNamespace(
             _display_mgr=types.SimpleNamespace(blanked=blanked)))
     lock.get_visible = lambda: lock.visible
@@ -126,6 +130,9 @@ def _lock(config=None, blanked=False, fp=True):
     lock._fp_available = lambda: fp
     lock._fit_keypad_to_screen = lambda: None
     lock.refresh_fp_state = lambda: None
+    lock._set_clock_compact = lambda _on: None
+    lock._refresh_notifications = lambda: setattr(
+        lock, 'glance_shown', lock.glance_shown + 1)
     for name in _BOUND:
         if hasattr(ls.LockScreen, name):
             setattr(lock, name, types.MethodType(
@@ -281,206 +288,364 @@ class TestLockoutFailsClosed:
 
 # ---------------------------------------------------------------- fingerprint
 
+class _FakeVerify:
+    """Stands in for fprint_client.Verify: records the run and lets the
+    test send its events."""
+
+    runs: list = []
+
+    def __init__(self, conn, on_event, should_retry=None):
+        self.conn = conn
+        self.on_event = on_event
+        self.should_retry = should_retry or (lambda: False)
+        self.started = False
+        self.cancelled = False
+        _FakeVerify.runs.append(self)
+
+    @property
+    def active(self):
+        return self.started and not self.cancelled
+
+    def start(self):
+        self.started = True
+
+    def cancel(self):
+        self.cancelled = True
+
+    def miss(self):
+        """verify-no-match as the real Verify reports it."""
+        self.on_event('no-match', None)
+        if not self.should_retry():
+            self.on_event('stopped', None)
+
+
+@pytest.fixture
+def fp(monkeypatch):
+    import fprint_client
+    _FakeVerify.runs = []
+    bus = object()
+    monkeypatch.setattr(fprint_client, 'system_bus', lambda done: done(bus))
+    monkeypatch.setattr(fprint_client, 'Verify', _FakeVerify)
+    return _FakeVerify.runs
+
+
 class TestFingerprintLifecycle:
-    def test_wake_while_locked_starts_verify(self, glib, threads):
+    def test_wake_while_locked_starts_verify(self, glib, fp):
         lock = _lock()
         _ls().LockScreen.on_blank_changed(lock, False)
-        assert [t['name'] for t in threads] == ['fp-verify']
+        assert len(fp) == 1 and fp[0].started
         assert lock._fp_running is True
 
-    def test_wake_with_lock_hidden_starts_nothing(self, glib, threads):
+    def test_wake_with_lock_hidden_starts_nothing(self, glib, fp):
         lock = _lock()
         lock.visible = False
         _ls().LockScreen.on_blank_changed(lock, False)
-        assert threads == []
+        assert fp == []
 
-    def test_probe_done_on_dark_screen_does_not_verify(self, glib, threads):
+    def test_probe_done_on_dark_screen_does_not_verify(self, glib, fp):
         lock = _lock(blanked=True)
-        _ls().LockScreen._fp_probe_done(lock, True)
-        assert threads == []
+        _ls().LockScreen._fp_probe_done(lock, 'enrolled')
+        assert fp == []
         assert lock._fp_running is False
 
-    def test_try_on_dark_screen_does_not_verify(self, glib, threads):
+    def test_try_on_dark_screen_does_not_verify(self, glib, fp):
         lock = _lock(blanked=True)
         _ls().LockScreen.try_fingerprint_unlock(lock)
-        assert threads == []
+        assert fp == []
 
-    def test_blank_kills_running_verify(self, glib, threads):
+    def test_no_enrolled_finger_starts_nothing(self, glib, fp):
+        lock = _lock(fp=False)
+        _ls().LockScreen.try_fingerprint_unlock(lock)
+        assert fp == []
+        _ls().LockScreen._update_fp_hint(lock)
+        assert lock._fp_hint.text == ''
+
+    def test_one_run_at_a_time(self, glib, fp):
         lock = _lock()
-        proc = _Proc()
-        lock._fp_proc = proc
-        lock._fp_running = True
+        _ls().LockScreen.try_fingerprint_unlock(lock)
+        _ls().LockScreen.try_fingerprint_unlock(lock)
+        assert len(fp) == 1
+
+    def test_no_bus_ends_the_run(self, glib, monkeypatch):
+        import fprint_client
+        monkeypatch.setattr(fprint_client, 'system_bus',
+                            lambda done: done(None))
+        lock = _lock()
+        _ls().LockScreen.try_fingerprint_unlock(lock)
+        assert lock._fp_running is False
+
+    def test_blank_cancels_running_verify(self, glib, fp):
+        lock = _lock()
+        _ls().LockScreen.try_fingerprint_unlock(lock)
         _ls().LockScreen.on_blank_changed(lock, True)
-        assert proc.terminated
+        assert fp[0].cancelled
         assert lock._fp_running is False
 
-    def test_unlock_kills_running_verify(self, glib, threads):
+    def test_unlock_cancels_running_verify(self, glib, fp):
         lock = _lock()
-        proc = _Proc()
-        lock._fp_proc = proc
-        lock._fp_running = True
+        _ls().LockScreen.try_fingerprint_unlock(lock)
         lock._unlock()
-        assert proc.terminated
+        assert fp[0].cancelled
         assert lock._fp_running is False
 
-    def test_lockout_kills_running_verify(self, glib, threads, monkeypatch):
+    def test_lockout_cancels_running_verify(self, glib, fp):
         lock = _lock()
-        proc = _Proc()
-        lock._fp_proc = proc
-        lock._fp_running = True
+        _ls().LockScreen.try_fingerprint_unlock(lock)
         lock._start_lockout(30)
-        assert proc.terminated
+        assert fp[0].cancelled
         assert lock._fp_running is False
         assert lock._fp_hint.text == ''
 
-    def test_lockout_end_restarts_verify(self, glib, threads, monkeypatch):
+    def test_lockout_end_restarts_verify(self, glib, fp, monkeypatch):
         ls = _ls()
         lock = _lock()
         now = [0]
         monkeypatch.setattr(ls.GLib, 'get_monotonic_time', lambda: now[0])
         lock._start_lockout(30)
-        assert threads == []
+        assert fp == []
         now[0] = 31 * 1_000_000
         lock._tick_lockout()
         assert lock._lockout_src is None
-        assert [t['name'] for t in threads] == ['fp-verify']
+        assert len(fp) == 1 and fp[0].started
 
-    def test_cancelled_run_result_never_unlocks(self, glib, threads):
+    def test_cancelled_run_result_never_unlocks(self, glib, fp):
         ls = _ls()
         lock = _lock()
         ls.LockScreen.try_fingerprint_unlock(lock)
-        (gen,) = threads[0]['args']
+        run = fp[0]
         ls.LockScreen.on_blank_changed(lock, True)
-        lock._fp_result(True, gen)
+        run.on_event('match', None)
         assert lock.unlocked == 0
 
-    def test_current_run_match_unlocks(self, glib, threads):
+    def test_current_run_match_unlocks(self, glib, fp):
         ls = _ls()
         lock = _lock()
         ls.LockScreen.try_fingerprint_unlock(lock)
-        (gen,) = threads[0]['args']
-        lock._fp_result(True, gen)
+        fp[0].on_event('ready', None)
+        assert lock._fp_hint.text == ls.LockScreen.FP_HINT
+        fp[0].on_event('match', None)
         assert lock.unlocked == 1
         assert lock.visible is False
 
-    def test_fingerprint_unlock_mid_typing_clears_buffer(self, glib, threads):
+    def test_match_on_dark_screen_does_not_unlock(self, glib, fp):
         ls = _ls()
         lock = _lock()
         ls.LockScreen.try_fingerprint_unlock(lock)
-        (gen,) = threads[0]['args']
+        lock.app._display_mgr.blanked = True
+        fp[0].on_event('match', None)
+        assert lock.unlocked == 0
+
+    def test_fingerprint_unlock_mid_typing_clears_buffer(self, glib, fp):
+        ls = _ls()
+        lock = _lock()
+        ls.LockScreen.try_fingerprint_unlock(lock)
         lock._pin = '12'
         lock.dots_label.set_text('●●')
-        lock._fp_result(True, gen)
+        fp[0].on_event('match', None)
         assert lock._pin == ''
         assert lock.dots_label.text == ''
 
-
-class TestVerifyMatch:
-    def test_only_verify_match_counts(self):
-        matched = _ls().fp_verify_matched
-        assert matched(0, 'Verify result: verify-match (done)\n')
-        assert not matched(0, 'Verify result: verify-no-match (done)\n')
-        assert not matched(0, '')
-        assert not matched(0, 'Verify result: verify-retry-scan\n')
-        assert not matched(1, 'Verify result: verify-match (done)\n')
-        assert not matched(None, 'verify-match')
-
-    def _run(self, monkeypatch, glib, proc, gen=7):
-        ls = _ls()
-        monkeypatch.setattr(ls.subprocess, 'Popen',
-                            lambda cmd, **kw: proc)
+    def test_retry_text_is_shown(self, glib, fp):
         lock = _lock()
-        lock._fp_gen = gen
-        ls.LockScreen._fp_thread(lock, gen)
-        assert glib.idle
-        cb, args = glib.idle[-1]
-        return args
+        _ls().LockScreen.try_fingerprint_unlock(lock)
+        fp[0].on_event('retry', 'Swipe was too short. Try again')
+        assert lock._fp_hint.text == 'Swipe was too short. Try again'
 
-    def test_clean_exit_without_match_is_no_match(self, monkeypatch, glib):
-        assert self._run(monkeypatch, glib, _Proc(out='', returncode=0)) \
-            == (False, 7)
 
-    def test_match_line_unlocks(self, monkeypatch, glib):
-        proc = _Proc(out='Verify result: verify-match (done)\n')
-        assert self._run(monkeypatch, glib, proc) == (True, 7)
+class TestFingerprintGate:
+    """Off after a restart and after FP_MAX_FAILS misses until the PIN is
+    entered; a PIN entry turns it back on."""
 
-    def test_timeout_kills_and_is_no_match(self, monkeypatch, glib):
-        proc = _Proc(hang=True)
-        assert self._run(monkeypatch, glib, proc) == (False, 7)
-        assert proc.killed
+    def test_after_restart_needs_the_pin(self, glib, fp):
+        import fprint_client
+        lock = _lock()
+        lock._fp_gate = _gate(pin=False)
+        _ls().LockScreen.try_fingerprint_unlock(lock)
+        assert fp == []
+        assert lock._fp_hint.text == fprint_client.GATE_TEXT['boot']
 
-    def test_argv_is_bare_fprintd_verify(self, monkeypatch, glib):
+    def test_misses_keep_verifying_until_the_limit(self, glib, fp):
+        import fprint_client
         ls = _ls()
+        lock = _lock()
+        ls.LockScreen.try_fingerprint_unlock(lock)
+        run = fp[0]
+        for _ in range(fprint_client.FP_MAX_FAILS - 1):
+            run.miss()
+            assert lock._fp_running is True
+            assert lock._fp_hint.text == ls.LockScreen.FP_NO_MATCH
+        run.miss()
+        assert lock._fp_running is False
+        assert lock._fp_gate.fails == fprint_client.FP_MAX_FAILS
+        assert lock._fp_hint.text == fprint_client.GATE_TEXT['fails']
+        ls.LockScreen.try_fingerprint_unlock(lock)
+        assert len(fp) == 1
+
+    def test_pin_turns_it_back_on(self, glib, fp):
+        import fprint_client
+        ls = _ls()
+        lock = _lock()
+        lock._fp_gate = _gate(fails=fprint_client.FP_MAX_FAILS)
+        ls.LockScreen.try_fingerprint_unlock(lock)
+        assert fp == []
+        lock._fp_gate.note_pin()
+        ls.LockScreen.try_fingerprint_unlock(lock)
+        assert len(fp) == 1
+
+    def test_correct_pin_notes_the_gate(self, glib, fp):
+        ls = _ls()
+        lock = _lock()
+        lock._fp_gate = _gate(pin=False)
+        ls.LockScreen._on_pin_result(lock, True, 0, None)
+        assert lock.unlocked == 1
+        assert lock._fp_gate.allowed() == (True, '')
+
+    def test_match_clears_the_misses(self, glib, fp):
+        ls = _ls()
+        lock = _lock()
+        ls.LockScreen.try_fingerprint_unlock(lock)
+        fp[0].miss()
+        assert lock._fp_gate.fails == 1
+        fp[0].on_event('match', None)
+        assert lock._fp_gate.fails == 0
+
+    def test_no_retry_after_blank(self, glib, fp):
+        ls = _ls()
+        lock = _lock()
+        ls.LockScreen.try_fingerprint_unlock(lock)
+        run = fp[0]
+        ls.LockScreen.on_blank_changed(lock, True)
+        assert run.should_retry() is False
+
+
+class TestFingerprintErrors:
+    def test_device_lost_asks_fprintd_again(self, glib, fp):
+        ls = _ls()
+        lock = _lock()
+        asked = []
+        lock.refresh_fp_state = lambda: asked.append(1)
+        ls.LockScreen._fp_usable = True
+        try:
+            ls.LockScreen.try_fingerprint_unlock(lock)
+            fp[0].on_event('error', 'lost')
+            assert lock._fp_running is False
+            assert ls.LockScreen._fp_usable is None
+            assert asked == [1]
+        finally:
+            ls.LockScreen._fp_usable = None
+
+    def test_busy_waits_for_the_next_wake(self, glib, fp):
+        ls = _ls()
+        lock = _lock()
+        ls.LockScreen.try_fingerprint_unlock(lock)
+        fp[0].on_event('error', 'busy')
+        assert lock._fp_running is False
+        assert len(fp) == 1
+        ls.LockScreen.on_blank_changed(lock, False)
+        assert len(fp) == 2
+
+
+class TestFingerprintProbe:
+    @pytest.fixture(autouse=True)
+    def _reset(self):
+        ls = _ls()
+        yield
+        ls.LockScreen._fp_usable = None
+        ls.LockScreen._fp_probing = False
+        ls.LockScreen._fp_probe_misses = 0
+
+    def _probe(self, monkeypatch, states):
+        import fprint_client
         calls = []
 
-        def _popen(cmd, **kw):
-            calls.append((cmd, kw))
-            return _Proc(out='verify-match')
+        def _probe(conn, done):
+            calls.append(conn)
+            done(states.pop(0))
 
-        monkeypatch.setattr(ls.subprocess, 'Popen', _popen)
-        ls.LockScreen._fp_thread(_lock(), 0)
-        assert [cmd for cmd, _kw in calls] == [['fprintd-verify']]
-        assert calls[0][1]['stdout'] == subprocess.PIPE
+        monkeypatch.setattr(fprint_client, 'probe', _probe)
+        return calls
 
-    def test_missing_fprintd_is_no_match(self, monkeypatch, glib):
+    def _lock(self):
         ls = _ls()
-
-        def _popen(cmd, **kw):
-            raise FileNotFoundError(cmd[0])
-
-        monkeypatch.setattr(ls.subprocess, 'Popen', _popen)
-        ls.LockScreen._fp_thread(_lock(), 3)
-        assert glib.idle[-1][1] == (False, 3)
-
-
-class TestRealVerifyProcess:
-    """A real child process stands in for fprintd-verify on PATH."""
-
-    @staticmethod
-    def _fake_verify(tmp_path, monkeypatch, body):
-        script = tmp_path / 'fprintd-verify'
-        script.write_text('#!/bin/sh\n' + body + '\n')
-        script.chmod(0o755)
-        monkeypatch.setenv('PATH', f'{tmp_path}:/usr/bin:/bin')
-
-    def test_match_output_reports_match(self, tmp_path, monkeypatch, glib):
-        self._fake_verify(tmp_path, monkeypatch,
-                          'echo "Verify result: verify-match (done)"')
         lock = _lock()
-        lock._fp_gen = 2
-        _ls().LockScreen._fp_thread(lock, 2)
-        assert glib.idle[-1][1] == (True, 2)
+        del lock._fp_available
+        lock.refresh_fp_state = types.MethodType(
+            ls.LockScreen.refresh_fp_state, lock)
+        return lock
 
-    def test_no_match_exit_zero_reports_no_match(
-            self, tmp_path, monkeypatch, glib):
-        self._fake_verify(tmp_path, monkeypatch,
-                          'echo "Verify result: verify-no-match (done)"')
-        lock = _lock()
-        _ls().LockScreen._fp_thread(lock, 0)
-        assert glib.idle[-1][1] == (False, 0)
-
-    def test_stop_terminates_waiting_verify(self, tmp_path, monkeypatch,
-                                            glib):
-        import threading
-        import time
+    def test_enrolled_finger_starts_verify(self, glib, fp, monkeypatch):
         ls = _ls()
-        self._fake_verify(tmp_path, monkeypatch, 'exec sleep 60')
+        self._probe(monkeypatch, ['enrolled'])
+        lock = self._lock()
+        lock.refresh_fp_state()
+        assert ls.LockScreen._fp_usable is True
+        assert len(fp) == 1
+
+    def test_none_and_no_device_mean_off(self, glib, fp, monkeypatch):
+        ls = _ls()
+        self._probe(monkeypatch, ['none', 'no-device'])
+        lock = self._lock()
+        lock.refresh_fp_state()
+        assert ls.LockScreen._fp_usable is False
+        lock.refresh_fp_state()
+        assert ls.LockScreen._fp_usable is False
+        assert fp == []
+        assert lock._fp_hint.text == ''
+
+    def test_unknown_keeps_the_last_answer_and_backs_off(
+            self, glib, fp, monkeypatch):
+        ls = _ls()
+        self._probe(monkeypatch, ['enrolled', 'unknown'])
+        lock = self._lock()
+        lock.refresh_fp_state()
+        lock._fp_running = False
+        lock.refresh_fp_state()
+        assert ls.LockScreen._fp_usable is True
+        assert ls.LockScreen._fp_probe_misses == 1
+        assert len(glib.timeouts) == 1
+
+    def test_unknown_gives_up_after_the_tries(self, glib, fp, monkeypatch):
+        ls = _ls()
+        tries = ls.LockScreen._FP_PROBE_TRIES
+        self._probe(monkeypatch, ['unknown'] * (tries + 2))
+        lock = self._lock()
+        for _ in range(tries + 2):
+            lock.refresh_fp_state()
+        assert len(glib.timeouts) == tries
+
+    def test_available_is_cache_only(self, monkeypatch):
+        import fprint_client
+        ls = _ls()
+        monkeypatch.setattr(fprint_client, 'system_bus', lambda done: (
+            pytest.fail('_fp_available must not touch D-Bus')))
+        ls.LockScreen._fp_usable = None
+        assert ls.LockScreen._fp_available() is False
+        ls.LockScreen._fp_usable = True
+        assert ls.LockScreen._fp_available() is True
+
+
+class TestDarkReturnsToGlance:
+    def test_blank_folds_the_pin_view(self, glib, fp):
+        ls = _ls()
         lock = _lock()
-        lock._fp_gen = 1
-        lock._fp_running = True
-        worker = threading.Thread(target=ls.LockScreen._fp_thread,
-                                  args=(lock, 1))
-        worker.start()
-        deadline = time.monotonic() + 5
-        while getattr(lock, '_fp_proc', None) is None:
-            assert time.monotonic() < deadline
-            time.sleep(0.01)
-        proc = lock._fp_proc
-        ls.LockScreen._stop_fingerprint(lock)
-        worker.join(5)
-        assert not worker.is_alive()
-        assert proc.returncode is not None
-        cb, args = glib.idle[-1]
-        assert args == (False, 1)
-        cb(*args)
-        assert lock.unlocked == 0
+        lock._pin_revealer.on = True
+        lock._swipe_hint.visible = False
+        lock._pin = '12'
+        ls.LockScreen.on_blank_changed(lock, True)
+        assert lock._pin_revealer.on is False
+        assert lock._swipe_hint.visible is True
+        assert lock._pin == ''
+        assert lock.glance_shown == 1
+
+    def test_wake_redraws_the_clock_and_arms_the_guard(self, glib, fp,
+                                                       monkeypatch):
+        ls = _ls()
+        lock = _lock()
+        monkeypatch.setattr(ls.time, 'time', lambda: 1000.0)
+        lock.clock_label.text = 'stale'
+        ls.LockScreen.on_blank_changed(lock, False)
+        assert lock.clock_label.text != 'stale'
+        assert lock._woke_at == 1000.0
+        assert ls.LockScreen._touch_only_wakes(lock)
+        monkeypatch.setattr(ls.time, 'time', lambda: 1000.5)
+        assert not ls.LockScreen._touch_only_wakes(lock)

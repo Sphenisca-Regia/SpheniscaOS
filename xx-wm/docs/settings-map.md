@@ -63,6 +63,8 @@ The rules (owner, "minimal"):
   - `nope`: Nope-Mode: chosen apps go silent and won't open (the shade's Nope tile toggles it; long-press opens here)
 - **Privacy & security**
   - `lock`: Change PIN, Change device password
+  - `fingerprint`: Fingerprint: enrolled fingers, add and remove (hidden
+    without a fingerprint sensor)
   - `smart_lock`: Smart Lock, trusted devices and networks
   - `permissions`: Privacy indicators, Recently used, By permission, By
     app
