@@ -10,6 +10,7 @@
 #include "pos-enums.h"
 #include "pos-enum-types.h"
 #include "pos-glide.h"
+#include "pos-purpose.h"
 #include <gtk/gtk.h>
 
 G_BEGIN_DECLS
@@ -46,5 +47,8 @@ void              pos_osk_widget_set_glide_enabled (PosOskWidget *self, gboolean
 void              pos_osk_widget_set_glide_trail (PosOskWidget *self, gboolean trail);
 void              pos_osk_widget_set_glide_decoder (PosOskWidget *self, PosGlideDecoder *decoder);
 void              pos_osk_widget_glide_committed (PosOskWidget *self);
+/* xx-keyboard: text-input purpose keys */
+void              pos_osk_widget_set_purpose_keys (PosOskWidget *self, PosPurposeKeys keys);
+PosPurposeKeys    pos_osk_widget_get_purpose_keys (PosOskWidget *self);
 
 G_END_DECLS
