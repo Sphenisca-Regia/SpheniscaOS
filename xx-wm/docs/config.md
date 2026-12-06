@@ -89,7 +89,7 @@ migration steps are ever required.
 | `sound_ringtone` | bool | `true` | Loop the ringtone on incoming calls. |
 | `sound_notifications` | bool | `true` | Play `notify.ogg` on notifications (DnD, mutes, and `suppress-sound` still win). |
 | `muted_apps` | dict | `{}` | `{app_id: until_epoch}` from "Disable for…" — notifications are discarded until the deadline. Expires silently; excluded from backups. |
-| `lock_screen_notifications` | string | `"summary"` | `summary` (app + summary rows), `count`, or `off`. Hidden while DnD is active. |
+| `lock_screen_notifications` | string | `"summary"` | What the lock's glance shows of the newest notifications (three cards, then a "N more from …" line): `summary` (the app and the summary; a tap opens the card to the whole summary), `full` (an opened card also shows the body), `private` (the app and "Unlock to read"), `count` (one line, no cards), or `off`. Hidden while DnD is active. Unknown values read as `summary`. Included in backups. |
 
 ### Screen capture
 
@@ -159,8 +159,11 @@ Query API for the future UI lives in `launcher/src/usage_stats.py`
 
 ### Emergency & Medical ID
 
-The lock screen always shows an **Emergency** text button (bottom, in every
-state — resting, keypad revealed, lockout). It opens an emergency surface
+The lock screen shows an **Emergency** text button (bottom, in every
+state — glance, PIN view, lockout) whenever the phone may have a modem
+(a modem ModemManager has not answered for yet counts). Without one the
+button reads **Medical info** when Medical ID is set and allowed on the
+lock, and is hidden otherwise. Emergency opens an emergency surface
 without unlocking: a dial pad that only places calls to emergency numbers,
 one row per configured emergency contact (tap to call — explicitly allowed
 from the lock screen), and Medical info. Emergency numbers are `112` and
@@ -356,6 +359,8 @@ surface, not the store.
 | `display_blank_timeout` | int | `60` | Idle seconds before the display blanks (backlight off); `0` never blanks. |
 | `pin_hash` | string | — | SHA-256 of the PIN (minimum 6 digits). Never exported in backups. |
 | `lock_screen_lockout` | dict | — | Private escalating-lockout resume point (`{fails, until}` wall-clock epoch), written automatically on wrong PINs and cleared on unlock. Survives shell restarts; never exported in backups and never overwritten by a restore. |
+| `fingerprint_sensor` | null\|string\|dict | `null` | Where an under-display fingerprint sensor sits, so the lock's keypad ends above it and a ring marks it. `null` follows the built-in board table (the device tree's board name); `"none"` turns the placement off (a sensor on the side or back, or none); `{"x": 0.5, "y": 0.83, "r": 0.06}` places it: centre x and y as fractions of the portrait panel's width and height, radius as a fraction of its width. Out-of-range values, a sensor in the upper half and a landscape screen fall back to the normal keypad. Fingerprint unlock itself needs no key: it works whenever fprintd has a finger enrolled (Settings → Privacy & security → Fingerprint, or the optional first-boot step). Device-local: never exported in backups. |
+| `double_tap_wake` | bool | `true` | A double tap on the dark screen wakes it, on panels that report a wake gesture (`KEY_WAKEUP`). Skipped while the proximity sensor reports the phone covered (a pocket; no sensor or no answer still wakes) and during a call. `false` ignores the gesture; the panel's own gesture mode is not changed. Included in backups. |
 | `apn` / `apn_user` / `apn_pass` | string | — | Mobile-data APN pushed to NetworkManager (Settings page owns these). |
 | `update_script` | string | PiercingXX menu path | Script run by "Update system". |
 | `update_last_check` / `update_snooze_until` | float | `0.0` | Daily update-check bookkeeping. |
