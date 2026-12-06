@@ -20,6 +20,7 @@
 #include "pos-glide.h"
 #include "pos-osk-key.h"
 #include "pos-osk-widget.h"
+#include "pos-purpose.h"
 
 #include "gmobile.h"
 
@@ -82,6 +83,9 @@ typedef struct {
   GPtrArray *keys;
   double     width;
   double     offset_x;
+  /* xx-keyboard: the row as loaded, while purpose keys replace it */
+  GPtrArray *orig_keys;
+  GArray    *orig_widths;
 } PosOskWidgetRow;
 
 /**
@@ -185,6 +189,9 @@ struct _PosOskWidget {
   /* Key scaling */
   GtkCssProvider      *css_provider;
   int key_scale;
+
+  /* xx-keyboard: bottom-row keys for the text-input purpose */
+  PosPurposeKeys       purpose_keys;
 };
 G_DEFINE_TYPE (PosOskWidget, pos_osk_widget, GTK_TYPE_DRAWING_AREA)
 
@@ -199,6 +206,7 @@ static void pos_osk_widget_push_glide_layout (PosOskWidget *self);
 static PosOskWidgetKeyboardLayer *pos_osk_widget_get_current_layer (PosOskWidget *self);
 static PosOskWidgetKeyboardLayer *pos_osk_widget_get_keyboard_layer (PosOskWidget *self,
                                                                      PosOskWidgetLayer layer);
+static void pos_osk_widget_apply_purpose_keys (PosOskWidget *self);
 static PosOskWidgetRow *pos_osk_widget_get_layer_row (PosOskWidget *self,
                                                       PosOskWidgetLayer layer,
                                                       guint row);
@@ -654,6 +662,9 @@ pos_osk_widget_layout_free (PosOskWidgetLayout *layout)
         g_ptr_array_free (layout->layers[l].rows[r].keys, TRUE);
         layout->layers[l].rows[r].keys = NULL;
       }
+      /* xx-keyboard: purpose keys keep the loaded row aside */
+      g_clear_pointer (&layout->layers[l].rows[r].orig_keys, g_ptr_array_unref);
+      g_clear_pointer (&layout->layers[l].rows[r].orig_widths, g_array_unref);
     }
   }
 }
@@ -1824,6 +1835,31 @@ update_key_scale (PosOskWidget *self)
 }
 
 
+/* xx-keyboard: split out of size_allocate, unchanged */
+static void
+pos_osk_widget_place_row (PosOskWidget              *self,
+                          PosOskWidgetKeyboardLayer *layer,
+                          PosOskWidgetRow           *row,
+                          guint                      r,
+                          guint                      off_y)
+{
+  double c = row->offset_x;
+
+  for (int k = 0; k < pos_osk_widget_row_get_num_keys (row); k++) {
+    PosOskKey *key = pos_osk_widget_row_get_key (row, k);
+    GdkRectangle box;
+
+    box.x = c * layer->key_width;
+    box.y = off_y + r * layer->key_height;
+    box.width = pos_osk_key_get_width (key) * layer->key_width;
+    box.height = layer->key_height;
+    pos_osk_key_set_box (key, &box);
+
+    c += pos_osk_key_get_width (key);
+  }
+}
+
+
 static void
 pos_osk_widget_size_allocate (GtkWidget *widget, GdkRectangle *allocation)
 {
@@ -1842,23 +1878,9 @@ pos_osk_widget_size_allocate (GtkWidget *widget, GdkRectangle *allocation)
     off_y = self->height - (layer->n_rows * layer->key_height);
 
     /* Precalc all key positions */
-    for (int r = 0; r < self->layout.n_rows; r++) {
-      PosOskWidgetRow *row = pos_osk_widget_get_layer_row (self, l, r);
-      double c = row->offset_x;
-
-      for (int k = 0; k < pos_osk_widget_row_get_num_keys (row); k++) {
-        PosOskKey *key = pos_osk_widget_row_get_key (row, k);
-        GdkRectangle box;
-
-        box.x = c * layer->key_width;
-        box.y = off_y + r * layer->key_height;
-        box.width = pos_osk_key_get_width (key) * layer->key_width;
-        box.height = layer->key_height;
-        pos_osk_key_set_box (key, &box);
-
-        c += pos_osk_key_get_width (key);
-      }
-    }
+    /* xx-keyboard: per row, so purpose keys can re-place one row */
+    for (int r = 0; r < self->layout.n_rows; r++)
+      pos_osk_widget_place_row (self, layer, pos_osk_widget_get_layer_row (self, l, r), r, off_y);
   }
 
   /* On key size changes we adjust the font and icon size */
@@ -2409,6 +2431,10 @@ pos_osk_widget_set_layout (PosOskWidget *self,
 
   parse_lang (self, layout, variant);
 
+  /* xx-keyboard: a new layout gets the current purpose keys too */
+  if (self->purpose_keys != POS_PURPOSE_KEYS_TEXT)
+    pos_osk_widget_apply_purpose_keys (self);
+
   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_NAME]);
 
   return ret;
@@ -2661,4 +2687,129 @@ pos_osk_widget_glide_committed (PosOskWidget *self)
 
   if (self->layer == POS_OSK_WIDGET_LAYER_CAPS && !self->caps_lock)
     pos_osk_widget_set_layer (self, POS_OSK_WIDGET_LAYER_NORMAL);
+}
+
+
+/* xx-keyboard: rebuild the letter layers' bottom row for the purpose
+ * keys (pos_purpose_plan_row()). The loaded row is kept aside so text
+ * input gets it back exactly. Symbol layers already carry `/` and `@`
+ * and stay as loaded. */
+static void
+pos_osk_widget_apply_purpose_keys (PosOskWidget *self)
+{
+  static const PosOskWidgetLayer letter_layers[] = {
+    POS_OSK_WIDGET_LAYER_NORMAL,
+    POS_OSK_WIDGET_LAYER_CAPS,
+  };
+
+  if (self->layout.name == NULL)
+    return;
+
+  /* Keys are about to go away under the finger */
+  pos_osk_widget_cancel_press (self);
+  glide_cancel (self);
+
+  for (guint i = 0; i < G_N_ELEMENTS (letter_layers); i++) {
+    PosOskWidgetKeyboardLayer *layer = pos_osk_widget_get_keyboard_layer (self, letter_layers[i]);
+    PosOskWidgetRow *row;
+    g_autofree const char **symbols = NULL;
+    g_autofree PosPurposeSlot *slots = NULL;
+    GPtrArray *keys;
+    guint n, n_slots;
+
+    if (layer->n_rows == 0 || layer->width <= 0.0)
+      continue;
+
+    row = pos_osk_widget_get_layer_row (self, letter_layers[i], layer->n_rows - 1);
+    if (row->keys == NULL)
+      continue;
+
+    if (row->orig_keys == NULL) {
+      if (self->purpose_keys == POS_PURPOSE_KEYS_TEXT)
+        continue;
+
+      row->orig_keys = g_steal_pointer (&row->keys);
+      row->orig_widths = g_array_sized_new (FALSE, FALSE, sizeof (double), row->orig_keys->len);
+      for (guint k = 0; k < row->orig_keys->len; k++) {
+        double width = pos_osk_key_get_width (g_ptr_array_index (row->orig_keys, k));
+
+        g_array_append_val (row->orig_widths, width);
+      }
+    }
+
+    n = row->orig_keys->len;
+    symbols = g_new0 (const char *, n + 1);
+    for (guint k = 0; k < n; k++)
+      symbols[k] = pos_osk_key_get_symbol (g_ptr_array_index (row->orig_keys, k));
+    slots = g_new0 (PosPurposeSlot, n + 3);
+    n_slots = pos_purpose_plan_row (self->purpose_keys, symbols,
+                                    (const double *) row->orig_widths->data, n, slots);
+
+    keys = g_ptr_array_new_full (n_slots, g_object_unref);
+    row->width = 0.0;
+    for (guint k = 0; k < n_slots; k++) {
+      PosOskKey *key;
+
+      if (slots[k].keep >= 0)
+        key = g_object_ref (g_ptr_array_index (row->orig_keys, slots[k].keep));
+      else
+        key = g_object_new (POS_TYPE_OSK_KEY, "symbol", slots[k].symbol, NULL);
+
+      pos_osk_key_set_width (key, slots[k].width);
+      row->width += slots[k].width;
+      g_ptr_array_add (keys, key);
+    }
+
+    g_clear_pointer (&row->keys, g_ptr_array_unref);
+    row->keys = keys;
+    row->offset_x = 0.5 * (layer->width - row->width);
+
+    if (self->width > 0) {
+      guint off_y = self->height - (layer->n_rows * layer->key_height);
+
+      pos_osk_widget_place_row (self, layer, row, layer->n_rows - 1, off_y);
+    }
+
+    g_debug ("%s: layer %d bottom row has %u keys for purpose keys %d",
+             self->name, letter_layers[i], n_slots, self->purpose_keys);
+  }
+
+  gtk_widget_queue_draw (GTK_WIDGET (self));
+}
+
+
+/**
+ * pos_osk_widget_set_purpose_keys:
+ * @self: The osk widget
+ * @keys: The keys the text-input purpose wants
+ *
+ * xx-keyboard: puts `@` and `.` (email) or `/`, `.` and `.com` (URL)
+ * on the letter layers' bottom row; %POS_PURPOSE_KEYS_TEXT restores
+ * the row as the layout defines it. Survives layout changes.
+ */
+void
+pos_osk_widget_set_purpose_keys (PosOskWidget *self, PosPurposeKeys keys)
+{
+  g_return_if_fail (POS_IS_OSK_WIDGET (self));
+
+  if (self->purpose_keys == keys)
+    return;
+
+  self->purpose_keys = keys;
+  pos_osk_widget_apply_purpose_keys (self);
+}
+
+
+/**
+ * pos_osk_widget_get_purpose_keys:
+ * @self: The osk widget
+ *
+ * Returns: The current purpose keys
+ */
+PosPurposeKeys
+pos_osk_widget_get_purpose_keys (PosOskWidget *self)
+{
+  g_return_val_if_fail (POS_IS_OSK_WIDGET (self), POS_PURPOSE_KEYS_TEXT);
+
+  return self->purpose_keys;
 }

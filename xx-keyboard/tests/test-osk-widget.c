@@ -148,6 +148,90 @@ test_switch_layer (void)
 }
 
 
+/* xx-keyboard: the symbols of the current layer's bottom row */
+static char *
+bottom_row_symbols (PosOskWidget *osk_widget, double *width)
+{
+  PosOskWidgetKeyboardLayer *layer = pos_osk_widget_get_current_layer (osk_widget);
+  PosOskWidgetRow *row = pos_osk_widget_get_row (osk_widget, layer->n_rows - 1);
+  g_autoptr (GStrvBuilder) builder = g_strv_builder_new ();
+  g_auto (GStrv) symbols = NULL;
+
+  *width = 0.0;
+  for (guint k = 0; k < row->keys->len; k++) {
+    PosOskKey *key = g_ptr_array_index (row->keys, k);
+
+    g_strv_builder_add (builder, pos_osk_key_get_symbol (key) ?: "-");
+    *width += pos_osk_key_get_width (key);
+  }
+  g_assert_cmpfloat_with_epsilon (*width, row->width, 0.001);
+
+  symbols = g_strv_builder_end (builder);
+  return g_strjoinv ("|", symbols);
+}
+
+
+/* xx-keyboard: email and URL keys on a real layout, and back */
+static void
+test_purpose_keys (void)
+{
+  g_autoptr (GError) err = NULL;
+  PosOskWidget *osk_widget = pos_osk_widget_new (PHOSH_OSK_FEATURE_DEFAULT);
+  g_autofree char *text = NULL;
+  g_autofree char *email = NULL;
+  g_autofree char *url = NULL;
+  g_autofree char *again = NULL;
+  g_autofree char *symbols = NULL;
+  double text_width, de_width, width;
+
+  g_object_ref_sink (osk_widget);
+
+  g_assert_true (pos_osk_widget_set_layout (osk_widget, "us", "us", "English (US)", "us", NULL, &err));
+  g_assert_no_error (err);
+  g_assert_cmpint (pos_osk_widget_get_purpose_keys (osk_widget), ==, POS_PURPOSE_KEYS_TEXT);
+
+  pos_osk_widget_set_layer (osk_widget, POS_OSK_WIDGET_LAYER_NORMAL);
+  text = bottom_row_symbols (osk_widget, &text_width);
+  g_assert_cmpstr (text, ==, "-|-|,| |.|KEY_ENTER");
+
+  pos_osk_widget_set_purpose_keys (osk_widget, POS_PURPOSE_KEYS_EMAIL);
+  email = bottom_row_symbols (osk_widget, &width);
+  g_assert_cmpstr (email, ==, "-|-|@| |.|KEY_ENTER");
+  g_assert_cmpfloat_with_epsilon (width, text_width, 0.001);
+
+  pos_osk_widget_set_purpose_keys (osk_widget, POS_PURPOSE_KEYS_URL);
+  url = bottom_row_symbols (osk_widget, &width);
+  g_assert_cmpstr (url, ==, "-|-|/| |.|.com|KEY_ENTER");
+  g_assert_cmpfloat_with_epsilon (width, text_width, 0.001);
+
+  /* Caps gets the keys too, symbols stay as loaded */
+  pos_osk_widget_set_layer (osk_widget, POS_OSK_WIDGET_LAYER_CAPS);
+  g_clear_pointer (&url, g_free);
+  url = bottom_row_symbols (osk_widget, &width);
+  g_assert_cmpstr (url, ==, "-|-|/| |.|.com|KEY_ENTER");
+  pos_osk_widget_set_layer (osk_widget, POS_OSK_WIDGET_LAYER_SYMBOLS);
+  symbols = bottom_row_symbols (osk_widget, &width);
+  g_assert_cmpstr (symbols, ==, "-|-|_|/| |,|.|KEY_ENTER");
+
+  /* A new layout keeps the purpose keys */
+  g_assert_true (pos_osk_widget_set_layout (osk_widget, "de", "de", "German", "de", NULL, &err));
+  g_assert_no_error (err);
+  pos_osk_widget_set_layer (osk_widget, POS_OSK_WIDGET_LAYER_NORMAL);
+  g_clear_pointer (&url, g_free);
+  url = bottom_row_symbols (osk_widget, &de_width);
+  g_assert_cmpstr (url, ==, "-|-|/| |.|.com|KEY_ENTER");
+
+  /* Text brings back the row as loaded, widths included */
+  pos_osk_widget_set_purpose_keys (osk_widget, POS_PURPOSE_KEYS_TEXT);
+  again = bottom_row_symbols (osk_widget, &width);
+  g_assert_cmpstr (again, ==, "-|-|,| |.|KEY_ENTER");
+  g_assert_cmpfloat_with_epsilon (width, de_width, 0.001);
+
+  gtk_widget_destroy (GTK_WIDGET (osk_widget));
+  g_object_unref (osk_widget);
+}
+
+
 int
 main (int argc, char *argv[])
 {
@@ -158,6 +242,7 @@ main (int argc, char *argv[])
   pos_init ();
 
   g_test_add_func ("/pos/osk-widget/switch_layer", test_switch_layer);
+  g_test_add_func ("/pos/osk-widget/purpose_keys", test_purpose_keys);
 
   ret = g_test_run ();
 

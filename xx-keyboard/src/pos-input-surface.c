@@ -186,6 +186,8 @@ struct _PosInputSurface {
 
 static void pos_input_surface_submit_symbol (PosInputSurface *self, const char *symbol);
 static void select_layout_by_im_purpose (PosInputSurface *self);
+static void pos_input_surface_get_purpose_info (PosInputSurface *self, PosPurposeInfo *info);
+static void pos_input_surface_update_purpose_keys (PosInputSurface *self);
 
 static void pos_input_surface_action_group_iface_init (GActionGroupInterface *iface);
 static void pos_input_surface_action_map_iface_init (GActionMapInterface *iface);
@@ -361,21 +363,18 @@ pos_input_surface_get_dict_dir (void)
 
 
 /* No glide in password/PIN/number/phone fields, as on Android */
+/* xx-keyboard: nor for sensitive text (hint), see pos-purpose.c */
 static gboolean
 pos_input_surface_glide_purpose_ok (PosInputSurface *self)
 {
-  PosInputMethodPurpose purpose;
+  PosPurposeInfo info;
 
   if (self->input_method == NULL)
     return FALSE;
 
-  purpose = pos_input_method_get_purpose (self->input_method);
+  pos_input_surface_get_purpose_info (self, &info);
 
-  return purpose != POS_INPUT_METHOD_PURPOSE_PASSWORD &&
-    purpose != POS_INPUT_METHOD_PURPOSE_PIN &&
-    purpose != POS_INPUT_METHOD_PURPOSE_NUMBER &&
-    purpose != POS_INPUT_METHOD_PURPOSE_DIGITS &&
-    purpose != POS_INPUT_METHOD_PURPOSE_PHONE;
+  return info.glide;
 }
 
 
@@ -735,7 +734,13 @@ on_completion_selected (PosInputSurface *self, const char *completion)
     pos_input_method_send_string (self->input_method, send, TRUE);
 
   if (pos_input_surface_is_completer_active (self)) {
-    pos_completer_learn_accepted (self->completer, send);
+    PosPurposeInfo info;
+
+    /* xx-keyboard: never learn sensitive text (implicit completers
+     * such as varnam stay active there, they do the typing) */
+    pos_input_surface_get_purpose_info (self, &info);
+    if (!info.sensitive)
+      pos_completer_learn_accepted (self->completer, send);
     pos_completer_set_preedit (self->completer, NULL);
   }
 }
@@ -1726,57 +1731,65 @@ pos_input_surface_get_property (GObject    *object,
 }
 
 
+/* xx-keyboard: the purpose and hint the keyboard follows right now */
+static void
+pos_input_surface_get_purpose_info (PosInputSurface *self, PosPurposeInfo *info)
+{
+  pos_purpose_get_info (pos_input_method_get_purpose (self->input_method),
+                        pos_input_method_get_hint (self->input_method),
+                        info);
+}
+
+
+/* xx-keyboard: email and URL keys on every language layout. They type
+ * through the input method, so only while it is active. */
+static void
+pos_input_surface_update_purpose_keys (PosInputSurface *self)
+{
+  PosPurposeKeys keys = POS_PURPOSE_KEYS_TEXT;
+
+  if (self->osks == NULL || self->input_method == NULL)
+    return;
+
+  if (pos_input_method_get_active (self->input_method)) {
+    PosPurposeInfo info;
+
+    pos_input_surface_get_purpose_info (self, &info);
+    keys = info.keys;
+  }
+
+  for (guint i = 0; i < self->osks->len; i++) {
+    PosOskWidget *osk = g_ptr_array_index (self->osks, i);
+
+    if (POS_INPUT_SURFACE_IS_LANG_LAYOUT (osk))
+      pos_osk_widget_set_purpose_keys (osk, keys);
+  }
+}
+
+
+/* xx-keyboard: the purpose -> layout mapping lives in pos-purpose.c */
 static void
 select_layout_by_im_purpose (PosInputSurface *self)
 {
   GtkWidget *widget = NULL;
-  PosOskWidgetLayer layer = POS_OSK_WIDGET_LAYER_NORMAL;
-  PosInputMethodPurpose purpose;
+  PosPurposeInfo info;
 
   /* We only have completer active on `normal` input purpose */
   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_COMPLETER_ACTIVE]);
 
-  purpose = pos_input_method_get_purpose (self->input_method);
+  pos_input_surface_get_purpose_info (self, &info);
+  pos_input_surface_update_purpose_keys (self);
 
-  switch (purpose) {
-  case POS_INPUT_METHOD_PURPOSE_ALPHA:
-  case POS_INPUT_METHOD_PURPOSE_EMAIL:
-  case POS_INPUT_METHOD_PURPOSE_NAME:
-  case POS_INPUT_METHOD_PURPOSE_NORMAL:
-  case POS_INPUT_METHOD_PURPOSE_PASSWORD:
-  case POS_INPUT_METHOD_PURPOSE_URL:
-    layer = POS_OSK_WIDGET_LAYER_NORMAL;
+  switch (info.surface) {
+  case POS_PURPOSE_SURFACE_LAYOUT:
     break;
-  case POS_INPUT_METHOD_PURPOSE_DATE:
-  case POS_INPUT_METHOD_PURPOSE_DATETIME:
-  case POS_INPUT_METHOD_PURPOSE_TIME:
-    layer = POS_OSK_WIDGET_LAYER_SYMBOLS;
-    break;
-  case POS_INPUT_METHOD_PURPOSE_NUMBER:
-    pos_keypad_set_decimal_separator_visible (POS_KEYPAD (self->keypad), TRUE);
-    pos_keypad_set_symbols_visible (POS_KEYPAD (self->keypad), FALSE);
-    pos_keypad_set_letters_visible (POS_KEYPAD (self->keypad), FALSE);
+  case POS_PURPOSE_SURFACE_KEYPAD:
+    pos_keypad_set_decimal_separator_visible (POS_KEYPAD (self->keypad), info.keypad_decimal);
+    pos_keypad_set_symbols_visible (POS_KEYPAD (self->keypad), info.keypad_symbols);
+    pos_keypad_set_letters_visible (POS_KEYPAD (self->keypad), info.keypad_letters);
     widget = self->keypad;
     break;
-  case POS_INPUT_METHOD_PURPOSE_DIGITS:
-    pos_keypad_set_decimal_separator_visible (POS_KEYPAD (self->keypad), FALSE);
-    pos_keypad_set_symbols_visible (POS_KEYPAD (self->keypad), FALSE);
-    pos_keypad_set_letters_visible (POS_KEYPAD (self->keypad), FALSE);
-    widget = self->keypad;
-    break;
-  case POS_INPUT_METHOD_PURPOSE_PIN:
-    pos_keypad_set_decimal_separator_visible (POS_KEYPAD (self->keypad), FALSE);
-    pos_keypad_set_symbols_visible (POS_KEYPAD (self->keypad), FALSE);
-    pos_keypad_set_letters_visible (POS_KEYPAD (self->keypad), TRUE);
-    widget = self->keypad;
-    break;
-  case POS_INPUT_METHOD_PURPOSE_PHONE:
-    pos_keypad_set_decimal_separator_visible (POS_KEYPAD (self->keypad), FALSE);
-    pos_keypad_set_symbols_visible (POS_KEYPAD (self->keypad), TRUE);
-    pos_keypad_set_letters_visible (POS_KEYPAD (self->keypad), TRUE);
-    widget = self->keypad;
-    break;
-  case POS_INPUT_METHOD_PURPOSE_TERMINAL:
+  case POS_PURPOSE_SURFACE_TERMINAL:
     /* Layout override takes precedence of terminal im purpose */
     if (!self->layout_overriden)
       widget = self->osk_terminal;
@@ -1794,11 +1807,16 @@ select_layout_by_im_purpose (PosInputSurface *self)
     /* If no "special" layout, Switch back to the last language layer */
     if (!POS_INPUT_SURFACE_IS_LANG_LAYOUT (widget))
       widget = self->last_layout;
+
+    /* xx-keyboard: upstream picked the symbols layer for date and time
+     * but never applied it to a language layout */
+    if (info.layer != POS_OSK_WIDGET_LAYER_NORMAL && POS_IS_OSK_WIDGET (widget))
+      pos_osk_widget_set_layer (POS_OSK_WIDGET (widget), info.layer);
   } else if (POS_IS_OSK_WIDGET (widget)) {
-    pos_osk_widget_set_layer (POS_OSK_WIDGET (widget), layer);
+    pos_osk_widget_set_layer (POS_OSK_WIDGET (widget), info.layer);
     g_debug ("Layout: %s, purpose: %d",
              pos_osk_widget_get_name (POS_OSK_WIDGET (widget)),
-             purpose);
+             pos_input_method_get_purpose (self->input_method));
   }
 
   hdy_deck_set_visible_child (self->deck, widget);
@@ -1840,6 +1858,12 @@ on_im_hint_changed (PosInputSurface *self, GParamSpec *pspec, PosInputMethod *im
   g_assert (POS_IS_INPUT_METHOD (im));
 
   g_debug ("Hint changed: 0x%.2x", pos_input_method_get_hint (im));
+
+  /* xx-keyboard: the sensitive-data and hidden-text hints turn
+   * completion, learning and glide off */
+  g_object_notify_by_pspec (G_OBJECT (self), props[PROP_COMPLETER_ACTIVE]);
+  pos_input_surface_update_glide (self);
+
   if ((self->completion_mode & PHOSH_OSK_COMPLETION_MODE_HINT) == 0)
     return;
 
@@ -1894,6 +1918,8 @@ on_im_active_changed (PosInputSurface *self, GParamSpec *pspec, PosInputMethod *
   }
 
   pos_input_surface_update_glide (self);
+  /* xx-keyboard: purpose keys type through the input method only */
+  pos_input_surface_update_purpose_keys (self);
 
   /* Completer can only be active with input method, not vk */
   g_object_notify_by_pspec (G_OBJECT (self), props[PROP_COMPLETER_ACTIVE]);
@@ -2421,6 +2447,8 @@ insert_osk (PosInputSurface   *self,
 
   hdy_deck_insert_child_after (self->deck, GTK_WIDGET (osk_widget), NULL);
   g_ptr_array_add (self->osks, osk_widget);
+  /* xx-keyboard: a layout added in an email or URL field */
+  pos_input_surface_update_purpose_keys (self);
 
   if (self->last_layout == NULL && POS_INPUT_SURFACE_IS_LANG_LAYOUT (osk_widget))
     self->last_layout = GTK_WIDGET (osk_widget);
@@ -2993,6 +3021,11 @@ pos_input_surface_is_completer_active (PosInputSurface *self)
   }
 
   if (self->completion_enabled == FALSE)
+    return FALSE;
+
+  /* xx-keyboard: never complete sensitive text (hint or purpose) */
+  if (pos_purpose_is_sensitive (pos_input_method_get_purpose (self->input_method),
+                                pos_input_method_get_hint (self->input_method)))
     return FALSE;
 
   /* Completion should only be used on "regular" layouts */

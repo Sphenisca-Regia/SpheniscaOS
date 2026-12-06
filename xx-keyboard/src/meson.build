@@ -99,6 +99,9 @@ libpos_sources = files(
   'pos-osk-widget.h',
   'pos-output.c',
   'pos-output.h',
+  # xx-keyboard: text-input purpose mapping
+  'pos-purpose.c',
+  'pos-purpose.h',
   'pos-settings-panel.c',
   'pos-settings-panel.h',
   'pos-shortcuts-bar.c',
