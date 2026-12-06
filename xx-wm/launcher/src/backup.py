@@ -162,7 +162,10 @@ _BOOL_KEYS = (
     'nope_enabled',
     'night_light',
     'night_light_schedule',
+    'double_tap_wake',
 )
+# _BOOL_KEYS that default to on when the config has never set them.
+_BOOL_KEYS_ON = ('swipe_left_enabled', 'swipe_right_enabled', 'double_tap_wake')
 
 _LIST_KEYS = (
     'hidden_apps',
@@ -213,8 +216,7 @@ def export_backup(config) -> dict:
         'power_profile': config.data.get('power_profile', 'balanced'),
     }
     for key in _BOOL_KEYS:
-        backup[key] = bool(config.data.get(
-            key, key in ('swipe_left_enabled', 'swipe_right_enabled')))
+        backup[key] = bool(config.data.get(key, key in _BOOL_KEYS_ON))
     for key in _LIST_KEYS:
         val = config.data.get(key, [])
         backup[key] = val if isinstance(val, list) else []

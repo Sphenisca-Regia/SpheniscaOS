@@ -107,6 +107,9 @@ DEFAULT_CONFIG = {
     # the board table (lock_glance.BOARD_SENSORS), "none" turns the layout
     # off, {"x": 0.5, "y": 0.83, "r": 0.06} places it (panel fractions).
     'fingerprint_sensor': None,
+    # A double tap on the dark panel wakes it (panels that report
+    # KEY_WAKEUP), unless the proximity sensor says the phone is covered.
+    'double_tap_wake': True,
     'medical_id': {},
     'smart_lock_bt_devices': [],
     'smart_lock_wifi_ssids': [],
@@ -1088,6 +1091,17 @@ class ShellConfig:
         if isinstance(value, dict):
             return dict(value)
         return None
+
+    @property
+    def double_tap_wake(self) -> bool:
+        """A double tap wakes the dark screen. Default true; a corrupt
+        non-bool value reads as true."""
+        value = self.data.get('double_tap_wake', True)
+        return value if isinstance(value, bool) else True
+
+    def set_double_tap_wake(self, enabled: bool) -> None:
+        self.data['double_tap_wake'] = bool(enabled)
+        self.save()
 
     @property
     def medical_id(self) -> dict:
