@@ -487,6 +487,13 @@ valkyrie lacks `bsdtar` and `lz4`, so `make-initramfs.sh` runs on main-rig only.
 **Proposal: a weekly snapshot**, plus one on demand when a fix we need lands. This is
 the same rhythm the survey priced.
 
+**Owner decision, 2026-12-05: SpheniscaOS is a rolling release that stays one week
+behind upstream on purpose**, to let bleeding-edge breakage show up and be fixed
+upstream before it reaches a phone. A snapshot is taken weekly, then held for at
+least 7 days (watching upstream for reverts and bug reports against what it pulled)
+before it is promoted to our repository. A security fix we need may skip the hold,
+only by an explicit, reviewed exception.
+
 - `snapshot.sh` takes today's date as the id. It refuses to overwrite a complete
   snapshot.
 - Each refresh adds a new directory, about 0.8 GiB today. The 2026-12-05 run took
