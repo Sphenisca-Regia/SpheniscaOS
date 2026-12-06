@@ -2,7 +2,7 @@
 
 A complete, minimal phone OS for Linux phones: the **XX-WM** shell and the xx apps. Website: [spheniscaregia.com/os](https://spheniscaregia.com/os/). (This repository was called `xx-os`; the old URLs redirect here.)
 
-It runs today on phoc-based systems (postmarketOS, Mobian, FuriOS); the target is a Pixel 9 on Debian with the shell on the river compositor and a docked desktop on an external monitor ([`docs/pixel-9-pro-design.md`](docs/pixel-9-pro-design.md)). Python + GTK4/libadwaita (system pieces in Rust), phone-first (360×720, works down to 320 px wide).
+It runs today on phoc-based systems (postmarketOS, Mobian, FuriOS); the target is a Pixel 9 on Debian with the shell on the river compositor and a docked desktop on an external monitor ([`docs/pixel-9-pro-design.md`](docs/pixel-9-pro-design.md)). Python + GTK4/libadwaita today, moving to 100% Rust (everything new is Rust), phone-first (360×720, works down to 320 px wide).
 
 | Directory | What it is |
 |---|---|

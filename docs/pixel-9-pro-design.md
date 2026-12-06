@@ -31,9 +31,14 @@ convergence; a device that is actually usable; a wrong decision now is expensive
    upstream won't take fixes; the handset needs compositor-side behaviour river will
    not carry (finger-tracked transitions, suspending background apps); river's
    one-maintainer risk becomes real.
-5. **The shell stays Python/GTK.** 58k lines that work are not rewritten. New
-   system-level pieces (window manager, dock controller, trackpad bridge, later
-   hardware daemons) are Rust.
+5. **Everything we write is Rust; the goal is 100% Rust.** (Owner, 2026-12-05,
+   replacing the earlier "the shell stays Python/GTK".) Every new piece is Rust:
+   window manager, dock controller, trackpad bridge, hardware daemons, CLIs, setup
+   and boot helpers, tools. What exists in other languages is a migration target:
+   the Python/GTK shell, the C keyboard (a Stevia fork with AOSP's C++ glide
+   decoder), and the shell scripts in the initramfs and the build. The kernel stays
+   C because rewriting it is not practical. **The main goal over everything else:
+   fully functional, 100% reliable and stable.**
 6. **Graphics on the Pixel: the kernel's display driver as normal Linux graphics**,
    software-rendered first, accelerated second. The Android-display fallback is not
    pursued for the docked desktop.
