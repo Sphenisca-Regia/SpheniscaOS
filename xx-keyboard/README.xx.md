@@ -34,6 +34,16 @@ with either backend.
   alongside the configured layouts.
 - **Glide.** The `glide/` decoder library is owned by a parallel lane;
   this lane only reserves the `-Dglide` meson option.
+- **Input purpose.** `src/pos-purpose.[hc]` maps the text-input
+  purpose and hints to what the keyboard shows. Email fields get `@`
+  and `.` in the letter layers' bottom row, URL fields `/`, `.` and a
+  `.com` key (taken from the space bar, only while the input method is
+  active); number, digits, PIN and phone fields get the keypad;
+  terminal fields the terminal layout and shortcuts bar; date and time
+  fields the symbols layer. Passwords, PINs and any field with the
+  sensitive-data or hidden-text hint get no completion, no learning
+  and no glide. The hint enum now carries the protocol's bit values
+  (upstream's were sequential, so most hints tested the wrong bit).
 
 ## Updating from upstream
 
@@ -43,8 +53,9 @@ The import is meant to track Stevia via `git subtree pull`:
 git subtree pull --prefix xx-keyboard https://gitlab.gnome.org/World/Phosh/stevia main --squash
 ```
 
-Fork-owned files (`pos-xx-theme.*`, `tools/gen-xx-theme.py`,
-`piercing-num.json`, `README.xx.md`, `tests/test-xx-*`) do not exist
+Fork-owned files (`pos-xx-theme.*`, `pos-purpose.*`, `tools/gen-xx-theme.py`,
+`piercing-num.json`, `README.xx.md`, `tests/test-xx-*`,
+`tests/test-purpose.c`) do not exist
 upstream and merge cleanly. Fork markers in shared files all start
 with `xx-keyboard:` (meson) or `/* xx-keyboard: ... */` (C) — after a
 pull, re-check those hunks, regenerate nothing by hand (the preset
