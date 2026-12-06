@@ -1731,10 +1731,12 @@ class ShellWindow(Adw.ApplicationWindow):
         self._lock_screen = LockScreen(
             on_unlock=self._dismiss_lock_screen,
             config=self.config,
-            get_notifications=lambda: self._ensure_shade().notifications_snapshot(),
+            get_notifications=self._lock_notifications,
             dnd_active_fn=lambda: self.dnd_state.is_active(),
             on_open_shade=self._show_shade,
             media_watcher=mpris,
+            on_dismiss_notification=self._lock_dismiss_notification,
+            get_weather=self._lock_weather_text,
         )
         self._lock_screen.set_application(self.get_application())
         # Every show/hide path flips `visible`: the status bar follows it.
@@ -1743,6 +1745,37 @@ class ShellWindow(Adw.ApplicationWindow):
         self._lock_screen.present()
         self._lock_screen.on_shown()
         self._reassert_call_ui_above_lock()
+
+    def _lock_notifications(self) -> list:
+        """The shade's notifications, newest first, for the lock's cards
+        (id, app, summary, body and time); (app, summary) pairs when the
+        shade has no list."""
+        shade = self._ensure_shade()
+        notifs = getattr(shade, '_notifications', None)
+        if isinstance(notifs, list):
+            return list(notifs)
+        return shade.notifications_snapshot()
+
+    def _lock_dismiss_notification(self, notif_id) -> None:
+        """A sideways swipe on a lock card dismisses it, as in the shade."""
+        self._ensure_shade().dismiss(notif_id)
+
+    def _lock_weather_text(self) -> str:
+        """The home weather line for the lock: '' when the widget is off
+        or the reading is missing or stale (no fetch from the lock)."""
+        provider = getattr(self, '_weather', None)
+        if provider is None:
+            return ''
+        try:
+            conf = self.config.widgets.get('weather') or {}
+            if not conf.get('enabled', True):
+                return ''
+            from weather import PLACEHOLDER
+            text = provider.current_text()
+        except Exception:
+            log_exc('window._lock_weather_text')
+            return ''
+        return '' if text == PLACEHOLDER else text
 
     def _reassert_call_ui_above_lock(self) -> None:
         """A live call stays reachable: re-present the call UI above the

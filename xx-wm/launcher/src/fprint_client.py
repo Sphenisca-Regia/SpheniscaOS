@@ -660,8 +660,13 @@ _SYSTEM_BUS = None
 
 def system_bus(done) -> None:
     """``done(connection_or_None)``: the system bus, fetched asynchronously
-    once and cached."""
+    once and cached. XX_WM_NO_SENSOR_BUS=1 (set by the test suite, and
+    inherited by its child processes) answers None: no fprintd and no
+    proximity sensor."""
     global _SYSTEM_BUS
+    if os.environ.get('XX_WM_NO_SENSOR_BUS'):
+        done(None)
+        return
     if _SYSTEM_BUS is not None and not _SYSTEM_BUS.is_closed():
         done(_SYSTEM_BUS)
         return

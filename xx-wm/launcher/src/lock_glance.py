@@ -36,6 +36,7 @@ sideways swipe on a card dismisses that notification.
 """
 from __future__ import annotations
 
+import functools
 from datetime import datetime
 
 MAX_CARDS = 3
@@ -193,13 +194,15 @@ BOARD_SENSORS = {
 }
 
 
-def _board_compatible() -> list[str]:
+@functools.cache
+def _board_compatible() -> tuple[str, ...]:
+    """The device-tree board names, read once (they never change)."""
     try:
         with open('/proc/device-tree/compatible', 'rb') as f:
             raw = f.read()
     except OSError:
-        return []
-    return [c.decode('ascii', 'replace') for c in raw.split(b'\0') if c]
+        return ()
+    return tuple(c.decode('ascii', 'replace') for c in raw.split(b'\0') if c)
 
 
 def sensor_spot(value, compatible=None):

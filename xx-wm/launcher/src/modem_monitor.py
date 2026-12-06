@@ -277,6 +277,20 @@ def active_call_path() -> str | None:
     return _last_monitor._active_call_path
 
 
+def modem_presence() -> str:
+    """'yes' while ModemManager knows a modem, 'no' once it is absent or
+    has listed none, 'unknown' before either is known (no monitor yet, or
+    its first listing still pending). Cached state only: no D-Bus call."""
+    monitor = _last_monitor
+    if monitor is None:
+        return 'unknown'
+    if monitor._modems:
+        return 'yes'
+    if monitor._mm_vanished or getattr(monitor, '_listed', False):
+        return 'no'
+    return 'unknown'
+
+
 CallResultCallback = Callable[[bool, str | None], None]
 
 
@@ -625,6 +639,7 @@ class ModemMonitor:
         self._mm_watch: int | None = None
         self._mm_owner: str | None = None
         self._mm_vanished = False
+        self._listed = False
         self._subs: list[int] = []
         self._closed = False
         global _last_monitor
@@ -781,6 +796,7 @@ class ModemMonitor:
             get_logger('modem_monitor').warning(
                 'GetManagedObjects failed: %s', _err_message(err))
             return
+        self._listed = True
         for obj_path, interfaces in objects.items():
             if _MODEM_IFACE in interfaces:
                 self._modems[obj_path] = set(interfaces)

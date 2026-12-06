@@ -103,6 +103,10 @@ DEFAULT_CONFIG = {
     'muted_apps': {},
     'lock_screen_notifications': 'summary',
     'lock_screen_medical_id': True,
+    # Under-display fingerprint sensor for the lock keypad: None follows
+    # the board table (lock_glance.BOARD_SENSORS), "none" turns the layout
+    # off, {"x": 0.5, "y": 0.83, "r": 0.06} places it (panel fractions).
+    'fingerprint_sensor': None,
     'medical_id': {},
     'smart_lock_bt_devices': [],
     'smart_lock_wifi_ssids': [],
@@ -217,6 +221,9 @@ APPEARANCE_MODES = ('theme', 'light', 'dark', 'system')
 # plus the wall-clock start so a clock jump back can be detected).
 # Private device-local state: kept out of backups and restores.
 _LOCKOUT_STATE_KEY = 'lock_screen_lockout'
+
+# lock_glance.PRIVACY_MODES (kept here so config stays GTK- and UI-free).
+LOCK_NOTIFICATION_MODES = ('summary', 'full', 'private', 'count', 'off')
 
 # Medical ID fields (docs/config.md): every value is optional; unknown
 # keys are dropped by sanitize_medical_id, bad types ignored, never crash.
@@ -1065,8 +1072,22 @@ class ShellConfig:
 
     @property
     def lock_screen_notifications(self) -> str:
+        """summary / full / private / count / off (lock_glance); anything
+        else reads as summary."""
         val = str(self.data.get('lock_screen_notifications', 'summary'))
-        return val if val in ('summary', 'count', 'off') else 'summary'
+        return val if val in LOCK_NOTIFICATION_MODES else 'summary'
+
+    @property
+    def fingerprint_sensor(self):
+        """None (board table), 'none', or an {x, y, r} dict of panel
+        fractions. Anything else reads as None; lock_glance.sensor_spot
+        drops out-of-range values."""
+        value = self.data.get('fingerprint_sensor')
+        if isinstance(value, str):
+            return 'none' if value.strip().lower() == 'none' else None
+        if isinstance(value, dict):
+            return dict(value)
+        return None
 
     @property
     def medical_id(self) -> dict:

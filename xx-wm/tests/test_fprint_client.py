@@ -460,3 +460,17 @@ def test_gate_fails_closed_on_a_bad_file(tmp_path):
     no_boot.note_pin()
     assert fc.FingerprintGate(path=str(tmp_path / 'n.json'),
                               boot_id='').allowed() == (False, 'boot')
+
+
+def test_sensor_bus_guard(monkeypatch):
+    """XX_WM_NO_SENSOR_BUS (conftest sets it for every test and child
+    process) keeps the real system_bus off the host's bus."""
+    import importlib.util
+    path = Path(__file__).parent.parent / 'launcher' / 'src' / 'fprint_client.py'
+    spec = importlib.util.spec_from_file_location('fprint_client_guard', path)
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    assert os.environ.get('XX_WM_NO_SENSOR_BUS') == '1'
+    got = []
+    fresh.system_bus(got.append)
+    assert got == [None]

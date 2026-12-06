@@ -92,12 +92,6 @@ ALLOW = {
         'volume worker (_change_volume job via _run_volume_io).',
     ('home_launcher.py', '_waydroid_session_running'):
         'waydroid-launch worker thread (moved off the home tap path).',
-    ('lock_screen.py', '_fp_dbus_enrolled'):
-        'fingerprint probe worker (_fp_probe_sync).',
-    ('lock_screen.py', '_fp_list_enrolled'):
-        'fingerprint probe worker (_fp_probe_sync).',
-    ('lock_screen.py', '_fp_thread'):
-        'fingerprint verify worker thread.',
     ('modem_monitor.py', 'resolve_modem_path'):
         'telephony workers (dial/sms threads).',
     ('modem_monitor.py', 'voice_create_and_start'):

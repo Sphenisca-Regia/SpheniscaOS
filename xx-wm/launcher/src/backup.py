@@ -296,7 +296,7 @@ def validate_backup(payload: dict) -> tuple[bool, str | None]:
         return False, 'home_alignment must be left/center/right'
 
     from config import (DATE_TIME_MODES, DRAWER_SORTS, LEGACY_DRAWER_SORTS,
-                        SWIPE_DOWN_ACTIONS)
+                        LOCK_NOTIFICATION_MODES, SWIPE_DOWN_ACTIONS)
     if payload.get('drawer_sort', 'default') not in (
             DRAWER_SORTS + tuple(LEGACY_DRAWER_SORTS)):
         return False, 'drawer_sort must be one of ' + '/'.join(DRAWER_SORTS)
@@ -313,8 +313,10 @@ def validate_backup(payload: dict) -> tuple[bool, str | None]:
             'theme', 'light', 'dark', 'system'):
         return False, 'appearance_mode must be theme/light/dark/system'
 
-    if payload.get('lock_screen_notifications', 'summary') not in ('summary', 'count', 'off'):
-        return False, 'lock_screen_notifications must be summary/count/off'
+    if payload.get('lock_screen_notifications', 'summary') not in (
+            LOCK_NOTIFICATION_MODES):
+        return False, ('lock_screen_notifications must be '
+                       'summary/full/private/count/off')
 
     if 'lock_screen_medical_id' in payload and not isinstance(
             payload['lock_screen_medical_id'], bool):

@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
-import subprocess
 import threading
 import time
 from collections.abc import Callable
@@ -27,10 +25,10 @@ if _LAYER_SHELL:
     from gi.repository import Gtk4LayerShell as LayerShell
 
 from config import DANGER_RED, WARNING_ORANGE, ShellConfig, ThemePreset
+import lock_glance
 from lock_lines import (
     _FAIL_THRESHOLD,
     _lockout_secs,
-    lock_screen_lines,
     release_velocity,
     resume_lockout_secs,
     swipe_unlocks,
@@ -303,6 +301,52 @@ def theme_css(preset: ThemePreset) -> str:
     border: none;
     padding: 4px 12px;
 }}
+.lock-battery {{
+    font-size: 11pt;
+    font-variant-numeric: tabular-nums;
+    color: {preset.muted};
+    margin: 8px 16px 0 16px;
+}}
+.lock-weather {{
+    font-size: 12pt;
+    color: {preset.muted};
+}}
+.lock-card {{
+    background: {preset.surface};
+    border-radius: 14px;
+    padding: 10px 14px;
+    margin: 0 16px;
+}}
+.lock-card-app {{
+    font-size: 10pt;
+    font-weight: 600;
+    color: {preset.foreground};
+}}
+.lock-card-age {{
+    font-size: 10pt;
+    color: {preset.muted};
+}}
+.lock-card-summary {{
+    font-size: 11pt;
+    color: {preset.foreground};
+}}
+.lock-card-body {{
+    font-size: 11pt;
+    color: {preset.muted};
+}}
+.lock-more {{
+    font-size: 10pt;
+    color: {preset.muted};
+    margin-top: 2px;
+}}
+.lock-fp-spot {{
+    border-radius: 9999px;
+    border: 2px solid alpha({preset.foreground}, 0.35);
+    background: transparent;
+}}
+.lock-fp-spot.verifying {{
+    border-color: {preset.foreground};
+}}
 .lock-emergency-btn {{
     font-size: 13pt;
     color: {preset.foreground};
@@ -522,72 +566,6 @@ def lock_emergency_contacts(config) -> list[tuple[str, str]]:
     return rows
 
 
-_FP_BUS = 'net.reactivated.Fprint'
-_FP_MANAGER_PATH = '/net/reactivated/Fprint/Manager'
-_FP_MANAGER_IFACE = 'net.reactivated.Fprint.Manager'
-_FP_DEVICE_IFACE = 'net.reactivated.Fprint.Device'
-_FP_DBUS_TIMEOUT_MS = 5000
-_FP_VERIFY_TIMEOUT_S = 30
-_FP_MATCH_RE = re.compile(r'(?<![\w-])verify-match(?![\w-])')
-
-
-def fp_verify_matched(returncode: int | None, stdout: str) -> bool:
-    """fprintd-verify unlocks only on a clean exit that reports
-    verify-match; verify-no-match, retry prompts, timeouts and a killed
-    process all count as no match."""
-    return returncode == 0 and bool(_FP_MATCH_RE.search(stdout or ''))
-
-
-def _fp_probe_sync() -> bool:
-    """Worker-thread fingerprint probe: enrolled prints? D-Bus first,
-    fprintd-list fallback. Never runs on the GTK thread."""
-    enrolled = _fp_dbus_enrolled()
-    if enrolled is None:
-        enrolled = _fp_list_enrolled()
-    return enrolled
-
-
-def _fp_dbus_enrolled() -> bool | None:
-    """Enrolled prints via net.reactivated.Fprint, or None when D-Bus is
-    unreachable so the caller falls back to the subprocess probe."""
-    try:
-        from gi.repository import Gio
-        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-        device = bus.call_sync(
-            _FP_BUS, _FP_MANAGER_PATH, _FP_MANAGER_IFACE,
-            'GetDefaultDevice', None, None,
-            Gio.DBusCallFlags.NONE, _FP_DBUS_TIMEOUT_MS, None,
-        )
-        device_path = device.unpack()[0]
-        if not device_path or device_path == '/':
-            return False
-        user = os.environ.get('USER', os.environ.get('LOGNAME', 'user'))
-        fingers = bus.call_sync(
-            _FP_BUS, device_path, _FP_DEVICE_IFACE,
-            'ListEnrolledFingers', GLib.Variant('(s)', (user,)), None,
-            Gio.DBusCallFlags.NONE, _FP_DBUS_TIMEOUT_MS, None,
-        )
-        return len(fingers.unpack()[0]) > 0
-    except Exception:
-        return None
-
-
-def _fp_list_enrolled() -> bool:
-    """fprintd-list fallback: True only with enrolled prints — a merely
-    installed fprintd binary must not produce the unlock hint."""
-    user = os.environ.get('USER', os.environ.get('LOGNAME', 'user'))
-    try:
-        r = subprocess.run(['fprintd-list', user],
-                           capture_output=True, timeout=10, text=True,
-                           check=False)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    out = (r.stdout + r.stderr).lower()
-    return (r.returncode == 0 and 'finger' in out
-            and 'no fingers enrolled' not in out)
-
-
-
 def _cutout_inset(config) -> int:
     """Top inset that keeps the camera cutout clear: the status bar's
     per-device height (0 when it cannot be resolved)."""
@@ -604,7 +582,9 @@ class LockScreen(Gtk.Window):
                  get_notifications: Callable[[], list[tuple[str, str]]] | None = None,
                  dnd_active_fn: Callable[[], bool] | None = None,
                  on_open_shade: Callable[[], None] | None = None,
-                 media_watcher=None) -> None:
+                 media_watcher=None,
+                 on_dismiss_notification: Callable[[object], None] | None = None,
+                 get_weather: Callable[[], str] | None = None) -> None:
         super().__init__(title='PiercingXX')
 
         # ext-session-lock: each lock maps this window's content in a fresh
@@ -624,7 +604,22 @@ class LockScreen(Gtk.Window):
         self._get_notifications = get_notifications or (lambda: [])
         self._dnd_active  = dnd_active_fn or (lambda: False)
         self._on_open_shade = on_open_shade or (lambda: None)
+        self._on_dismiss_notification = (on_dismiss_notification
+                                         or (lambda _nid: None))
+        self._get_weather = get_weather or (lambda: '')
         self._open_shade_after_unlock = False
+        # Glance view (lock_glance): expanded cards, the card being dragged,
+        # the PIN view's idle clock and its return timer, the last wake.
+        self._expanded: set = set()
+        self._card_drag: dict | None = None
+        self._card_dragging = False
+        self._glance_since = 0.0
+        self._glance_src: int | None = None
+        self._woke_at = 0.0
+        # Fingerprint (fprint_client): the running Verify and its generation.
+        self._fp_op = None
+        self._fp_gen = 0
+        self._sensor = None
         # Shared with the shell window: _reload_config refreshes that
         # instance's data in place, so lock/unlock decisions below always see
         # the current pin_hash — a private snapshot would enforce a dead PIN.
@@ -907,10 +902,17 @@ class LockScreen(Gtk.Window):
         self.date_label.add_css_class('lock-date')
         self.date_label.set_hexpand(True)
 
+        # A fresh weather reading under the date; hidden without one
+        # (weather.STALE_SECONDS drops readings older than 3 h).
+        self._weather_label = Gtk.Label(xalign=0.5)
+        self._weather_label.add_css_class('lock-weather')
+        self._weather_label.set_visible(False)
+
         clock_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         clock_box.set_hexpand(True)
         clock_box.append(self.clock_label)
         clock_box.append(self.date_label)
+        clock_box.append(self._weather_label)
 
         top_pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         top_pane.set_hexpand(True)
@@ -985,9 +987,12 @@ class LockScreen(Gtk.Window):
         self._unlock_btn.connect('clicked', lambda _b: self._check_pin())
         self._keypad_btns.append(self._unlock_btn)
 
+        # The fingerprint line shows on the glance and the PIN view alike:
+        # verification runs in both.
         self._fp_hint = Gtk.Label(label='')
         self._fp_hint.add_css_class('lock-fp-hint')
         self._fp_hint.set_halign(Gtk.Align.CENTER)
+        self._fp_hint.set_ellipsize(Pango.EllipsizeMode.END)
         self._update_fp_hint()
 
         pin_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -997,7 +1002,6 @@ class LockScreen(Gtk.Window):
         pin_box.append(self.lockout_label)
         pin_box.append(keypad)
         pin_box.append(self._unlock_btn)
-        pin_box.append(self._fp_hint)
 
         # Keypad hides behind a swipe-up reveal (design.md "Lock screen")
         self._pin_revealer = Gtk.Revealer(
@@ -1048,11 +1052,28 @@ class LockScreen(Gtk.Window):
         bot_pane.set_vexpand(True)
         bot_pane.append(mid_scroll)
         bot_pane.append(self._trust_label)
+        bot_pane.append(self._fp_hint)
         bot_pane.append(self._swipe_hint)
         # Emergency stays a bottom text button in every state — resting,
         # keypad revealed, lockout — and is never keypad-managed, so the
-        # lockout desensitize pass cannot take it away.
-        bot_pane.append(self._emergency_btn)
+        # lockout desensitize pass cannot take it away. It sits in the
+        # sensor zone: the band from just above an under-display
+        # fingerprint sensor to the bottom edge, which nothing else uses
+        # (_place_sensor sizes it; without a sensor it is just the button).
+        zone_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self._emergency_btn.set_valign(Gtk.Align.END)
+        self._emergency_btn.set_vexpand(True)
+        zone_box.append(self._emergency_btn)
+        self._fp_spot = Gtk.Box()
+        self._fp_spot.add_css_class('lock-fp-spot')
+        self._fp_spot.set_halign(Gtk.Align.START)
+        self._fp_spot.set_valign(Gtk.Align.START)
+        self._fp_spot.set_can_target(False)
+        self._fp_spot.set_visible(False)
+        self._sensor_zone = Gtk.Overlay()
+        self._sensor_zone.set_child(zone_box)
+        self._sensor_zone.add_overlay(self._fp_spot)
+        bot_pane.append(self._sensor_zone)
 
         # 1/3 clock / 2/3 rest — a homogeneous grid like the home page, so
         # there is no Paned divider handle and no realize-time ratio hack.
@@ -1078,12 +1099,18 @@ class LockScreen(Gtk.Window):
         drag.connect('drag-end', self._on_drag_end)
         root.add_controller(drag)
 
+        # The battery, top right: the status bar hides under the lock.
+        self._battery_label = Gtk.Label(xalign=1.0)
+        self._battery_label.add_css_class('lock-battery')
+        self._battery_label.set_halign(Gtk.Align.END)
+        root.append(self._battery_label)
         root.append(grid)
         # The status bar hides on the lock screen, so the lock keeps the
         # camera cutout clear itself (FLX1 punch-hole: the clock sat in it).
         root.set_margin_top(_cutout_inset(self._config))
         self._refresh_notifications()
         self._refresh_trust_line()
+        self._refresh_glance_status()
         return root
 
     def _on_keypad_alloc(self, _grid: Gtk.Widget, allocation) -> None:
@@ -1110,9 +1137,43 @@ class LockScreen(Gtk.Window):
                 log_exc('_fit_keypad_to_screen: get_default().get_monitors')
         if width <= 0:
             return
-        avail_h = (height - _COLLAPSED_CLOCK_RESERVE - _KEYPAD_HEIGHT_MARGIN
+        sensor = LockScreen._place_sensor(self, width, height)
+        # With an under-display sensor the PIN view ends a gap above it, so
+        # the thumb on the sensor never lands on a key (lock_glance).
+        usable_h = lock_glance.keypad_area_height(height, sensor)
+        avail_h = (usable_h - _COLLAPSED_CLOCK_RESERVE - _KEYPAD_HEIGHT_MARGIN
                    if height > 0 else None)
         apply(keypad_key_size(width - _KEYPAD_SIDE_MARGINS, avail_h))
+
+    def _place_sensor(self, width: int, height: int):
+        """Size the sensor zone and put the ring over the sensor; returns
+        the sensor in surface pixels, or None (no sensor, landscape, or
+        one in the upper half). The zone is measured from the bottom edge,
+        which the lock surface shares with the panel."""
+        try:
+            spot = lock_glance.sensor_spot(
+                getattr(self._config, 'fingerprint_sensor', None))
+        except Exception:
+            log_exc('lock_screen._place_sensor: sensor_spot')
+            spot = None
+        sensor = lock_glance.sensor_px(spot, width, height)
+        self._sensor = sensor
+        zone = getattr(self, '_sensor_zone', None)
+        ring = getattr(self, '_fp_spot', None)
+        if zone is None or ring is None:
+            return sensor
+        if sensor is None:
+            zone.set_size_request(-1, -1)
+            ring.set_visible(False)
+            return None
+        cx, cy, r = sensor
+        top = lock_glance.keypad_area_height(height, sensor)
+        zone.set_size_request(-1, max(0, int(height - top)))
+        ring.set_size_request(int(2 * r), int(2 * r))
+        ring.set_margin_start(max(0, int(cx - r)))
+        ring.set_margin_top(lock_glance.SENSOR_GAP_PX)
+        LockScreen._update_fp_hint(self)
+        return sensor
 
     def _apply_keypad_size(self, size: int) -> None:
         if size == self._key_size:
@@ -1130,6 +1191,8 @@ class LockScreen(Gtk.Window):
 
     def _on_drag_begin(self, _gesture: Gtk.GestureDrag,
                        _x: float, _y: float) -> None:
+        # A new touch: a card may claim it sideways (_on_card_drag_update).
+        self._card_dragging = False
         self._drag_samples = []
         self._note_drag_sample(0.0)
 
@@ -1142,12 +1205,26 @@ class LockScreen(Gtk.Window):
         self._note_drag_sample(dy)
         velocity_y = release_velocity(self._drag_samples)
         self._drag_samples = []
+        # A card swipe is not an unlock swipe; a touch on a dark screen or
+        # just after a wake only wakes (lock_glance.in_wake_guard).
+        if getattr(self, '_card_dragging', False):
+            return
+        if LockScreen._touch_only_wakes(self):
+            return
         try:
             height = self.get_height()
         except Exception:
             height = 0
         if swipe_unlocks(dx, dy, velocity_y, height):
             self._swipe_up()
+
+    def _touch_only_wakes(self) -> bool:
+        """A touch now must do nothing but wake: the screen is dark, or it
+        lit less than lock_glance.WAKE_TOUCH_GUARD_S ago."""
+        if LockScreen._screen_blanked(self):
+            return True
+        return lock_glance.in_wake_guard(
+            getattr(self, '_woke_at', 0.0) or 0.0, time.time())
 
     def _swipe_up(self) -> None:
         if self._config.pin_hash is None:
@@ -1165,6 +1242,64 @@ class LockScreen(Gtk.Window):
         self._swipe_hint.set_visible(False)
         self._set_clock_compact(True)
         self._fit_keypad_to_screen()
+        LockScreen._start_glance_timer(self)
+
+    # ------------------------------------------------------------------
+    # Glance view: the PIN view goes back to it after GLANCE_RETURN_S idle
+    # with an empty field, and at once when the screen goes dark.
+    # ------------------------------------------------------------------
+
+    def _pin_view_open(self) -> bool:
+        revealer = getattr(self, '_pin_revealer', None)
+        try:
+            return bool(revealer is not None and revealer.get_reveal_child())
+        except Exception:
+            return False
+
+    def _start_glance_timer(self) -> None:
+        self._glance_since = time.time()
+        if getattr(self, '_glance_src', None) is not None:
+            return
+        if LockScreen._screen_blanked(self):
+            return
+        self._glance_src = GLib.timeout_add_seconds(
+            1, lambda: LockScreen._tick_glance_return(self))
+
+    def _stop_glance_timer(self) -> None:
+        src = getattr(self, '_glance_src', None)
+        self._glance_src = None
+        if src is not None:
+            GLib.source_remove(src)
+
+    def _tick_glance_return(self) -> bool:
+        if (not self.get_visible() or LockScreen._screen_blanked(self)
+                or not LockScreen._pin_view_open(self)):
+            self._glance_src = None
+            return GLib.SOURCE_REMOVE
+        # Each key press restarts the count (_note_pin_activity); a part
+        # PIN left alone for the whole count is wiped with the view.
+        if not lock_glance.glance_return_due(
+                getattr(self, '_glance_since', 0.0) or 0.0, time.time()):
+            return GLib.SOURCE_CONTINUE
+        self._glance_src = None
+        LockScreen._show_glance(self)
+        return GLib.SOURCE_REMOVE
+
+    def _note_pin_activity(self) -> None:
+        self._glance_since = time.time()
+
+    def _show_glance(self) -> None:
+        """Back to the glance: keypad hidden, PIN buffer wiped, cards
+        folded. The emergency and medical views stay as they are."""
+        LockScreen._stop_glance_timer(self)
+        self._pin = ''
+        self._refresh_dots()
+        self._pin_revealer.set_reveal_child(False)
+        self._swipe_hint.set_visible(True)
+        self._set_clock_compact(False)
+        self._expanded = set()
+        self._open_shade_after_unlock = False
+        self._refresh_notifications()
 
     # ------------------------------------------------------------------
     # Smart Lock
@@ -1272,12 +1407,11 @@ class LockScreen(Gtk.Window):
         if refresh_line is not None:
             refresh_line()
         self._open_shade_after_unlock = False
-        self._pin_revealer.set_reveal_child(False)
-        self._swipe_hint.set_visible(True)
-        self._set_clock_compact(False)
-        self._refresh_notifications()
-        # The Emergency button is never hidden; the emergency surface
-        # itself resets. getattr-tolerant: headless harnesses predate it.
+        LockScreen._show_glance(self)
+        LockScreen._refresh_glance_status(self)
+        # The emergency surface resets; the button follows the modem
+        # (_refresh_emergency_button). getattr-tolerant: headless harnesses
+        # predate it.
         self._emg_digits = ''
         display = getattr(self, '_emg_display', None)
         if display is not None:
@@ -1291,10 +1425,7 @@ class LockScreen(Gtk.Window):
         med = getattr(self, '_medical_revealer', None)
         if med is not None:
             med.set_reveal_child(False)
-        btn = getattr(self, '_emergency_btn', None)
-        if btn is not None:
-            btn.set_visible(True)
-            btn.set_sensitive(True)
+        LockScreen._refresh_emergency_button(self)
         media = getattr(self, '_media', None)
         if media is not None:
             try:
@@ -1312,28 +1443,191 @@ class LockScreen(Gtk.Window):
         self._refresh_notifications()
 
     def _refresh_notifications(self) -> None:
-        child = self._notif_box.get_first_child()
+        """The glance cards (lock_glance.glance_cards): newest first, at
+        most MAX_CARDS, then one 'N more from …' line. The privacy mode
+        and DnD decide what shows."""
+        box = self._notif_box
+        child = box.get_first_child()
         while child is not None:
             nxt = child.get_next_sibling()
-            self._notif_box.remove(child)
+            box.remove(child)
             child = nxt
         try:
-            notifications = self._get_notifications()
+            notifications = list(self._get_notifications() or [])
         except Exception:
+            log_exc('lock_screen._refresh_notifications: get_notifications')
             notifications = []
-        lines = lock_screen_lines(
-            notifications, self._config.lock_screen_notifications, self._dnd_active())
-        for line in lines:
-            btn = Gtk.Button(label=line)
-            btn.add_css_class('flat')
-            btn.add_css_class('lock-notif')
-            btn.connect('clicked', lambda _b: self._on_notification_tapped())
-            self._notif_box.append(btn)
+        try:
+            dnd = bool(self._dnd_active())
+        except Exception:
+            log_exc('lock_screen._refresh_notifications: dnd_active')
+            dnd = False
+        cards, more = lock_glance.glance_cards(
+            notifications, self._config.lock_screen_notifications, dnd,
+            datetime.now())
+        expanded = getattr(self, '_expanded', set())
+        for index, card in enumerate(cards):
+            key = card.id if card.id is not None else f'#{index}'
+            box.append(LockScreen._make_card(self, card, key,
+                                             key in expanded))
+        if more:
+            box.append(LockScreen._make_more_line(more))
+
+    @staticmethod
+    def _make_more_line(text: str) -> Gtk.Widget:
+        line = Gtk.Label(label=text)
+        line.add_css_class('lock-more')
+        line.set_halign(Gtk.Align.CENTER)
+        line.set_ellipsize(Pango.EllipsizeMode.END)
+        return line
+
+    def _make_card(self, card, key, expanded: bool) -> Gtk.Widget:
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        app = Gtk.Label(label=card.app, xalign=0.0)
+        app.add_css_class('lock-card-app')
+        app.set_hexpand(True)
+        app.set_ellipsize(Pango.EllipsizeMode.END)
+        head.append(app)
+        if card.age:
+            age = Gtk.Label(label=card.age)
+            age.add_css_class('lock-card-age')
+            head.append(age)
+
+        summary = Gtk.Label(label=card.summary, xalign=0.0)
+        summary.add_css_class('lock-card-summary')
+        summary.set_ellipsize(Pango.EllipsizeMode.END)
+        if expanded:
+            summary.set_wrap(True)
+            summary.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            summary.set_lines(2)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.add_css_class('lock-card')
+        box.append(head)
+        box.append(summary)
+        if expanded and card.body:
+            body = Gtk.Label(label=card.body, xalign=0.0)
+            body.add_css_class('lock-card-body')
+            body.set_wrap(True)
+            body.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            body.set_ellipsize(Pango.EllipsizeMode.END)
+            body.set_lines(4)
+            box.append(body)
+
+        tap = Gtk.GestureClick.new()
+        tap.connect('released', lambda *_a: LockScreen._on_card_tapped(
+            self, key))
+        box.add_controller(tap)
+        drag = Gtk.GestureDrag.new()
+        drag.connect('drag-begin', lambda _g, _x, _y: LockScreen.
+                     _on_card_drag_begin(self, box))
+        drag.connect('drag-update', lambda g, dx, dy: LockScreen.
+                     _on_card_drag_update(self, g, box, dx, dy))
+        drag.connect('drag-end', lambda _g, dx, _dy: LockScreen.
+                     _on_card_drag_end(self, box, card.id, dx))
+        box.add_controller(drag)
+        return box
+
+    def _on_card_tapped(self, key) -> None:
+        """The first tap opens a card to more of its text; a tap on an
+        open card asks for the PIN and opens the shade after unlock."""
+        if LockScreen._touch_only_wakes(self):
+            return
+        expanded = getattr(self, '_expanded', None)
+        if expanded is None:
+            expanded = self._expanded = set()
+        if key in expanded:
+            LockScreen._on_notification_tapped(self)
+            return
+        expanded.add(key)
+        self._refresh_notifications()
+
+    def _on_card_drag_begin(self, box) -> None:
+        self._card_drag = {'box': box, 'axis': '', 'samples': [
+            (GLib.get_monotonic_time() / 1_000_000, 0.0)]}
+
+    def _on_card_drag_update(self, gesture, box, dx: float,
+                             _dy: float) -> None:
+        state = getattr(self, '_card_drag', None)
+        if state is None or state['box'] is not box:
+            return
+        if not state['axis']:
+            state['axis'] = lock_glance.drag_axis(dx, _dy)
+            if state['axis'] == 'x':
+                # Sideways: the card owns this touch, the unlock swipe
+                # does not see it.
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                self._card_dragging = True
+            elif state['axis'] == 'y':
+                gesture.set_state(Gtk.EventSequenceState.DENIED)
+                self._card_drag = None
+                return
+        if state['axis'] != 'x':
+            return
+        samples = state['samples']
+        samples.append((GLib.get_monotonic_time() / 1_000_000, dx))
+        del samples[:-_DRAG_SAMPLES_MAX]
+        LockScreen._offset_card(box, dx)
+
+    @staticmethod
+    def _offset_card(box, dx: float) -> None:
+        try:
+            width = max(1, box.get_width())
+        except Exception:
+            width = 1
+        # Widget margins add to the CSS margin: the card slides sideways.
+        box.set_margin_start(max(0, int(dx)))
+        box.set_margin_end(max(0, int(-dx)))
+        box.set_opacity(max(0.2, 1.0 - abs(dx) / width))
+
+    def _on_card_drag_end(self, box, nid, dx: float) -> None:
+        state = getattr(self, '_card_drag', None)
+        self._card_drag = None
+        if state is None or state['box'] is not box or state['axis'] != 'x':
+            return
+        velocity = release_velocity(state['samples'])
+        try:
+            width = box.get_width()
+        except Exception:
+            width = 0
+        if (nid is not None and not LockScreen._touch_only_wakes(self)
+                and lock_glance.card_swipe_dismisses(dx, velocity, width)):
+            # Gone from the shade too, and the sender is told.
+            try:
+                self._on_dismiss_notification(nid)
+            except Exception:
+                log_exc('lock_screen._on_card_drag_end: dismiss')
+            self._refresh_notifications()
+            return
+        LockScreen._offset_card(box, 0.0)
 
     def _on_notification_tapped(self) -> None:
         # Prompt unlock; the shade opens once the user gets through
         self._open_shade_after_unlock = True
         self._swipe_up()
+
+    def _refresh_glance_status(self) -> None:
+        """The battery (top right) and the weather line; both hide when
+        there is nothing to show."""
+        battery = getattr(self, '_battery_label', None)
+        if battery is not None:
+            try:
+                import system_status
+                text = system_status.battery_label()
+            except Exception:
+                log_exc('lock_screen._refresh_glance_status: battery')
+                text = ''
+            battery.set_text(text)
+            battery.set_visible(bool(text))
+        weather = getattr(self, '_weather_label', None)
+        if weather is not None:
+            try:
+                text = str(self._get_weather() or '')
+            except Exception:
+                log_exc('lock_screen._refresh_glance_status: weather')
+                text = ''
+            weather.set_text(text)
+            weather.set_visible(bool(text))
 
     def _make_key(self, digit: str, sub: str) -> Gtk.Button:
         inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -1452,7 +1746,52 @@ class LockScreen(Gtk.Window):
         self._emergency_btn.connect('clicked', self._on_emergency_btn)
 
     def _on_emergency_btn(self, _btn: Gtk.Button) -> None:
+        if LockScreen._touch_only_wakes(self):
+            return
+        if LockScreen._modem_presence(self) == 'no':
+            # No modem: the button is Medical info alone.
+            LockScreen._refresh_medical_visibility(self)
+            self._on_emg_medical(None)
+            return
         self.open_emergency()
+
+    def _modem_presence(self) -> str:
+        try:
+            import modem_monitor
+            return modem_monitor.modem_presence()
+        except Exception:
+            log_exc('lock_screen._modem_presence')
+            return 'unknown'
+
+    def _medical_on_lock(self) -> bool:
+        """Medical info is allowed on the lock and has something in it."""
+        try:
+            text = format_medical_info(self._config.medical_id)
+            return bool(self._config.lock_screen_medical_id
+                        and text != 'No medical info set')
+        except Exception:
+            log_exc('lock_screen._medical_on_lock')
+            return False
+
+    def _refresh_emergency_button(self) -> None:
+        """Emergency shows whenever a modem may be there (an unknown modem
+        counts: never hide it on a guess). Without one the button becomes
+        Medical info when that is set, and goes otherwise. Lockout never
+        takes it away."""
+        btn = getattr(self, '_emergency_btn', None)
+        if btn is None:
+            return
+        if LockScreen._modem_presence(self) != 'no':
+            label, visible = 'Emergency', True
+        elif LockScreen._medical_on_lock(self):
+            label, visible = 'Medical info', True
+        else:
+            label, visible = None, False
+        set_label = getattr(btn, 'set_label', None)
+        if label is not None and callable(set_label):
+            set_label(label)
+        btn.set_visible(visible)
+        btn.set_sensitive(True)
 
     def open_emergency(self) -> None:
         """Reveal the lock-screen emergency surface: emergency-only dial
@@ -1610,7 +1949,9 @@ class LockScreen(Gtk.Window):
 
     def _on_medical_back(self, _btn: Gtk.Button) -> None:
         self._medical_revealer.set_reveal_child(False)
-        self._emergency_revealer.set_reveal_child(True)
+        # Without a modem Medical info was opened on its own.
+        if LockScreen._modem_presence(self) != 'no':
+            self._emergency_revealer.set_reveal_child(True)
 
     # ------------------------------------------------------------------
     # PIN input
@@ -1619,11 +1960,13 @@ class LockScreen(Gtk.Window):
     def _on_digit(self, _btn: Gtk.Button, digit: str) -> None:
         if self._lockout_src is not None:
             return
+        LockScreen._note_pin_activity(self)
         if len(self._pin) < _MAX_PIN:
             self._pin += digit
             self._refresh_dots()
 
     def _on_delete(self, _btn: Gtk.Button) -> None:
+        LockScreen._note_pin_activity(self)
         if self._pin:
             self._pin = self._pin[:-1]
             self._refresh_dots()
@@ -1672,6 +2015,11 @@ class LockScreen(Gtk.Window):
                 smart_lock.note_pin_unlock(self._config)
             except Exception:
                 log_exc('_on_pin_result: smart_lock.note_pin_unlock')
+            # The PIN re-opens the fingerprint: after a restart, after
+            # FP_MAX_FAILS misses and after STRONG_AUTH_S (fprint_client).
+            gate = LockScreen._fingerprint_gate(self)
+            if gate is not None:
+                gate.note_pin()
             self._unlock()
         elif error is not None:
             # Helper unreachable: fail closed without counting a miss.
@@ -1754,6 +2102,7 @@ class LockScreen(Gtk.Window):
             self._lockout_src = None
         LockScreen._stop_fingerprint(self)
         LockScreen._stop_clock_tick(self)
+        LockScreen._stop_glance_timer(self)
         LockScreen._wipe_pin(self)
         open_shade = self._open_shade_after_unlock
         self._open_shade_after_unlock = False
@@ -1785,6 +2134,7 @@ class LockScreen(Gtk.Window):
         self._set_keypad_sensitive(False)
         self._tick_lockout()
         LockScreen._stop_fingerprint(self)
+        LockScreen._update_fp_hint(self)
 
     def _tick_lockout(self) -> bool:
         remaining_us = self._lockout_until - GLib.get_monotonic_time()
@@ -1810,90 +2160,191 @@ class LockScreen(Gtk.Window):
     # Fingerprint unlock
     # ------------------------------------------------------------------
 
-    # One verify process at a time; the generation retires a cancelled
-    # run so its late result can never unlock.
-    _fp_proc: subprocess.Popen | None = None
-    _fp_gen = 0
-    _fp_proc_guard = threading.Lock()
+    # fprintd over D-Bus (fprint_client): one Verify at a time, started on
+    # a lit, visible lock and stopped on blank, unlock and PIN lockout. The
+    # generation retires a cancelled run so a late event can never unlock.
+    # FingerprintGate decides whether the finger may unlock at all.
+
+    _fp_usable: bool | None = None
+    _fp_probing = False
+    _fp_probe_misses = 0
+    _fp_gate = None
+
+    FP_HINT = 'Touch the sensor to unlock'
+    FP_NO_MATCH = 'Not recognised. Try again'
+    _FP_PROBE_TRIES = 5
+
+    def _fingerprint_gate(self):
+        """The process-wide FingerprintGate, made on first use; None when
+        it cannot be made (the fingerprint then stays off)."""
+        gate = getattr(self, '_fp_gate', None)
+        if gate is None:
+            try:
+                import fprint_client
+                gate = fprint_client.FingerprintGate()
+            except Exception:
+                log_exc('lock_screen._fingerprint_gate')
+                return None
+            LockScreen._fp_gate = gate
+        return gate
+
+    def _fp_gate_allowed(self) -> tuple[bool, str]:
+        gate = LockScreen._fingerprint_gate(self)
+        if gate is None:
+            return False, ''
+        try:
+            return gate.allowed()
+        except Exception:
+            log_exc('lock_screen._fp_gate_allowed')
+            return False, ''
 
     def try_fingerprint_unlock(self) -> None:
+        """Verify while the lock is up on a lit screen, a finger is
+        enrolled, no PIN lockout runs and the gate allows it. It keeps
+        going after a miss while the gate allows, on the glance and the
+        PIN view alike, until a match, a blank, an unlock or a lockout."""
         if not self.get_visible():
             return
         if self._lockout_src is not None:
             return
-        if self._fp_running:
+        if getattr(self, '_fp_running', False):
             return
-        if not self._fp_available():
+        if not LockScreen._fp_ok(self):
             return
         if LockScreen._screen_blanked(self):
             return
-        with LockScreen._fp_proc_guard:
-            self._fp_gen = getattr(self, '_fp_gen', 0) + 1
-            gen = self._fp_gen
+        if not LockScreen._fp_gate_allowed(self)[0]:
+            LockScreen._update_fp_hint(self)
+            return
+        self._fp_gen = getattr(self, '_fp_gen', 0) + 1
+        gen = self._fp_gen
         self._fp_running = True
-        self._fp_hint.set_label('Checking fingerprint…')
-        threading.Thread(target=self._fp_thread, args=(gen,), daemon=True,
-                         name='fp-verify').start()
+        import fprint_client
+        fprint_client.system_bus(
+            lambda conn: LockScreen._fp_start(self, gen, conn))
+
+    def _fp_start(self, gen: int, conn) -> None:
+        if gen != getattr(self, '_fp_gen', 0) or not self._fp_running:
+            return
+        if conn is None:
+            self._fp_running = False
+            LockScreen._update_fp_hint(self)
+            return
+        import fprint_client
+        op = fprint_client.Verify(
+            conn,
+            lambda event, value: LockScreen._fp_event(self, gen, event,
+                                                      value),
+            should_retry=lambda: LockScreen._fp_retry_ok(self, gen))
+        self._fp_op = op
+        op.start()
+
+    def _fp_retry_ok(self, gen: int) -> bool:
+        """After a miss: verify again only while nothing changed and the
+        gate (counting this miss) still allows it."""
+        return (gen == getattr(self, '_fp_gen', 0) and self.get_visible()
+                and self._lockout_src is None
+                and not LockScreen._screen_blanked(self)
+                and LockScreen._fp_gate_allowed(self)[0])
+
+    def _fp_event(self, gen: int, event: str, value=None) -> None:
+        if gen != getattr(self, '_fp_gen', 0):
+            return
+        hint = getattr(self, '_fp_hint', None)
+        if event == 'ready':
+            LockScreen._set_fp_ring(self, True)
+            LockScreen._update_fp_hint(self)
+        elif event == 'retry':
+            if hint is not None:
+                hint.set_label(str(value or ''))
+        elif event == 'no-match':
+            gate = LockScreen._fingerprint_gate(self)
+            if gate is not None:
+                gate.note_no_match()
+            if hint is not None:
+                if LockScreen._fp_gate_allowed(self)[0]:
+                    hint.set_label(LockScreen.FP_NO_MATCH)
+                else:
+                    LockScreen._update_fp_hint(self)
+        elif event == 'match':
+            self._fp_op = None
+            self._fp_running = False
+            LockScreen._set_fp_ring(self, False)
+            gate = LockScreen._fingerprint_gate(self)
+            if gate is not None:
+                gate.note_match()
+            if (self.get_visible() and self._lockout_src is None
+                    and not LockScreen._screen_blanked(self)):
+                self._unlock()
+            else:
+                LockScreen._update_fp_hint(self)
+        else:
+            # 'stopped' (the gate closed after a miss) or 'error'.
+            self._fp_op = None
+            self._fp_running = False
+            LockScreen._set_fp_ring(self, False)
+            if event == 'error':
+                LockScreen._fp_error(self, str(value or 'failed'))
+            LockScreen._update_fp_hint(self)
+
+    def _fp_error(self, kind: str) -> None:
+        """No sensor, a lost sensor or no prints: ask fprintd again (it
+        may have restarted, or prints changed). Anything else waits for
+        the next wake."""
+        if kind in ('no-device', 'lost', 'none'):
+            LockScreen._fp_usable = None
+            self.refresh_fp_state()
+        elif kind != 'cancelled':
+            _log.warning('fingerprint verify failed: %s', kind)
+
+    def _set_fp_ring(self, verifying: bool) -> None:
+        ring = getattr(self, '_fp_spot', None)
+        if ring is None:
+            return
+        if verifying:
+            ring.add_css_class('verifying')
+        else:
+            ring.remove_css_class('verifying')
 
     def _stop_fingerprint(self) -> None:
-        with LockScreen._fp_proc_guard:
-            self._fp_gen = getattr(self, '_fp_gen', 0) + 1
-            proc = getattr(self, '_fp_proc', None)
-            self._fp_proc = None
+        self._fp_gen = getattr(self, '_fp_gen', 0) + 1
+        op = getattr(self, '_fp_op', None)
+        self._fp_op = None
         was_running = getattr(self, '_fp_running', False)
         self._fp_running = False
-        if proc is not None:
+        if op is not None:
             try:
-                proc.terminate()
-            except OSError:
-                pass
+                op.cancel()
+            except Exception:
+                log_exc('lock_screen._stop_fingerprint: cancel')
+        LockScreen._set_fp_ring(self, False)
         if was_running and getattr(self, '_fp_hint', None) is not None:
             LockScreen._update_fp_hint(self)
 
-    def _fp_thread(self, gen: int = 0) -> None:
-        try:
-            proc = subprocess.Popen(
-                ['fprintd-verify'], stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, text=True)
-        except OSError:
-            GLib.idle_add(self._fp_result, False, gen)
-            return
-        with LockScreen._fp_proc_guard:
-            current = gen == getattr(self, '_fp_gen', 0)
-            if current:
-                self._fp_proc = proc
-        if not current:
-            proc.terminate()
-        try:
-            out, _err = proc.communicate(timeout=_FP_VERIFY_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-            out = ''
-        except Exception:
-            out = ''
-        with LockScreen._fp_proc_guard:
-            if getattr(self, '_fp_proc', None) is proc:
-                self._fp_proc = None
-        GLib.idle_add(self._fp_result,
-                      fp_verify_matched(proc.returncode, out), gen)
-
-    def _fp_result(self, matched: bool, gen: int = 0) -> bool:
-        if gen != getattr(self, '_fp_gen', 0):
-            return GLib.SOURCE_REMOVE
-        self._fp_running = False
-        if (matched and self.get_visible() and self._lockout_src is None
-                and not LockScreen._screen_blanked(self)):
-            self._unlock()
-        else:
-            self._update_fp_hint()
-        return GLib.SOURCE_REMOVE
-
     def _update_fp_hint(self) -> None:
-        usable = (self._fp_available()
+        """'Touch the sensor to unlock' while the finger may unlock; the
+        gate's reason (restart, too many tries, PIN not entered for a long
+        time) while it may not; nothing without an enrolled finger or
+        during a PIN lockout. The ring over the sensor follows."""
+        usable = (LockScreen._fp_ok(self)
                   and getattr(self, '_lockout_src', None) is None)
-        self._fp_hint.set_label(
-            'Touch fingerprint sensor to unlock' if usable else '')
+        allowed, why = (LockScreen._fp_gate_allowed(self) if usable
+                        else (False, ''))
+        if not usable:
+            text = ''
+        elif allowed:
+            text = LockScreen.FP_HINT
+        else:
+            import fprint_client
+            text = fprint_client.GATE_TEXT.get(why, '')
+        hint = getattr(self, '_fp_hint', None)
+        if hint is not None:
+            hint.set_label(text)
+        ring = getattr(self, '_fp_spot', None)
+        if ring is not None:
+            ring.set_visible(bool(
+                usable and allowed
+                and getattr(self, '_sensor', None) is not None))
 
     def on_shown(self) -> None:
         """The shell calls this after every present(): refresh the
@@ -1901,47 +2352,67 @@ class LockScreen(Gtk.Window):
         probe completion auto-starts verification on enrolled devices."""
         self._fit_keypad_to_screen()
         if not LockScreen._screen_blanked(self):
+            self._woke_at = time.time()
             LockScreen._start_clock_tick(self)
+        LockScreen._refresh_glance_status(self)
+        LockScreen._refresh_emergency_button(self)
         self.refresh_fp_state()
 
-    _fp_usable: bool | None = None
-    _fp_probing = False
-    _fp_guard = threading.Lock()
+    def _fp_ok(self) -> bool:
+        """_fp_available through the instance when it has one."""
+        available = getattr(self, '_fp_available', None)
+        if callable(available):
+            return bool(available())
+        return LockScreen._fp_available()
 
     @classmethod
     def _fp_available(cls) -> bool:
-        """Cached probe result: True only with a reachable sensor AND
-        enrolled prints. Never touches subprocess or D-Bus itself — the
-        worker probe owns that, so the GTK thread never blocks here."""
+        """Cached probe result: True only with a sensor and an enrolled
+        finger. Never calls D-Bus itself."""
         return cls._fp_usable is True
 
     def refresh_fp_state(self) -> None:
-        """Probe fingerprint availability in a worker thread; the result
-        lands back on the GTK loop via idle_add. Coalesced: at most one
-        probe runs at a time."""
-        with LockScreen._fp_guard:
-            if LockScreen._fp_probing:
-                return
-            LockScreen._fp_probing = True
-        threading.Thread(target=self._fp_probe_thread, daemon=True,
-                         name='fp-probe').start()
+        """Ask fprintd (async) whether a finger is enrolled; coalesced, at
+        most one probe in flight. The answer lands on the main loop."""
+        if LockScreen._fp_probing:
+            return
+        LockScreen._fp_probing = True
+        import fprint_client
 
-    def _fp_probe_thread(self) -> None:
-        usable = _fp_probe_sync()
-        GLib.idle_add(self._fp_probe_done, usable)
+        def _probed(state: str) -> None:
+            LockScreen._fp_probe_done(self, state)
 
-    def _fp_probe_done(self, usable: bool) -> bool:
+        fprint_client.system_bus(
+            lambda conn: fprint_client.probe(conn, _probed))
+
+    def _fp_probe_done(self, state: str) -> bool:
         LockScreen._fp_probing = False
-        LockScreen._fp_usable = bool(usable)
+        if state == 'unknown':
+            # fprintd may still be starting: keep the last answer and ask
+            # again a few times, backing off.
+            misses = LockScreen._fp_probe_misses
+            if misses < LockScreen._FP_PROBE_TRIES:
+                LockScreen._fp_probe_misses = misses + 1
+                GLib.timeout_add_seconds(
+                    min(60, 5 * 2 ** misses),
+                    lambda: LockScreen._fp_probe_again(self))
+        else:
+            LockScreen._fp_probe_misses = 0
+            LockScreen._fp_usable = state == 'enrolled'
         try:
-            self._update_fp_hint()
-            if (usable and self.get_visible() and not self._pin
+            LockScreen._update_fp_hint(self)
+            if (LockScreen._fp_usable and self.get_visible()
                     and self._lockout_src is None
-                    and not self._fp_running
+                    and not getattr(self, '_fp_running', False)
                     and not LockScreen._screen_blanked(self)):
                 self.try_fingerprint_unlock()
         except Exception:
             log_exc('lock_screen._fp_probe_done: _update_fp_hint')
+        return GLib.SOURCE_REMOVE
+
+    def _fp_probe_again(self) -> bool:
+        if self.get_visible():
+            self.refresh_fp_state()
         return GLib.SOURCE_REMOVE
 
     # ------------------------------------------------------------------
@@ -1981,10 +2452,19 @@ class LockScreen(Gtk.Window):
         if blanked:
             LockScreen._stop_fingerprint(self)
             LockScreen._stop_clock_tick(self)
+            if self.get_visible():
+                # Dark always goes back to the glance, PIN cleared.
+                LockScreen._show_glance(self)
             return
         if not self.get_visible():
             return
+        # The touch that woke the screen must not also press a key or a
+        # card; the clock is redrawn before the first frame.
+        self._woke_at = time.time()
+        self._refresh_clock()
         LockScreen._start_clock_tick(self)
+        LockScreen._refresh_glance_status(self)
+        LockScreen._refresh_emergency_button(self)
         self.try_fingerprint_unlock()
 
     def _start_clock_tick(self) -> None:
