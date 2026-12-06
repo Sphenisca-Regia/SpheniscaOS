@@ -319,9 +319,11 @@ stock DT (`docs/pixel-9-pro-stock-dt.md`):
 - `/soc_compatible` with the four children the stock DTBs carry (product id `0x9875`,
   A0/A1, FOPLP/IPOP), so ABL accepts one DTB on any of the four chip variants
   (*assumed*: that ABL takes the same DTB for all four; stock ships four).
-- an empty `/ect`, `/chosen/bootargs` from the boot profile (3.6), and stub nodes
-  under `/xxos-abl-stubs` for the labels the dpm overlay targets (`dpm`, `itmon`,
-  `log_*`).
+- an empty `/ect`, `/chosen/bootargs` from the boot profile (3.6), an empty `/dpm` at
+  the root and enabled, as in the stock base DTB (*sourced*, base 7), and stub nodes
+  under the disabled `/xxos-abl-stubs` for the other labels the dpm overlay targets
+  (`itmon`, `log_*`). Putting `dpm` at the root is a reversible default (*decision*):
+  if ABL resolves it by path or skips disabled targets, a stub would fail the merge.
 - a `simple-framebuffer` on the splash carve-out (`XXOS_PANEL=splash`, the default),
   with the DECON and DSI nodes disabled and the DECON auto-refresh bit set through
   the mainline MMIO-init helper, so the bootloader's picture stays on the panel. On
@@ -367,9 +369,17 @@ image for CP1A.260505.005 (3.5):
 - `vendor_boot` and `vendor_kernel_boot` carry hash footers with no signature
   (algorithm NONE) and rollback index 0.
 
-Ours use rollback index 0. That an unlocked bootloader does not enforce rollback
-indexes is *assumed*; the 9a booted with 0 (*sourced*). tokay keeps 16.0.0 / 2025-09
-(the 9a's working values) until someone reads its other slot.
+Ours carry **stock's values, never higher** (*decision*, research T3; register N2 and
+N6 stay untouched): `boot` and `init_boot` get rollback index 1777939200 and security
+patch 2026-05-05, the other three 0, as stock (`DEF_BOOT_ROLLBACK_INDEX` in
+`config.sh`, read with `avbtool info_image` from the factory image, *sourced*).
+`make-boot-images.sh` refuses a `BOOT_ROLLBACK_INDEX` above stock's or a
+`SECURITY_PATCH` after it; lower values are allowed. Earlier builds used 0, which the 9a
+booted with (*sourced*); an unlocked bootloader enforcing rollback indexes is
+*assumed* not to happen, and a footer equal to stock's costs nothing if it does. A
+reversible default: `BOOT_ROLLBACK_INDEX=0` brings back the old footers. tokay keeps
+16.0.0 / 2025-09 (the 9a's working values) and rollback index 0 until someone reads its
+images.
 
 `make-boot-images.sh` fails when any image, before or after its footer, is larger than
 its partition (sizes in section 1).
@@ -382,6 +392,15 @@ its partition (sizes in section 1).
   unsuffixed names, never `bootloader` or its parts, `radio`, `modem`, `efs*`,
   `persist`, `devinfo` (register N1, N4, N5 in 3.7; the rule both Tensor ports keep,
   *sourced*).
+- **Slot B on the owner's phone is marked unbootable** (`slot-unbootable:b:yes`,
+  `slot-fastboot-ok:b:no`, `slot-successful:b:yes`, retry count 2), read with `getvar`
+  before and after the unlock on 2026-12-05 (*sourced*, the device-state notes in the
+  work area). The 9a's slot B was in the same state before its unlock (*sourced*,
+  Omamobile tegu notes). Nothing in a RAM boot (3.4) needs slot B. What makes it
+  bootable again is making it the active slot (P7): the bootloader then gives it fresh
+  tries (*sourced*, 9a notes); writing its images (P6) alone clears its successful mark
+  and is not recorded to clear the unbootable one (*assumed*). Both stay words here:
+  `FLASH-PLAN.txt` reads the three flags (P4) and does not spell the switch.
 - Making slot B active (P7) gives it **three** tries on the 9a's bootloader; each boot
   that is not marked successful uses one, including good ones; then the bootloader
   boots the other slot (*sourced*, 9a notes). A `fastboot flash` of the slot clears its
@@ -401,8 +420,13 @@ its partition (sizes in section 1).
   the reboot mode so a reset lands in fastboot (3.8).
 - **Slot firmware.** Bootloader components (`bl1`, `abl`, `bl31`, `tzsw`, `gsa`, ...)
   are slotted. The 9a's slot B carried older firmware than A, and Linux died on an
-  `HCRX_EL2` access until the firmware was equalised (*sourced*). Read
-  `version-bootloader` for both slots first (P4). If B is older, the **only** way we
+  `HCRX_EL2` access until the firmware was equalised (*sourced*). **T4: before the
+  first slot-B boot, slot B's bootloader version must be read and equal slot A's**
+  (P4) (*decision*). `getvar version-bootloader` reports only the current slot's
+  (*sourced*, the owner's `getvar all`: `ripcurrentpro-16.4-14791556` for A), so B's is
+  unknown today, and reading it needs B to be the current slot, which is a P7 switch
+  into a slot whose firmware is the unknown. Omamobile's advice is to skip the read and
+  sideload the full OTA instead (*reported*). If B differs or cannot be read, the **only** way we
   equalise it is Google's full OTA sideloaded twice (P9), never a flash of bootloader
   partitions (N1: zumapro has no USB rescue) and never an older build (N2: Pixel
   bootloaders have anti-rollback, *sourced*). The earlier plan to flash
@@ -505,6 +529,14 @@ WoodenWillis's seL4 notes via the survey, section 4).
   log, and switch to 921,600 when the output turns to garbage after
   `printk: console [ttySAC0] enabled` (*decision*). The DT's
   `samsung,dbg-uart-baud = <115200>` does not reflect the real rate (*sourced*).
+- **The owner's adapter cannot carry fastboot.** It is a CP2102N USB-Cereal variant
+  whose USB-C pass-through port carries power only, no USB data (*reported*, owner,
+  2026-12-05). So fastboot and the serial console never share a cable: send the
+  image with `fastboot boot` over a direct USB-C cable, then move the phone onto the
+  adapter while the kernel starts. The earliest lines (bootloader, earlycon) are lost
+  in the move; the kernel log from the console takeover on is what the adapter shows,
+  and ramoops (7.5) covers the rest. The USB gadget link (4.2) is not available
+  through this adapter either.
 
 **The SBU pair carries either the UART or DisplayPort AUX, never both in one boot.**
 That is the boot profile (`config.sh`), compiled into the DTB's `/chosen/bootargs`, so
@@ -515,11 +547,15 @@ changing it means rebuilding the kernel:
 | `serial` (default) | `earlycon=exynos4210,mmio32,0x10870000 console=tty0 console=ttySAC0,921600n8 tcpci_maxim.conf_sbu=1` | serial console from the first instruction; the Type-C driver leaves SBU on the UART, so no DP |
 | `dp` | `console=tty0 tcpci_maxim.conf_sbu=0` | log on the screen only; SBU free for DP AUX |
 
-Both add `clk_ignore_unused pd_ignore_unused printk.devkmsg=on bootconfig` and the
+Both add `clk_ignore_unused pd_ignore_unused printk.devkmsg=on bootconfig
+mem_sleep_default=s2idle` and the
 `xxos.*` keys our init reads (`root`, `device`, `profile`, `reset`). That
 `tcpci_maxim.conf_sbu` selects the SBU routing is *assumed* from the mainline driver's
 parameter; it is the knob the mainline DP work uses. First boots use `serial`
 (*decision*).
+`mem_sleep_default=s2idle` keeps a suspend to suspend-to-idle: firmware advertises PSCI
+system suspend, but mainline has no Tensor sleep sequence and `deep` never woke on a
+Pixel 9a (*reported*, Omamobile tegu notes). A reversible default (*decision*).
 
 ### 3.7 Brick-risk register: the plan's rules
 
@@ -742,14 +778,13 @@ an open problem on every Tensor port.
     `python3 -I` and checks the board id/rev it wrote with its `dump`.
   - Missing: `repo` (only for the AOSP manifest); `qemu-aarch64` (without it
     `make-initramfs.sh` skips the busybox applet check).
-- **Build machine** (valkyrie, through the farm scheduler; 2026-12-05): clang and
-  `ld.lld` 19.1.7 are there (`/usr/lib/llvm-19/bin`, not on `PATH`), but **`flex`,
-  `bison`, `bc`, `lz4` and `dtc` are not**. A mainline build got as far as applying
-  our patch and installing our device trees, then stopped at `make zumapro_defconfig`
-  (`flex: not found`, `bison: not found`). Our device trees were compiled there with a
-  copy of the desk's `dtc` 1.8.1 instead. The kernel build waits for the owner to
-  install `flex bison bc lz4 device-tree-compiler` there, or to approve a build
-  container (section 9).
+- **Build machine** (through the job scheduler; 2026-12-05): clang and
+  `ld.lld` 19.1.7 (`/usr/lib/llvm-19/bin`, not on `PATH`), `flex`, `bison`, `bc`,
+  `lz4`, `dtc`, `curl`, `gpg` and `dpkg-deb` are there. Not there, and not installed:
+  `mkbootimg` (the scripts fall back to AOSP's copy in `tools/aosp/`, copied over),
+  `avbtool` (a wrapper in the work directory runs `tools/aosp/avb/avbtool.py`) and
+  `bsdtar` (`make-initramfs.sh` falls back to `dpkg-deb`). The first full caiman
+  mainline build ran there on 2026-12-05 (`out/caiman/mainline-real/`, 7.5).
 - Work area: `/media/Working-Storage/xxos-pixel` (`XXOS_PIXEL_WORK`), outside the
   repo. Builds and images go to `out/<device>/<track>/`. Expect tens of GB for the
   downstream tree with its toolchains (*assumed*), under 2 GB for a shallow mainline
@@ -813,15 +848,19 @@ Google's factory image for the installed build is already downloaded and verifie
 `slot-b/` images and `FLASH-PLAN.txt` exist, and the plan passed its own check.
 *No-go:* the downstream fragment does not reach GKI (fix the build first; mainline can
 still go ahead). *Rollback:* none needed.
+Mainline done 2026-12-05 (`out/caiman/mainline-real/`): both config checks passed (and
+the RAM-boot one), the RAM-boot image is 24,688 KiB, the plan passed its check, footers
+and dtbo as in 7.5. Downstream not built yet.
 
 **Bench 0. Unlock and inventory. ~1 h.**
 In stock Android enable OEM unlocking; note the build (CP1A.260505.005 on
 2026-12-05). Bootloader, read-only (P4): `fastboot getvar all` saved to a file
 (product, slot flags, `version-bootloader`, `unlocked`, anti-rollback counters if
 shown). Unlock (P1; wipes stock Android's data; set it up again minimally, no
-accounts). Slot B's bootloader version: read it if `getvar` shows it per slot (P4);
-if it does not, the only way to read it is a slot switch (P7) and that is the owner's
-call (*decision*: not needed for a RAM boot, needed before slot B boots).
+accounts). Done 2026-12-05: `getvar` shows only the current slot's bootloader
+version, and slot B is marked unbootable (3.3). Slot B's version is still unknown; it
+is not needed for a RAM boot and must be settled before slot B boots (T4, 3.3: P4,
+then P9 with the owner's OK if it cannot be read or differs).
 *Go:* unlocked, stock Android boots on slot A, the inventory saved.
 *No-go:* OEM unlocking greyed out (carrier lock); stop. *Rollback:* none needed.
 
@@ -832,8 +871,8 @@ silent: flip the plug; still silent, check the switch is on 1.8 V. *Rollback:* t
 setting stays until turned off while unlocked.
 
 **Boot 1. Mainline, RAM boot, RAM root, display by simplefb. ~1 to 2 h.**
-P3: `fastboot boot out/caiman/mainline/images/ramboot/boot.img` (step 2 of
-`FLASH-PLAN.txt`). Writes nothing; slot A stays active.
+P3: `fastboot boot out/caiman/mainline-real/images/ramboot/boot.img` (step 2 of
+`FLASH-PLAN.txt`; written out in 7.5). Writes nothing; slot A stays active.
 *Go:* the desk sees `1d6b:0104`, `/dev/ttyACM0` and an NCM link; shell at
 `172.16.42.1`. `/run/xxos/init.log` says the reboot mode was set (3.8) and which
 watchdogs it is petting; the phone stays up past a minute (a reset after about 30 s
@@ -849,7 +888,8 @@ itself; `fastboot reboot` boots stock Android, untouched.
 **Boot 1b. Only if the RAM boot fails: mainline on slot B. ~1 h.**
 P4 checks, then P6: step 3 of `FLASH-PLAN.txt`, the five `_b` images (3.1). Then P7:
 make slot B active and reboot (step 4), each with the owner's OK at the time. Slot B's
-bootloader must not be older than A's (3.3; P9 otherwise, never N1).
+bootloader must equal A's (T4, 3.3; read it, or P9 first, never N1). Slot B is marked
+unbootable today; the P7 switch is what gives it tries (3.3).
 *Go:* as Boot 1. *No-go:* back in fastboot (`bootfailure`): check footers and header
 values (3.2), the DTB's `/soc_compatible` against the chip (`getvar` or the stock DT),
 the dtbo id. No erase (P8) as a fix: it is untested on zumapro. Black screen and no
@@ -916,6 +956,171 @@ calibration that no factory image restores (*sourced*, both Tensor ports).
 | USB-C PD charger, 45 W or more | powers dock and phone during the monitor test | have (assumed) |
 | A USB 3 C-to-C or C-to-A data cable for the desk | the gadget link | have (assumed) |
 
+### 7.5 Runbook: the first RAM boot (Boot 1)
+
+The steps for Boot 1, written out. Every phone command carries its register id
+(3.7) and runs only with the owner's OK at the time. The phone shell commands run on
+our RAM-only kernel; they write nothing to storage (the init sets every disk
+read-only, 4.1). Nothing here makes a slot active, flashes or erases.
+
+**Image.** `out/caiman/mainline-real/images/ramboot/boot.img` in the work area,
+25,280,512 bytes (24,688 KiB; the limit is 64 MiB), built 2026-12-05 on the build
+machine: mainline pin (Linux 7.4.0-rc4), serial profile, RAM root, reset mode on,
+`mem_sleep_default=s2idle`, Panthor's firmware from linux-firmware. SHA-256
+`da721f95ca529c5f1b592598f98af96823c6ea1a2b6c49833f54c23db67bf0e5` (also in
+`images/SHA256SUMS`; check it on the desk before step 2). AVB footer: rollback index
+1777939200 and security patch level 2026-05-05, equal to stock's (3.2); signed with
+our RSA-2048 test key, not stock's RSA-4096 one, which an unlocked phone accepts
+(3.2).
+
+**Before (desk, no phone).**
+- The desk is ready: `fastboot` works; a serial terminal is at hand
+  (`picocom`); the desk's network manager leaves a new USB network interface alone or
+  runs DHCP on it; the firewall lets the phone reach port 5556 on the desk.
+- Whether to use the serial adapter this time (3.6). It cannot carry fastboot or the
+  gadget link, so a boot is either **on the direct cable** (shell, NCM, evidence; no
+  serial) or **on the adapter** (serial log; no shell). First attempt: direct cable.
+  Second attempt, only if the first shows no USB: the adapter, which needs Bench 1
+  (P2) done.
+
+**1. Into fastboot.** Phone off, then hold Volume Down + Power until the bootloader
+screen. Direct USB-C data cable to the desk.
+
+```
+fastboot getvar product        # P4, owner OK at the time: must say caiman (N8)
+fastboot getvar unlocked       # P4, owner OK at the time: must say yes
+fastboot getvar current-slot   # P4, owner OK at the time: must say a
+```
+*Stop* on anything else.
+
+**2. The RAM boot.**
+```
+fastboot boot /media/Working-Storage/xxos-pixel/out/caiman/mainline-real/images/ramboot/boot.img   # P3, owner OK at the time
+```
+`fastboot` should print `Sending 'boot.img'`, `OKAY`, then `Booting`, `OKAY`. If the
+transfer stalls or the bootloader hangs: note the size, hold the keys (step 6), do not
+retry with anything bigger (a ~155 MB `fastboot boot` hung a Pixel 8a's bootloader,
+section 5).
+
+For the adapter attempt only: as soon as `Booting OKAY` shows, move the phone from
+the cable to the adapter, host at 3,000,000:
+```
+picocom -b 3000000 /dev/ttyUSB0     # desk only; the CP2102N's device name is assumed
+```
+and when the text turns to garbage after `printk: console [ttySAC0] enabled`, quit
+and reopen at 921,600 (3.6). The bootloader and earlycon lines are lost in the move.
+
+**3. What success looks like.**
+
+*On the screen.* The bootloader's splash (the unlocked warning, then the logo) does
+not go black: the DT keeps DECON0 refreshing from the splash buffer at `0xfac00000`
+and simpledrm takes it over (4.4). With `console=tty0` the kernel log then scrolls
+over it in the framebuffer console (*assumed*: fbcon on simpledrm on this panel is
+untested). A black screen alone is not a failure; check the desk first.
+
+*On serial* (adapter attempt), after the console takeover: the kernel log, then our
+init's lines, each prefixed `xxos:`, in this order:
+```
+xxos: devtmpfs mounted
+xxos: reboot mode set to bootloader in <nvmem>: a reset lands in fastboot
+xxos: evidence in /run/xxos/evidence
+xxos: mainline modules coldplugged
+xxos: petting watchdog0 (<identity>)
+xxos: petting watchdog1 (<identity>)
+xxos: gadget bound to <udc>
+xxos: bring-up shell ready, root=ram
+```
+`no MAX77779 nvmem yet; retrying after the modules` before the module line is fine;
+`no MAX77779 nvmem: a reset retries this boot` after it means a later reset boots
+stock Android on slot a instead of fastboot (harmless, 3.3).
+
+*On the desk* (direct cable), within about 30 s: `lsusb` lists `1d6b:0104`
+("xx-os bring-up (caiman)"), `/dev/ttyACM0` appears, a new network interface gets
+`172.16.42.2`. Then a shell:
+```
+telnet 172.16.42.1        # desk only; or: picocom /dev/ttyACM0
+```
+No USB after a minute: wait, then step 6 and the adapter attempt. A reset after
+about 30 s or 60 s means a watchdog is not fed: that is evidence for T5 (step 5),
+not a reason to retry blindly.
+
+**4. What to read (phone shell, read-only).**
+```
+cat /run/xxos/init.log
+cat /proc/cmdline                       # our bootargs: xxos.device=caiman ... s2idle
+cat /run/xxos/evidence/dt-chosen        # what /chosen held
+cat /run/xxos/evidence/firmware         # did Panthor load arm/mali/arch11.8/mali_csffw.bin
+cat /sys/power/mem_sleep                # [s2idle] expected
+xxos-probe display                      # a test pattern for 10 s
+xxos-probe touch                        # 15 s of touch events (needs the AoC: may fail)
+xxos-probe collect
+```
+Then fetch the evidence, desk first:
+```
+nc -l -p 5556 > ev-boot1.tgz            # desk (openbsd nc: nc -l 5556)
+nc 172.16.42.2 5556 < /run/xxos/evidence.tar.gz   # phone
+```
+Keep the tarballs in the work area, out of git.
+
+**5. T5: watchdogs and ramoops.**
+- *Watchdogs.* Both cluster watchdogs exist and are fed:
+  ```
+  ls /sys/class/watchdog/                               # watchdog0 watchdog1
+  cat /sys/class/watchdog/watchdog*/identity /sys/class/watchdog/watchdog*/timeout
+  ps | grep '[w]atchdog'                                # two busybox watchdog processes
+  ```
+  and the phone stays up for five minutes.
+- *ramoops is live.* The stock and mainline DTs both reserve `0xfd3ff000`, 4 MiB
+  (2 MiB console, 2 MiB pmsg). Check that this kernel took it:
+  ```
+  dmesg | grep -i -E 'ramoops|pstore'
+  grep -i ramoops /proc/iomem
+  zcat /proc/config.gz | grep -E 'PSTORE|RAMOOPS'
+  ```
+- *ramoops survives a reset* (P3 session, owner OK at the time; it resets the phone,
+  nothing is written to storage). Stop the petting so the watchdog bites:
+  ```
+  echo "xxos T5 marker $(date)" > /dev/kmsg
+  killall -9 watchdog                   # P3 session, owner OK at the time: resets in ~30 s
+  ```
+  `-9`, not a plain `killall`: on SIGTERM busybox `watchdog` writes the magic close
+  character, and a driver that honours it stops the watchdog instead of letting it
+  bite (*sourced*, busybox and the watchdog core). If nothing happens in a minute,
+  the watchdog was stopped: note it, `reboot`.
+  The reset should land in fastboot (3.8, *assumed* for a watchdog reset). Then RAM-boot
+  the same image again (step 2, P3, owner OK at the time) and read the last boot:
+  ```
+  ls /run/xxos/evidence/pstore/
+  grep 'xxos T5 marker' /run/xxos/evidence/pstore/console-ramoops*
+  ```
+  The marker there means ramoops survives a watchdog reset with this bootloader in the
+  loop (*reported* for zumapro, *unverified* here: ABL has its own ramoops code,
+  `docs/pixel-9-pro-stock-dt.md` section 10). If the reset boots stock Android
+  instead, the reboot-mode cell was not honoured after a watchdog bite: that is the
+  finding. Put the phone back in fastboot (step 6) and RAM-boot again; stock Android
+  writes its own ramoops, so the marker is likely gone for that try.
+- Not done yet: a "dead-man" boot parameter that stops petting on purpose after N
+  minutes. The `killall` above is the manual version.
+
+**T6 (the bootloader's command line) is not testable on a RAM boot.** Our built-in DT
+carries `/chosen/bootargs`, so the kernel's command line is ours whatever the
+bootloader merged (3.1). It needs a slot-B boot with a harmless marker in
+`vendor_boot`'s command line (P6), with `/proc/cmdline` and `evidence/dt-chosen`
+compared afterwards. The evidence of this boot records both anyway.
+
+**6. The way back.**
+- From the shell: `reboot` (P3 session, owner OK at the time). The init set the reset
+  mode, so this should land in fastboot.
+- Hung, black or looping: hold Power about 30 s, or Volume Down + Power about 20 s,
+  into fastboot (3.8).
+- Then:
+  ```
+  fastboot reboot     # P3 session, owner OK at the time: boots slot a, stock Android
+  ```
+  Slot a is still the active slot; nothing was written; stock Android comes up as it
+  was. Do not `set_active`, flash or erase anything to "fix" a RAM boot (P6 to P8 are
+  their own decisions).
+
 ## 8. Risks, updated
 
 1. **A fallback to the Android slot wiping a Linux `userdata`.** Seen twice on the 9a.
@@ -954,11 +1159,13 @@ calibration that no factory image restores (*sourced*, both Tensor ports).
 11. **The RAM-boot size limit.** A ~155 MB `fastboot boot` hung an 8a's bootloader
     (*reported*). Mitigated by the unpadded `ramboot/boot.img` and the 64 MiB hard
     limit in `make-boot-images.sh` (3.4). The G4's limit is unknown.
-12. **Firmware versions.** The Mali CSF file comes from stock CP1A (vendor driver
-    r54p2), the GPU firmware the downstream kernel expects comes from the GrapheneOS
-    tree's driver, and Panthor may want a different file again. The path
-    `arch11.8` is *assumed* from Panthor's firmware list; `evidence/firmware` from
-    Boot 1 settles it. A mismatch costs the GPU, not the boot.
+12. **Firmware versions.** The mainline track's Mali CSF file is now the one
+    linux-firmware publishes for Panthor (`arm/mali/arch11.8/mali_csffw.bin`, pinned
+    commit and SHA-256 in `config.sh`); the GPU firmware the downstream kernel expects
+    comes from the GrapheneOS tree's driver (stock CP1A ships r54p2). Panthor's
+    `google,zuma-mali` data is shared with zumapro and its SLC partition is left out
+    for bring-up; `evidence/firmware` from Boot 1 settles whether it loads. A mismatch
+    costs the GPU, not the boot.
 
 ## 9. Decisions for the owner
 
@@ -981,9 +1188,11 @@ calibration that no factory image restores (*sourced*, both Tensor ports).
    manifest is wanted.
 7. **Unlock the 9 Pro.** It is locked; unlocking wipes it (3.5). Recommended: yes,
    at Bench 0, with the factory zip already verified as the way back.
-8. **Which Mali firmware the mainline GPU gets.** Recommended: the stock file
-   (`mali_csffw-r54p2.bin`) at `arch11.8`, copied from the factory image in the work
-   area and never committed, until Boot 1 shows what Panthor asks for.
+8. **Which Mali firmware the mainline GPU gets.** Now the linux-firmware file
+   `arm/mali/arch11.8/mali_csffw.bin` at a pinned commit, fetched into the work area
+   at build time with its SHA-256 checked and never committed (*decision*, research
+   T8; reversible: `MALI_CSF_FW_SRC=mali_csffw-r54p2.bin` with `FIRMWARE_DIR` brings
+   back the stock file).
 9. **Whether tokay stays maintained.** The scripts keep it selectable
    (`XXOS_DEVICE=tokay`) at little cost. Recommended: keep it until M3 passes on the
    9 Pro, then decide.

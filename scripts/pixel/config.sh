@@ -52,6 +52,10 @@ caiman)
     DEF_OS_VERSION=16.0.0
     DEF_OS_PATCH_LEVEL=2026-05
     DEF_SECURITY_PATCH=2026-05-05
+    # AVB rollback index of the stock boot and init_boot footers (the SPL
+    # date as Unix time, 2026-05-05 00:00 UTC). Stock vendor_boot,
+    # vendor_kernel_boot and dtbo carry 0. Never set it higher (N2, N6).
+    DEF_BOOT_ROLLBACK_INDEX=1777939200
     ;;
 tokay)
     DEVICE_NAME="Pixel 9"
@@ -63,12 +67,15 @@ tokay)
     DEF_OS_VERSION=16.0.0
     DEF_OS_PATCH_LEVEL=2025-09
     DEF_SECURITY_PATCH=2025-09-05
+    # Not read from an image either: 0 is never above anything.
+    DEF_BOOT_ROLLBACK_INDEX=0
     ;;
 *) die "unknown XXOS_DEVICE '$DEVICE' (caiman or tokay)" ;;
 esac
 OS_VERSION=${OS_VERSION:-$DEF_OS_VERSION}
 OS_PATCH_LEVEL=${OS_PATCH_LEVEL:-$DEF_OS_PATCH_LEVEL}
 SECURITY_PATCH=${SECURITY_PATCH:-$DEF_SECURITY_PATCH}
+BOOT_ROLLBACK_INDEX=${BOOT_ROLLBACK_INDEX:-$DEF_BOOT_ROLLBACK_INDEX}
 
 # Builds and images per device: the mainline DTB and the board id differ.
 # Each track's output goes to $XXOS_OUT/<track>, or $XXOS_OUT/$XXOS_BUILD_NAME
@@ -121,8 +128,11 @@ MAINLINE_DEFCONFIG=zumapro_defconfig
 # bootloader needs. build-kernel.sh copies it into MAINLINE_DTS_DIR.
 MAINLINE_DTS_DIR=arch/arm64/boot/dts/exynos/google
 MAINLINE_DTB=exynos/google/xxos-zumapro-$DEVICE.dtb
-# The kernel patches build-kernel.sh applies (scripts/pixel/kernel-patches/).
-MAINLINE_PATCHES="0001-arm64-boot-with-a-built-in-device-tree.patch"
+# The kernel patches build-kernel.sh applies (scripts/pixel/kernel-patches/),
+# in order: 0001 the built-in device tree for RAM boots; 0002 keeps three
+# clock gates open that a sibling board hung without (drop it to undo).
+MAINLINE_PATCHES="0001-arm64-boot-with-a-built-in-device-tree.patch
+    0002-clk-samsung-zuma-keep-gpio-and-usi-bus-gates-open.patch"
 
 # Reference pin, not fetched by default: the caiman DisplayPort branch, head
 # of 2026-09-17 (read 2026-12-05). Its DT change is also in the main tree
@@ -133,14 +143,27 @@ MAINLINE_DP_REF=11dc6858fc26a76ae010203259598df6bdeeda5e
 
 # Mali-G715 CSF firmware for Panthor. Panthor asks for
 # arm/mali/arch<major>.<minor>/mali_csffw.bin; G715 is arch 11 and the tree
-# lists arch11.8 (assumed until a boot logs the request). The phone's
-# /vendor/firmware has one file per vendor driver release; the running
-# driver is r54p2. Google's file: stays in the work area, never in git.
-MALI_CSF_FW_SRC=${MALI_CSF_FW_SRC:-mali_csffw-r54p2.bin}
+# lists arch11.8 (assumed until a boot logs the request).
+#   MALI_CSF_FW_SRC=linux-firmware (default)  the Panthor-ABI file from
+#       linux-firmware, fetched at LINUX_FIRMWARE_REF into the work area by
+#       make-initramfs.sh and checked against MALI_CSF_FW_SHA256. The commit
+#       that added it ("panthor: Add firmware for more Mali GPUs",
+#       2025-08-08; first tag 20250917); the same SHA-256 from
+#       git.kernel.org, gitlab.com and a distribution package (2026-12-05).
+#       Redistributable (WHENCE, LICENCE.mali_csffw), still never in git.
+#   MALI_CSF_FW_SRC=<file name in FIRMWARE_DIR>  e.g. mali_csffw-r54p2.bin,
+#       the phone's file for its own (kbase) driver: reported not to suit
+#       Panthor, kept as an experiment.
+# The default was the phone's file until 2026-12-05; set it back to undo.
+MALI_CSF_FW_SRC=${MALI_CSF_FW_SRC:-linux-firmware}
 MALI_CSF_FW_PATH=${MALI_CSF_FW_PATH:-arm/mali/arch11.8/mali_csffw.bin}
+LINUX_FIRMWARE_URL=${LINUX_FIRMWARE_URL:-https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain}
+LINUX_FIRMWARE_REF=930ef9046e3848df688d98b7d5e68154b031dc66
+MALI_CSF_FW_SHA256=98ef32f43f05d03711580fb78f44a5b24dcd1f8a2f3ab09a25410fb3d39d7e1d
 
 # --- Boot profile and command line --------------------------------------------
-# Google's bootloader ignores the vendor_boot command line on zumapro, so the
+# Google's bootloader ignores the vendor_boot command line on zumapro (reported
+# for one zuma phone and contradicted for another: research T6 tests it), so the
 # command line lives in our device tree's /chosen/bootargs; build-kernel.sh
 # writes it there from xxos_bootargs below. Rebuild the kernel (DTB) after
 # changing any of these.
@@ -183,6 +206,10 @@ xxos_bootargs() { # the kernel command line for the current profile
     dp) _ba="console=tty0 tcpci_maxim.conf_sbu=0" ;;
     esac
     _ba="$_ba clk_ignore_unused pd_ignore_unused printk.devkmsg=on bootconfig"
+    # Suspend to idle only. Firmware advertises PSCI system suspend, but
+    # mainline has no Tensor sleep sequence and "deep" was reported never to
+    # wake on a Pixel 9a (tegu). Drop this line to undo.
+    _ba="$_ba mem_sleep_default=s2idle"
     _ba="$_ba xxos.root=${XXOS_ROOT:-ram} xxos.device=$DEVICE"
     _ba="$_ba xxos.profile=$XXOS_BOOT_PROFILE xxos.reset=$XXOS_RESET_MODE"
     echo "$_ba${EXTRA_CMDLINE:+ $EXTRA_CMDLINE}"
