@@ -494,6 +494,23 @@ least 7 days (watching upstream for reverts and bug reports against what it pull
 before it is promoted to our repository. A security fix we need may skip the hold,
 only by an explicit, reviewed exception.
 
+Promotion policy (owner, 2026-12-05). A snapshot is promoted only when all four hold:
+
+1. **Default hold: 7 days** from the snapshot date, for every package.
+2. **Longer hold for high-risk packages.** For a major version change of glibc, Mesa,
+   systemd, linux-firmware, wlroots, river or PipeWire, the snapshot waits for that
+   package's first point release (`x.y.1`) or 14 days, whichever is later. Until then,
+   promote the snapshot with that package held at its previous version.
+3. **Gate on test-pixel.** The held snapshot boots on the test phone and passes the
+   reliability checklist: boot, calls and SMS, sleep and wake, graphics and the shell,
+   charging, and battery drain against the last baseline. Any failure blocks promotion,
+   however long the snapshot has waited.
+4. **Rollback stays possible.** The A/B root keeps the previous promoted image bootable,
+   and promoted snapshots are never deleted (section 8).
+
+The promotion tooling enforces 1 and 2 and records the result of 3 in the snapshot's
+directory. Delay alone is not the safety. The gate is.
+
 - `snapshot.sh` takes today's date as the id. It refuses to overwrite a complete
   snapshot.
 - Each refresh adds a new directory, about 0.8 GiB today. The 2026-12-05 run took
