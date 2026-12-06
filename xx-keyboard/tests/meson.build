@@ -54,6 +54,15 @@ test(
   env: test_env,
 )
 
+# xx-keyboard: text-input purpose -> layout mapping. Pure helpers, no
+# display needed.
+test(
+  'test-purpose',
+  executable('test-purpose', 'test-purpose.c', pie: true, dependencies: libpos_dep),
+  depends: compile_schemas,
+  env: test_env,
+)
+
 # xx-keyboard: layout-file contract (valid JSON, Piercing letters exact).
 xx_layouts_tester = find_program('test-xx-layouts.py')
 test(
