@@ -92,20 +92,23 @@ typedef enum {
 /**
  * PosInputMethodHint:
  *
- * Input hint as specified by text input protocol.
+ * Input hint as specified by text input protocol. The protocol sends
+ * the hints as a bitfield, so these are flags.
  */
+/* xx-keyboard: were sequential (1, 2, 3, ...), so every hint but
+ * COMPLETION tested the wrong bit; now the protocol's bit values */
 typedef enum {
-  POS_INPUT_METHOD_HINT_NONE = 0,
-  POS_INPUT_METHOD_HINT_COMPLETION,
-  POS_INPUT_METHOD_HINT_SPELLCHECK,
-  POS_INPUT_METHOD_HINT_AUTO_CAPITALIZATION,
-  POS_INPUT_METHOD_HINT_LOWERCASE,
-  POS_INPUT_METHOD_HINT_UPPERCASE,
-  POS_INPUT_METHOD_HINT_TITLECASE,
-  POS_INPUT_METHOD_HINT_HIDDEN_TEXT,
-  POS_INPUT_METHOD_HINT_SENSITIVE_DATA,
-  POS_INPUT_METHOD_HINT_LATIN,
-  POS_INPUT_METHOD_HINT_MULTILINE,
+  POS_INPUT_METHOD_HINT_NONE                = 0,
+  POS_INPUT_METHOD_HINT_COMPLETION          = 1 << 0,
+  POS_INPUT_METHOD_HINT_SPELLCHECK          = 1 << 1,
+  POS_INPUT_METHOD_HINT_AUTO_CAPITALIZATION = 1 << 2,
+  POS_INPUT_METHOD_HINT_LOWERCASE           = 1 << 3,
+  POS_INPUT_METHOD_HINT_UPPERCASE           = 1 << 4,
+  POS_INPUT_METHOD_HINT_TITLECASE           = 1 << 5,
+  POS_INPUT_METHOD_HINT_HIDDEN_TEXT         = 1 << 6,
+  POS_INPUT_METHOD_HINT_SENSITIVE_DATA      = 1 << 7,
+  POS_INPUT_METHOD_HINT_LATIN               = 1 << 8,
+  POS_INPUT_METHOD_HINT_MULTILINE           = 1 << 9,
 } PosInputMethodHint;
 
 /**
