@@ -32,6 +32,11 @@ as usual.
 
   At every point one PIN that the phone accepts opens the wrap. A crash
   between the steps leaves both PINs in the wrap until the next unlock.
+
+  Setting the first PIN skips step 1: the `unlock` in step 3 finds only the
+  `nopin` entry and re-wraps the master under the new PIN. The shell runs
+  every step in the background (`launcher/src/keyring_client.py`), with a
+  15 s limit on `add`, so the lock and settings screens never wait on it.
 - **No PIN.** The shell's start-up calls `unlock` with an empty PIN. A drop-in
   on `oo7-daemon.service` runs `unlock --auto` each time the daemon starts. It
   acts only when the wrap's single entry is `nopin`, so a daemon that crashes
@@ -47,7 +52,7 @@ never printed.
 
 | Command | stdin | Does |
 |---|---|---|
-| `xx-keyring unlock` | PIN (empty line = no PIN) | Creates the wrap the first time. Prunes the other entries. Hands the master to oo7. |
+| `xx-keyring unlock` | PIN (empty line = no PIN) | Creates the wrap the first time. A PIN that opens nothing while a `nopin` entry exists replaces it. Prunes the other entries. Hands the master to oo7. |
 | `xx-keyring unlock --auto` | — | Hands the master to oo7 only if the phone has no PIN. Never writes. |
 | `xx-keyring add` | current PIN, new PIN | Makes the new PIN open the wrap too. |
 | `xx-keyring drop` | current PIN, new PIN | Removes the new PIN's entry, but only while the current PIN still opens the wrap. |
