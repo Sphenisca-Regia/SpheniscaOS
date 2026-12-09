@@ -220,12 +220,16 @@ What it costs, and the mitigations:
 | **keyboard** | A hardware keyboard, no monitor | Handset layout plus the piercing-dots binds (C1, accepted 2026-12-09) | The UI |
 | **desk** | An external monitor, with or without a keyboard | Desk: piercing-dots | Black trackpad (setting: trackpad / second screen / off) |
 
-`xx-dock` (Rust, a systemd user service):
-- **Inputs.** Hyprland's event socket (`monitoradded`, `monitorremoved`) and udev.
+`xx-dock` (Rust, a systemd user service). **Code since 2026-12-09:** `xx-wm/dock/`;
+its README documents the mode file, the status file and the control socket. Inputs,
+reconcile, profile link, `xx-desk.target` and the workspace move are code, tested
+against a fake Hyprland and a fake systemd only; nothing has run on a device yet.
+- **Inputs.** Hyprland's event socket (`monitoradded`, `monitorremoved` and their
+  `v2` forms) and kernel uevents.
   A keyboard counts when it has `ID_INPUT_KEYBOARD=1`, carries letter keys, sits on
   the USB or Bluetooth bus, and is not a virtual device. This leaves out gpio-keys,
   the touchscreen, xx-keyboard and squeekboard.
-- **Reconciles; does not toggle.** On every event, and at its own start, it works
+- **Reconciles; does not toggle.** One debounce after an event, and at its own start, it works
   out the mode from what is connected now and makes the session match. If it
   crashes, the session stays as it was, and systemd restarts it. Hot-plug is
   debounced (1 s) so a flaky dock cannot flap the session.
@@ -239,7 +243,7 @@ What it costs, and the mitigations:
   the whole session (keyring, polkit agent, clipboard, idle) start once and do not
   restart on a mode change.
 - **Workspaces.** On dock, the workspaces with windows move to the monitor
-  (`moveworkspacetomonitor`), and the phone screen gets the trackpad. On undock,
+  (`hl.dsp.workspace.move` under the Lua config), and the phone screen gets the trackpad. On undock,
   Hyprland returns them to the phone screen, and the handset rules maximise
   everything again.
 - **Trackpad.** A full-screen layer surface on the phone screen. It takes touch
@@ -478,7 +482,7 @@ Each has an exit test. M3 and M5 are gates: failing one changes the product.
 | | Milestone | Exit test | Where |
 |---|---|---|---|
 | M-C1 | piercing-dots desk profile | `xx-desk-piercing` builds from a pinned commit plus the overlay. The desk profile loads on Hyprland on aarch64 with every bind working. The app list in 4.3 is checked, with fallbacks set. `install.sh` is never run | aarch64 laptop |
-| M-C2 | `xx-dock` | Mode is reconciled from what is connected, under 1 s after the debounce. 50 plug/unplug cycles of a monitor and a keyboard: no lost window, no lost lock, no stuck mode. Killing `xx-dock` mid-switch leaves a usable session. Panel-off with touch alive is checked | aarch64 laptop, then the Pixel |
+| M-C2 | `xx-dock` | Mode is reconciled from what is connected, under 1 s after the debounce. 50 plug/unplug cycles of a monitor and a keyboard: no lost window, no lost lock, no stuck mode. Killing `xx-dock` mid-switch leaves a usable session. Panel-off with touch alive is checked. *2026-12-09:* daemon and fake-session tests in `xx-wm/dock/` (50-cycle soak, kill mid-switch); the device half is open | aarch64 laptop, then the Pixel |
 | M-C3 | Trackpad | Move, tap, drag, two-finger scroll and right-click, three-finger workspace swipe. The keyboard button brings up xx-keyboard. No `/dev/input` access | Pixel (any second screen) |
 | M-C4 | **Gate: DisplayPort out on caiman** | A USB-C monitor or dock shows up as a DRM connector, Hyprland puts an output on it, and hot-plug works. Needs the MAX77779 TCPC (`linux-omamobile` #97, merged), DP alt mode and the DP controller | Pixel + USB-C dock |
 | M-C5 | Full desk | M-C1 to M-C4 on the Pixel with Panthor (M6): blur and inactive opacity back on, browser usable, a day's work done docked | Pixel |
