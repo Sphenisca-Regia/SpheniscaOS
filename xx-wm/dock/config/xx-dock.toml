@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# xx-dock config: $XDG_CONFIG_HOME/xx-dock/config.toml (or --config,
+# or $XX_DOCK_CONFIG). Every key is optional; the values below are the
+# defaults. A bad value is warned about and the default kept.
+
+# Outputs that are part of the phone and never mean "docked". A trailing
+# * matches any suffix.
+internal_outputs = ["DSI-*", "eDP-*", "LVDS-*"]
+# Outputs that are not monitors at all.
+ignored_outputs = ["HEADLESS-*", "FALLBACK"]
+
+# Keyboards that must not switch to keyboard mode: "vvvv:pppp" USB/BT ids
+# (hex) or a case-insensitive part of the device name.
+# Example: ["1050:0407", "YubiKey"]
+ignored_keyboards = []
+
+# Wait this long after the last hot-plug event before reconciling.
+debounce_ms = 1000
+# Reconcile this often with no event, to catch anything missed (0: never).
+resync_s = 30
+# Timeout for each hyprctl/systemctl call.
+command_timeout_ms = 10000
+
+# What the phone's own screen does while docked: "trackpad",
+# "second-screen" or "off". Stored and published in state.json only;
+# xx-dock does not act on it.
+docked_phone_screen = "trackpad"
+
+# Where the handset/ and desk/ profiles live. $XX_OS_HYPR_DIR overrides
+# the default when this key is not set.
+profiles_root = "/usr/share/xx-os/hypr"
+# The unit started in desk mode and stopped outside it.
+desk_target = "xx-desk.target"
+# Listen to kernel uevents for keyboards coming and going.
+watch_udev = true
+# Programs, looked up on PATH.
+hyprctl = "hyprctl"
+systemctl = "systemctl"
+
+[paths]
+sysfs = "/sys"
+udev_data = "/run/udev/data"
