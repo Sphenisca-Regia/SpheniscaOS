@@ -139,14 +139,17 @@ def _on_vanished(_conn, _name) -> None:
 
 def _watch_daemon() -> None:
     """Forget "opened" when the Secret Service leaves the bus (the daemon
-    crashed or was stopped), so the next PIN unlock opens it again."""
+    crashed or was stopped), so the next PIN unlock opens it again.
+    AUTO_START asks the bus to activate it when it is not up (a session
+    whose target does not start it): the activation file hands that to
+    systemd's oo7-daemon.service, so it is never a second daemon."""
     if _state['watch'] is not None:
         return
     try:
         from gi.repository import Gio
         _state['watch'] = Gio.bus_watch_name(
-            Gio.BusType.SESSION, SECRET_SERVICE, Gio.BusNameWatcherFlags.NONE,
-            _on_appeared, _on_vanished)
+            Gio.BusType.SESSION, SECRET_SERVICE,
+            Gio.BusNameWatcherFlags.AUTO_START, _on_appeared, _on_vanished)
     except Exception as exc:
         _state['watch'] = 0
         _log_once('watch', logging.INFO,

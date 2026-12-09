@@ -65,6 +65,7 @@ image	python-numpy	python3-numpy	captions, vitals
 image	python-fonttools	python3-fonttools	fonts
 image	gst-python	python3-gst-1.0	media from Python
 image	libsecret	gir1.2-secret-1	secrets
+image	oo7	gnome-keyring	secrets: the Secret Service and login keyring, opened at the first PIN unlock (xx-wm/keyring)
 image	libnotify	gir1.2-notify-0.7	notifications
 image	gsettings-desktop-schemas	gsettings-desktop-schemas	gsettings
 image	adwaita-icon-theme	adwaita-icon-theme	icons

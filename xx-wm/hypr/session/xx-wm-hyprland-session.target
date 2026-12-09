@@ -30,4 +30,8 @@ After=graphical-session-pre.target
 #                    Super+Shift+Y menu reads it. Installed with
 #                    xx-desk-piercing.
 #   xdg-user-dirs    the user folders (the distro's oneshot)
-Wants=xx-dock.service cliphist.service xdg-user-dirs.service
+#   oo7-daemon       the Secret Service and login keyring, up before the
+#                    first PIN unlock hands it the key (../keyring). D-Bus
+#                    activation (org.freedesktop.secrets.service) starts
+#                    this same unit on demand, never a second daemon.
+Wants=xx-dock.service cliphist.service xdg-user-dirs.service oo7-daemon.service

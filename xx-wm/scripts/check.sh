@@ -96,10 +96,10 @@ if ! skipped pytest; then
     }
 fi
 
-echo "=== Running cargo test (wm, hypr-ipc) ==="
+echo "=== Running cargo test (wm, hypr-ipc, keyring) ==="
 if ! skipped cargo; then
     command -v cargo >/dev/null 2>&1 || missing cargo "Install Rust (e.g. pacman -S rust)"
-    for crate in wm hypr-ipc; do
+    for crate in wm hypr-ipc keyring; do
         (cd "$crate" && env -u HYPRLAND_INSTANCE_SIGNATURE -u WAYLAND_DISPLAY \
             timeout -k 30 "$CARGO_TIMEOUT" cargo test --quiet) || {
             echo "cargo test FAILED in $crate"

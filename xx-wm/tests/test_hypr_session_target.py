@@ -243,6 +243,68 @@ class TestTarget:
         shipped = tmp_path / 'usr/local/lib/systemd/user/xx-wm-hyprland-session.target'
         assert shipped.read_bytes() == TARGET.read_bytes()
 
+    def test_starts_the_secret_service(self):
+        # The login keyring (../keyring) is up before the first PIN unlock.
+        assert 'oo7-daemon.service' in _unit(TARGET)['Wants']
+
     def test_session_and_init_name_the_same_target(self):
         for script in ('xx-wm-hyprland-session', 'xx-wm-hyprland-init'):
             assert TARGET.name in (SESSION / script).read_text()
+
+
+KEYRING_DATA = HYPR.parent / 'keyring' / 'data'
+
+
+def _install(tmp_path, **extra):
+    env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'DESTDIR': str(tmp_path),
+           'HYPR_IPC_BIN': str(tmp_path / 'none'),
+           'KEYRING_BIN': str(tmp_path / 'none'), **extra}
+    out = subprocess.run(['/bin/sh', str(HYPR / 'install.sh')], env=env, check=False,
+                         capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr
+    return out
+
+
+class TestKeyringInstall:
+    def test_activation_goes_through_systemd(self):
+        unit = _unit(KEYRING_DATA / 'org.freedesktop.secrets.service')
+        assert unit['Name'] == ['org.freedesktop.secrets']
+        # Never a second daemon: the bus only asks systemd for the unit.
+        assert unit['SystemdService'] == ['oo7-daemon.service']
+        assert unit['Exec'] == ['/bin/false']
+
+    def test_ships_helper_activation_and_drop_in(self, tmp_path):
+        helper = tmp_path / 'built' / 'xx-keyring'
+        helper.parent.mkdir()
+        helper.write_text('#!/bin/sh\n')
+        helper.chmod(0o755)
+        out = _install(tmp_path, KEYRING_BIN=str(helper))
+        assert 'xx-keyring' not in out.stderr
+        assert os.access(tmp_path / 'usr/local/libexec/xx-keyring', os.X_OK)
+        shipped = tmp_path / 'usr/local/share/dbus-1/services/org.freedesktop.secrets.service'
+        assert shipped.read_bytes() == (KEYRING_DATA / shipped.name).read_bytes()
+        drop_in = (tmp_path / 'usr/local/lib/systemd/user/oo7-daemon.service.d'
+                   / 'xx-keyring.conf')
+        unit = _unit(drop_in)
+        assert unit['ExecStartPost'] == ['-/usr/local/libexec/xx-keyring', 'unlock', '--auto']
+        assert '@' not in drop_in.read_text()
+
+    def test_prefix_reaches_the_drop_in(self, tmp_path):
+        helper = tmp_path / 'xx-keyring'
+        helper.write_text('#!/bin/sh\n')
+        helper.chmod(0o755)
+        _install(tmp_path, KEYRING_BIN=str(helper), PREFIX='/usr')
+        drop_in = tmp_path / 'usr/lib/systemd/user/oo7-daemon.service.d/xx-keyring.conf'
+        assert _unit(drop_in)['ExecStartPost'][0] == '-/usr/libexec/xx-keyring'
+        # keyring_client looks there.
+        assert '/usr/libexec/xx-keyring' in (
+            HYPR.parent / 'launcher' / 'src' / 'keyring_client.py').read_text()
+
+    def test_without_the_helper_no_drop_in(self, tmp_path):
+        out = _install(tmp_path)
+        assert 'xx-keyring' in out.stderr
+        assert not (tmp_path / 'usr/local/libexec/xx-keyring').exists()
+        assert not (tmp_path / 'usr/local/lib/systemd/user/oo7-daemon.service.d').exists()
+        # The activation file still ships: libsecret apps start oo7 through it.
+        assert (tmp_path / 'usr/local/share/dbus-1/services'
+                / 'org.freedesktop.secrets.service').is_file()
