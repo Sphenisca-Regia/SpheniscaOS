@@ -67,7 +67,7 @@ the user's words.
   rename after an fsync. The tests inject a crash before and after the
   rename of every write of a change, a failed change, a first PIN, a PIN
   removal and a version 1 migration, and check this each time
-  (`src/ops.rs`, `crash_everywhere_*`). A crash between the steps leaves
+  (`src/ops.rs`, `crash_anywhere_*`). A crash between the steps leaves
   both PINs in the wrap until the next unlock.
 
   Asking for the new key in the same call is deliberate: after `SetPin`
