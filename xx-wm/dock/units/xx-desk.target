@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Started by xx-dock in desk mode (an external monitor), stopped when
+# leaving it. Desk-only programs hook in with
+#   [Unit]    PartOf=xx-desk.target
+#   [Install] WantedBy=xx-desk.target
+# so they start with the dock and stop with the undock.
+[Unit]
+Description=xx-os desk mode (external monitor connected)
+Documentation=file:///usr/share/doc/xx-dock/README.md
+PartOf=graphical-session.target
+After=graphical-session.target

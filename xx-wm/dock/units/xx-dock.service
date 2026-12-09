@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=xx-os dock controller (handset, keyboard or desk mode)
+Documentation=file:///usr/share/doc/xx-dock/README.md
+PartOf=graphical-session.target
+After=graphical-session.target
+# A crash loop at startup (a broken config cannot cause one: bad values
+# fall back to defaults) stops after five tries in a minute.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/xx-dock run
+Restart=on-failure
+RestartSec=1s
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target
