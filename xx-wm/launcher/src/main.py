@@ -16,7 +16,8 @@ from gi.repository import Adw, GLib, Gio
 
 from first_boot import FirstBootWizard
 from ipc import (
-    IPCServer, parse_page_command, queue_pending_command, suppress_during_tour,
+    IPCServer, parse_page_command, parse_power_menu_command,
+    queue_pending_command, suppress_during_tour,
 )
 from notif_daemon import NotificationDaemon
 from shell_log import get_logger, log_exc, setup_logging
@@ -1006,7 +1007,8 @@ class XXWMApplication(Adw.Application):
         bare form and every settings.open:<section>)."""
         return (command in self._LOCKED_SILENCED
                 or command == 'settings.open'
-                or command.startswith('settings.open:'))
+                or command.startswith('settings.open:')
+                or parse_power_menu_command(command) is not None)
 
     def _on_ipc_command(self, command: str) -> None:
         _log.info('IPC command: %s', command)
@@ -1053,6 +1055,10 @@ class XXWMApplication(Adw.Application):
             GLib.idle_add(lambda: self._shell._show_switcher() if self._shell else None)
         elif command == 'welcome':
             GLib.idle_add(self._show_welcome_tour)
+        elif parse_power_menu_command(command) is not None:
+            output = parse_power_menu_command(command) or None
+            GLib.idle_add(lambda: self._show_ipc_power_menu(output)
+                          if self._shell else None)
         else:
             # Page-driving verbs for rigs and scripts (no gesture timing):
             # page.home/apps/settings switch the stack, settings.open
@@ -1082,6 +1088,26 @@ class XXWMApplication(Adw.Application):
         # notify signal, so recompute explicitly (a stale TOP layer
         # would bury the next externally launched app).
         self._shell._apply_layer_policy()
+
+    def _show_ipc_power_menu(self, output: str | None) -> None:
+        """power.menu[:output] IPC verb (the desk bar's power button):
+        the shell's power menu on `output` (the bar that was clicked),
+        else on the desk session's focused monitor (desk_session.py, as
+        the launcher does), else where the compositor puts a layer
+        surface with no output: the focused output on Hyprland."""
+        menu = getattr(self, '_power_menu', None)
+        if self._shell is None or menu is None:
+            return
+        monitor = None
+        if output:
+            from power_menu import monitor_by_connector
+            monitor = monitor_by_connector(output)
+        if monitor is None:
+            from desk_session import desk_of
+            desk = desk_of(self._shell)
+            if desk is not None:
+                monitor = desk.focused_monitor()
+        menu.show_menu(monitor=monitor)
 
     def _open_ipc_settings(self, section: str | None) -> None:
         """settings.open[:section] IPC verb: the settings deep-link."""

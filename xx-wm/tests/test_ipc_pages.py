@@ -68,6 +68,29 @@ class TestParsePageCommand:
             assert verb in doc, f'{verb} missing from IPCServer docstring'
 
 
+class TestParsePowerMenuCommand:
+    @pytest.mark.parametrize(('command', 'expected'), [
+        ('power.menu', ''),
+        ('power.menu:DP-1', 'DP-1'),
+        ('power.menu:HDMI-A-1', 'HDMI-A-1'),
+        ('power.menu:', ''),
+        ('power.menu:DP 1', ''),
+        ('power.menu:../x', ''),
+        ('power.menu:' + 'A' * 65, ''),
+    ])
+    def test_power_menu_parses(self, command, expected):
+        assert ipc.parse_power_menu_command(command) == expected
+
+    @pytest.mark.parametrize('command', [
+        'lock', 'power', 'power.menus', 'power.menuDP-1', 'POWER.MENU', '',
+    ])
+    def test_other_commands_are_not_power_menu(self, command):
+        assert ipc.parse_power_menu_command(command) is None
+
+    def test_server_docstring_lists_power_menu(self):
+        assert 'power.menu' in (ipc.IPCServer.__doc__ or '')
+
+
 class TestMainDispatch:
     @pytest.fixture(scope='class')
     def main_src(self):

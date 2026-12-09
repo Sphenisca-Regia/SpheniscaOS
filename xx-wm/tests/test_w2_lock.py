@@ -499,6 +499,56 @@ class TestIpcPageHome:
         assert calls == [('home', 'apps'), 'layer']
 
 
+class TestIpcPowerMenu:
+    """power.menu[:output]: the desk bar's power button opens the
+    shell's power menu, on the bar's output when it is known."""
+
+    def _app(self, monkeypatch, locked=False, monitors=None, desk=None):
+        import power_menu
+        app, calls = _app_with_shell(locked=locked)
+        monitors = monitors or {}
+        app._power_menu = types.SimpleNamespace(
+            show_menu=lambda monitor=None: calls.append(('power', monitor)))
+        monkeypatch.setattr(power_menu, 'monitor_by_connector',
+                            lambda name: monitors.get(name))
+        app._shell._desk = desk
+        return app, calls
+
+    def test_bare_verb_opens_menu_where_compositor_puts_it(self, monkeypatch):
+        app, calls = self._app(monkeypatch)
+        app._on_ipc_command('power.menu')
+        assert calls == [('power', None)]
+
+    def test_output_picks_that_monitor(self, monkeypatch):
+        app, calls = self._app(monkeypatch, monitors={'DP-1': 'mon-dp1'})
+        app._on_ipc_command('power.menu:DP-1')
+        assert calls == [('power', 'mon-dp1')]
+
+    def test_unknown_output_falls_back_to_desk_focus(self, monkeypatch):
+        desk = types.SimpleNamespace(focused_monitor=lambda: 'mon-focus')
+        app, calls = self._app(monkeypatch, desk=desk)
+        app._on_ipc_command('power.menu:HDMI-A-9')
+        assert calls == [('power', 'mon-focus')]
+
+    def test_bad_output_name_is_ignored(self, monkeypatch):
+        app, calls = self._app(monkeypatch, monitors={'x y': 'bad'})
+        app._on_ipc_command('power.menu:x y')
+        assert calls == [('power', None)]
+
+    def test_ignored_while_locked(self, monkeypatch):
+        app, calls = self._app(monkeypatch, locked=True)
+        app._on_ipc_command('power.menu')
+        app._on_ipc_command('power.menu:DP-1')
+        assert calls == []
+
+    def test_not_replayed_after_first_present(self):
+        app = object.__new__(main.XXWMApplication)
+        app._shell = None
+        app._pending_ipc = []
+        app._on_ipc_command('power.menu:DP-1')
+        assert app._pending_ipc == []
+
+
 class TestIpcReplayBeforePresent:
     def _preshell_app(self):
         app = object.__new__(main.XXWMApplication)

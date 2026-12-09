@@ -110,9 +110,16 @@ the middle, status on the right. Only modules for what the phone has:
 | `pulseaudio` | pavucontrol |
 | `bluetooth` | GNOME Settings, Bluetooth panel |
 | `battery` | — |
-| `custom/power` | `power-menu.sh`: lock, suspend, restart or power off, through logind |
+| `custom/power` | the XX-WM shell's power menu, on this bar's output; `power-menu.sh` (logind through fuzzel) when the shell does not take it |
 
-Left out on purpose: wlogout (power goes to logind), swaync (the shell owns
+The power button runs `xx-wm-ipc --wait "power.menu:$WAYBAR_OUTPUT_NAME"`. The
+shell opens its power menu on the monitor named there, else on the focused
+one. `--wait` succeeds only once the shell has read the command, and gives up
+after 1 s; when the socket is missing or nobody takes it, `power-menu.sh` asks
+logind for lock, suspend, restart or power off, so the button always does
+something.
+
+Left out on purpose: wlogout (the shell's power menu instead), swaync (the shell owns
 notifications, C3), hyprlock (the XX-WM lock, C2), mpd, bluetuith (not in ALARM)
 and the Skippy desk module.
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import socket
 from collections.abc import Callable
 from pathlib import Path
@@ -51,13 +52,32 @@ def parse_page_command(command: str) -> tuple[str, str | None] | None:
     return None
 
 
+# power.menu[:OUTPUT] opens the shell's power menu; the desk bar's power
+# button sends it with the output it was clicked on (Waybar's
+# WAYBAR_OUTPUT_NAME). Only a plain connector name is taken as OUTPUT.
+POWER_MENU_VERB = 'power.menu'
+_CONNECTOR = re.compile(r'[A-Za-z0-9._-]{1,64}')
+
+
+def parse_power_menu_command(command: str) -> str | None:
+    """For power.menu[:OUTPUT]: OUTPUT, or '' when none (or not a plain
+    connector name) is given. None when `command` is another verb."""
+    if command == POWER_MENU_VERB:
+        return ''
+    head, sep, output = command.partition(':')
+    if head != POWER_MENU_VERB or not sep:
+        return None
+    return output if _CONNECTOR.fullmatch(output) else ''
+
+
 # Verbs that arrive before the shell exists (the first-boot wizard can be
 # up for minutes) queue for the first present. Only this many are kept.
 PENDING_LIMIT = 8
 
 # Touches on whatever was on screen when they happened: replaying them
-# after the wizard would go home, open recents or the shade unasked.
-_STALE_BEFORE_PRESENT = ('gesture.', 'shade.', 'switcher.')
+# after the wizard would go home, open recents, the shade or the power
+# menu unasked.
+_STALE_BEFORE_PRESENT = ('gesture.', 'shade.', 'switcher.', 'power.')
 
 
 def queue_pending_command(pending: list[str], command: str,
@@ -100,7 +120,7 @@ class IPCServer:
       lock | shade.show | shade.hide | switcher.show | switcher.hide |
       gesture.back | gesture.home | gesture.shade | gesture.keyboard |
       gesture.switcher | welcome | page.home | page.apps | page.settings |
-      settings.open[:section]
+      settings.open[:section] | power.menu[:output]
     There is deliberately no unlock verb: the socket must never bypass the
     lock screen. Other surfaces or external scripts (e.g. wake hook) connect,
     send one line, disconnect.

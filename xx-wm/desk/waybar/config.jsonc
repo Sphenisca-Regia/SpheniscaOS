@@ -4,9 +4,15 @@
 // on the left, the clock in the middle, status on the right), with only
 // modules for what the phone has. Started by xx-desk-waybar.service.
 //
-// Not here, on purpose: wlogout (power goes to logind through power-menu.sh),
-// swaync (the shell owns notifications, C3), hyprlock (the XX-WM lock, C2),
-// mpd and the Skippy desk module.
+// Not here, on purpose: wlogout (the power button opens the XX-WM shell's
+// power menu), swaync (the shell owns notifications, C3), hyprlock (the XX-WM
+// lock, C2), mpd and the Skippy desk module.
+//
+// The power button sends `power.menu:<output>` to the shell (xx-wm-ipc
+// --wait: success only once the shell has taken it, 1 s at most). Waybar
+// sets WAYBAR_OUTPUT_NAME for the commands it starts, so the menu opens on
+// the bar that was clicked. With no shell to take it, power-menu.sh asks
+// logind through fuzzel, so the button never does nothing.
 //
 // Glyphs are Font Awesome 7 (otf-font-awesome 7.3.1 in ALARM aarch64), each
 // checked against that package's fonts: f011 power-off, f240-f244 battery
@@ -116,6 +122,6 @@
     "custom/power": {
         "format": "",
         "tooltip-format": "Lock, suspend, restart or power off",
-        "on-click": "/usr/share/xx-os/hypr/desk/waybar/power-menu.sh"
+        "on-click": "xx-wm-ipc --wait \"power.menu:$WAYBAR_OUTPUT_NAME\" || exec /usr/share/xx-os/hypr/desk/waybar/power-menu.sh"
     }
 }

@@ -238,6 +238,19 @@ window.power-menu-window {{
 """
 
 
+def monitor_by_connector(name: str):
+    """The GdkMonitor whose connector is `name` (e.g. DP-1), or None."""
+    display = Gdk.Display.get_default()
+    if display is None or not name:
+        return None
+    monitors = display.get_monitors()
+    for i in range(monitors.get_n_items()):
+        monitor = monitors.get_item(i)
+        if monitor is not None and monitor.get_connector() == name:
+            return monitor
+    return None
+
+
 class PowerMenu(LockHosted, Gtk.Window):
     """
     Full-screen scrim with a text-first action list — Lock, Suspend,
@@ -401,7 +414,10 @@ class PowerMenu(LockHosted, Gtk.Window):
             self.set_resizable(monitor is not None)
             LayerShell.set_monitor(self, monitor)
 
-    def show_menu(self) -> None:
+    def show_menu(self, monitor=None) -> None:
+        """Open the menu. `monitor` (the power.menu IPC verb: the desk
+        bar's output) wins over the dock controller's choice for this
+        open; the next open without one goes back to the dock's."""
         # A call may have started or ended since the last open.
         self._on_can_suspend(getattr(self, '_can_suspend', None))
         try:
@@ -409,6 +425,15 @@ class PowerMenu(LockHosted, Gtk.Window):
             dock_controller.sync_surface(self)
         except Exception:
             log_exc('power_menu.show_menu: dock_controller.sync_surface')
+        if monitor is not None:
+            try:
+                self.follow_dock(monitor)
+                # dock_controller compares against this, so the next
+                # sync moves the menu back to its own choice.
+                self._dock_monitor = monitor
+                self._dock_placed = True
+            except Exception:
+                log_exc('power_menu.show_menu: follow_dock')
         self.set_visible(True)
         self.present()
 

@@ -235,6 +235,74 @@ class TestIpcClient:
         assert proc.returncode != 0
 
 
+class TestIpcClientWait:
+    """--wait: success only once the shell has taken the line (it closes
+    the connection after reading it); 1 s in all, then exit 1."""
+
+    def _body(self, tmp_path):
+        body_file = tmp_path / 'ipc_body.py'
+        body_file.write_text(_client_python_body(), encoding='utf-8')
+        return body_file
+
+    def _start(self, body_file, runtime, *args):
+        import subprocess
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime))
+        return subprocess.Popen(
+            [sys.executable, '-S', '-E', str(body_file), *args],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            env=env)
+
+    def test_wait_delivers_to_live_server(self, make_server, runtime,
+                                          tmp_path):
+        handled = []
+        server = make_server(handled.append)
+        proc = self._start(self._body(tmp_path), runtime, '--wait',
+                           'power.menu:DP-1')
+        try:
+            deadline = time.monotonic() + 10
+            while proc.poll() is None and time.monotonic() < deadline:
+                server._on_incoming(server._sock.fileno(), None,
+                                    server._sock)
+                for sid in _GLIB.sources('io'):
+                    _GLIB.fire(sid)
+                time.sleep(0.005)
+            _out, err = proc.communicate(timeout=10)
+        finally:
+            proc.kill()
+        assert proc.returncode == 0, err
+        _GLIB.drain_idles()
+        assert handled == ['power.menu:DP-1']
+
+    def test_wait_fails_when_nobody_accepts(self, runtime, tmp_path):
+        """A socket that is bound and listening but never accepted on:
+        connect succeeds, so only the wait tells the caller."""
+        runtime.mkdir(parents=True)
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(str(runtime / 'xx-wm.sock'))
+        listener.listen(8)
+        try:
+            start = time.monotonic()
+            proc = self._start(self._body(tmp_path), runtime, '--wait',
+                               'power.menu')
+            _out, err = proc.communicate(timeout=10)
+            elapsed = time.monotonic() - start
+        finally:
+            listener.close()
+        assert proc.returncode == 1, err
+        assert elapsed < 5
+
+    def test_wait_fails_without_socket(self, tmp_path):
+        proc = self._start(self._body(tmp_path), tmp_path / 'none',
+                           '--wait', 'power.menu')
+        _out, err = proc.communicate(timeout=10)
+        assert proc.returncode == 1, err
+
+    def test_wait_needs_a_command(self, tmp_path):
+        proc = self._start(self._body(tmp_path), tmp_path, '--wait')
+        proc.communicate(timeout=10)
+        assert proc.returncode == 2
+
+
 class TestSecondInstance:
     def test_second_server_does_not_steal_socket(
         self, make_server, runtime, caplog,
