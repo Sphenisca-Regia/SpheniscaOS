@@ -69,6 +69,15 @@ hl.config({
     },
 })
 
+-- Lock ---------------------------------------------------------------------
+
+-- If the shell dies while the session is locked, Hyprland keeps the session
+-- locked. The restarted shell must be allowed to take the lock over, in this
+-- profile as in the handset one: a reload re-reads the option from whichever
+-- profile is active (Hyprland 0.57.2, SessionLockManager.cpp onNewSessionLock).
+-- piercing-dots sets it too; the phone does not depend on that.
+hl.config({ misc = { allow_session_lock_restore = true } })
+
 -- Binds ------------------------------------------------------------------
 
 -- Hyprland runs exec commands with /bin/sh -c. first_of builds a command that
