@@ -71,6 +71,28 @@ def _wait(predicate, timeout=20.0):
         time.sleep(0.01)
 
 
+def _prepare(current, new):
+    """prepare_change's verdict and whether it came back at once."""
+    ready = []
+    kc.prepare_change(current, new, ready.append)
+    at_once = bool(ready)
+    _wait(lambda: ready)
+    assert len(ready) == 1
+    return ready[0], at_once
+
+
+def _settings(call, *args):
+    """A settings_lock call's final verdict: the return, or on_async's."""
+    later = []
+    ok, message = call(*args, lambda *a: later.append(a))
+    if ok is not None:
+        assert later == []
+        return ok, message
+    _wait(lambda: later)
+    assert len(later) == 1
+    return later[0]
+
+
 def _note(pin):
     codes = []
     started = kc.note_unlock(pin, codes.append)
@@ -98,7 +120,7 @@ class TestSwitch:
     def test_disabled_does_nothing(self, fake, monkeypatch):
         monkeypatch.setenv('XX_WM_KEYRING', '0')
         assert kc.note_unlock(PIN) is False
-        assert kc.prepare_change(PIN, NEW) is True
+        assert _prepare(PIN, NEW) == (True, True)
         done = []
         kc.settle(PIN, NEW, True, done.append)
         assert done == [None]
@@ -108,7 +130,7 @@ class TestSwitch:
                                                   tmp_path):
         monkeypatch.setenv('XX_WM_KEYRING_HELPER', str(tmp_path / 'none'))
         monkeypatch.setattr(kc, 'HELPER_PATHS', ())
-        assert kc.prepare_change(PIN, NEW) is True
+        assert _prepare(PIN, NEW) == (True, True)
         assert kc.note_unlock(PIN) is False
 
 
@@ -174,7 +196,7 @@ class TestUnlock:
 
 class TestChange:
     def test_prepare_adds_then_settle_unlocks_the_new_pin(self, fake):
-        assert kc.prepare_change(PIN, NEW) is True
+        assert _prepare(PIN, NEW) == (True, False)
         done = []
         kc.settle(PIN, NEW, True, done.append)
         _wait(lambda: done)
@@ -185,7 +207,7 @@ class TestChange:
         assert kc._state['opened'] is True
 
     def test_failed_change_drops_the_new_pin(self, fake):
-        assert kc.prepare_change(PIN, NEW) is True
+        assert _prepare(PIN, NEW) == (True, False)
         done = []
         kc.settle(PIN, NEW, False, done.append)
         _wait(lambda: done)
@@ -194,23 +216,44 @@ class TestChange:
 
     def test_io_error_refuses_a_change_from_a_pin(self, fake):
         fake.exit('add', kc.EXIT_IO)
-        assert kc.prepare_change(PIN, NEW) is False
+        assert _prepare(PIN, NEW) == (False, False)
 
-    def test_io_error_never_refuses_the_first_pin(self, fake):
+    def test_the_first_pin_needs_no_add(self, fake):
         fake.exit('add', kc.EXIT_IO)
-        assert kc.prepare_change('', NEW) is True
+        assert _prepare('', NEW) == (True, True)
+        done = []
+        kc.settle('', NEW, True, done.append)
+        _wait(lambda: done)
+        assert fake.calls() == [{'argv': ['unlock'], 'stdin': NEW + '\n'}]
+
+    def test_a_failed_first_pin_leaves_the_keyring_alone(self, fake):
+        assert _prepare('', NEW) == (True, True)
+        done = []
+        kc.settle('', NEW, False, done.append)
+        assert done == [None]
+        assert fake.calls() == []
 
     @pytest.mark.parametrize('code', [kc.EXIT_WRONG_PIN, kc.EXIT_FOREIGN])
     def test_a_wrap_out_of_step_never_refuses(self, fake, code):
         fake.exit('add', code)
-        assert kc.prepare_change(PIN, NEW) is True
+        assert _prepare(PIN, NEW) == (True, False)
 
     def test_timeout_refuses(self, fake, monkeypatch):
         monkeypatch.setattr(kc, 'PREPARE_TIMEOUT_S', 0.5)
         fake.sleep('add', 10)
         began = time.monotonic()
-        assert kc.prepare_change(PIN, NEW) is False
+        assert _prepare(PIN, NEW) == (False, False)
         assert time.monotonic() - began < 5
+
+    def test_prepare_never_waits_on_the_helper(self, fake):
+        fake.sleep('add', 1)
+        ready = []
+        began = time.monotonic()
+        kc.prepare_change(PIN, NEW, ready.append)
+        assert time.monotonic() - began < 0.5
+        assert ready == []
+        _wait(lambda: ready)
+        assert ready == [True]
 
 
 class FakeConfig:
@@ -252,6 +295,8 @@ class TestPinChangeHook:
         results = []
         helper_client.pin_change(cfg, PIN, NEW,
                                  lambda *a: results.append(a))
+        assert results == []  # the wrap learns the new PIN first
+        _wait(lambda: results)
         assert results == [(True, 0, None)]
         assert cfg.pin == NEW
         _wait(lambda: len(fake.calls()) == 2)
@@ -264,6 +309,7 @@ class TestPinChangeHook:
         results = []
         helper_client.pin_change(cfg, PIN, NEW,
                                  lambda *a: results.append(a))
+        _wait(lambda: results)
         assert results == [(False, 0, kc.REFUSED)]
         assert cfg.pin == PIN
         assert [c['argv'] for c in fake.calls()] == [['add']]
@@ -280,6 +326,7 @@ class TestPinChangeHook:
         results = []
         helper_client.pin_change(cfg, PIN, NEW,
                                  lambda *a: results.append(a))
+        _wait(lambda: results)
         assert results == [(False, 30, None)]
         _wait(lambda: len(fake.calls()) == 2)
         assert [c['argv'] for c in fake.calls()] == [['add'], ['drop']]
@@ -289,7 +336,7 @@ class TestPinChangeHook:
         import settings_lock
         fake.exit('add', kc.EXIT_IO)
         cfg = FakeConfig(PIN)
-        ok, message = settings_lock.change_pin(cfg, PIN, NEW, NEW)
+        ok, message = _settings(settings_lock.change_pin, cfg, PIN, NEW, NEW)
         assert ok is False
         assert message == settings_lock.KEYRING_REFUSED
         assert cfg.pin == PIN
@@ -298,18 +345,37 @@ class TestPinChangeHook:
         import settings_lock
         fake.exit('add', kc.EXIT_IO)
         cfg = FakeConfig(PIN, in_helper=True)
-        replies = []
+        assert _settings(settings_lock.change_pin, cfg, PIN, NEW, NEW) == (
+            False, settings_lock.KEYRING_REFUSED)
+
+    def test_settings_local_change_answers_later(self, fake):
+        import settings_lock
+        cfg = FakeConfig(PIN)
+        later = []
         ok, _message = settings_lock.change_pin(
-            cfg, PIN, NEW, NEW, lambda *a: replies.append(a))
+            cfg, PIN, NEW, NEW, lambda *a: later.append(a))
         assert ok is None
-        assert replies == [(False, settings_lock.KEYRING_REFUSED)]
+        _wait(lambda: later)
+        assert later == [(True, 'PIN changed.')]
+        assert cfg.pin == NEW
+
+    def test_the_first_pin_answers_at_once(self, fake):
+        import helper_client
+        cfg = FakeConfig(None)
+        results = []
+        helper_client.pin_change(cfg, '', NEW, lambda *a: results.append(a))
+        assert results == [(True, 0, None)]
+        assert cfg.pin == NEW
+        _wait(lambda: len(fake.calls()) == 1)
+        assert fake.calls() == [{'argv': ['unlock'], 'stdin': NEW + '\n'}]
 
 
 class TestRemovePinHook:
     def test_local_remove_keeps_the_empty_pin(self, fake):
         import settings_lock
         cfg = FakeConfig(PIN)
-        assert settings_lock.remove_pin(cfg, PIN) == (True, 'PIN removed.')
+        assert _settings(settings_lock.remove_pin, cfg, PIN) == (
+            True, 'PIN removed.')
         assert cfg.pin is None
         _wait(lambda: len(fake.calls()) == 2)
         calls = fake.calls()
@@ -328,7 +394,7 @@ class TestRemovePinHook:
         import settings_lock
         fake.exit('add', kc.EXIT_IO)
         cfg = FakeConfig(PIN)
-        assert settings_lock.remove_pin(cfg, PIN) == (
+        assert _settings(settings_lock.remove_pin, cfg, PIN) == (
             False, settings_lock.KEYRING_REFUSED)
         assert cfg.pin == PIN
 
@@ -341,11 +407,8 @@ class TestRemovePinHook:
         monkeypatch.setattr(helper_client, 'clear_pin',
                             lambda cur, reply: reply(True, (done, 0)))
         cfg = FakeConfig(PIN, in_helper=True)
-        replies = []
-        ok, _message = settings_lock.remove_pin(
-            cfg, PIN, lambda *a: replies.append(a))
-        assert ok is None
-        assert replies and replies[0][0] is done
+        ok, _message = _settings(settings_lock.remove_pin, cfg, PIN)
+        assert ok is done
         _wait(lambda: len(fake.calls()) == 2)
         assert [c['argv'] for c in fake.calls()] == [['add'], [last]]
 

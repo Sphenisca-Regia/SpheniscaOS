@@ -63,13 +63,48 @@ def _keyring_refused():
         return None
 
 
-def _keyring_prepare(current: str, new: str) -> bool:
+def _keyring_prepare(current: str, new: str, on_ready) -> None:
+    """``on_ready(may_change)`` once the keyring wrap knows ``new`` (at
+    once when there is nothing to wrap, else from the main loop)."""
+    answered: list = []
+
+    def _once(may_change: bool) -> None:
+        if not answered:
+            answered.append(True)
+            on_ready(may_change)
+
     try:
         import keyring_client
-        return keyring_client.prepare_change(current, new)
+        keyring_client.prepare_change(current, new, _once)
     except Exception:
         log_exc('settings_lock: keyring_client.prepare_change')
-        return True
+        _once(True)
+
+
+def _now_or_later(start, pending: str, failed: str,
+                  on_async) -> tuple[bool | None, str]:
+    """Run ``start(deliver)``. A verdict delivered before ``start`` returns
+    is the return value; a later one goes to ``on_async(ok, message)``
+    and the return is ``(None, pending)``."""
+    state = {'returned': False}
+    early: list = []
+
+    def _deliver(ok: bool, message: str) -> None:
+        if not state['returned']:
+            early.append((ok, message))
+        elif on_async is not None:
+            on_async(ok, message)
+
+    try:
+        start(_deliver)
+    except Exception:
+        log_exc('settings_lock._now_or_later: start')
+        if not early:
+            early.append((False, failed))
+    state['returned'] = True
+    if early:
+        return early[0]
+    return None, pending
 
 
 def _keyring_settle(current: str, new: str, done: bool) -> None:
@@ -123,8 +158,9 @@ def change_pin(config, current: str, new: str, confirm: str,
     the lockout like the lock screen does; success clears it. When the
     root helper holds the PIN the check is async: the return is
     ``(None, message)`` and ``on_async(ok, message)`` fires later (no
-    ``on_async`` → refused). Never logs — PIN digits must not reach any
-    log.
+    ``on_async`` → refused). A local hash is checked here; storing it is
+    async too while the login keyring learns the new PIN. Never logs —
+    PIN digits must not reach any log.
     """
     if getattr(config, 'pin_in_helper', False):
         error = validate_new_pin(current, new, confirm)
@@ -153,25 +189,27 @@ def change_pin(config, current: str, new: str, confirm: str,
     error = validate_new_pin(current, new, confirm)
     if error is not None:
         return False, error
-    stored: list = []
-    try:
+
+    def _start(deliver) -> None:
+        def _stored(done: bool, _retry: int, error) -> None:
+            if not done:
+                deliver(False, KEYRING_REFUSED
+                        if error is not None and error == _keyring_refused()
+                        else 'Could not save the new PIN.')
+                return
+            try:
+                config.clear_lockout_state()
+            except Exception:
+                log_exc('settings_lock.change_pin: config.clear_lockout_state')
+            deliver(True, 'PIN changed.')
+
         import helper_client
-        # Local hash path: config first (sync), then moved into the helper.
-        helper_client.pin_change(
-            config, current, new,
-            lambda done, _retry, err: stored.append((done, err)))
-    except Exception:
-        stored = [(False, 'error')]
-    if (stored and not stored[0][0] and stored[0][1] is not None
-            and stored[0][1] == _keyring_refused()):
-        return False, KEYRING_REFUSED
-    if not stored or not stored[0][0]:
-        return False, 'Could not save the new PIN.'
-    try:
-        config.clear_lockout_state()
-    except Exception:
-        log_exc('settings_lock.change_pin: config.clear_lockout_state')
-    return True, 'PIN changed.'
+        # Local hash path: the keyring wrap learns the new PIN (async when
+        # there is a current one), then config, then moved into the helper.
+        helper_client.pin_change(config, current, new, _stored)
+
+    return _now_or_later(_start, 'Saving the new PIN…',
+                         'Could not save the new PIN.', on_async)
 
 
 def _helper_verdict(retry_after: int, error) -> str:
@@ -291,33 +329,43 @@ def remove_pin(config, current: str,
     if getattr(config, 'pin_in_helper', False):
         if on_async is None:
             return False, 'Could not verify the current PIN.'
-        if not _keyring_prepare(current, ''):
-            return False, KEYRING_REFUSED
 
-        def _reply(ok: bool, result) -> None:
-            try:
-                done, retry = result if ok else (False, 0)
-            except (TypeError, ValueError):
-                ok, done, retry = False, False, 0
-            _keyring_settle(current, '', bool(done))
-            if done:
+        def _start(deliver) -> None:
+            # ClearPin's verdict always comes through on_async, like
+            # SetPin's; only a refusal before it is sent can return.
+            def _reply(ok: bool, result) -> None:
                 try:
-                    config.clear_pin()
-                    config.clear_lockout_state()
-                except Exception:
-                    log_exc('settings_lock._reply: config.clear_pin')
-                on_async(True, 'PIN removed.')
-                return
-            on_async(False, _helper_verdict(
-                int(retry or 0), None if ok else 'unavailable'))
+                    done, retry = result if ok else (False, 0)
+                except (TypeError, ValueError):
+                    ok, done, retry = False, False, 0
+                _keyring_settle(current, '', bool(done))
+                if done:
+                    try:
+                        config.clear_pin()
+                        config.clear_lockout_state()
+                    except Exception:
+                        log_exc('settings_lock._reply: config.clear_pin')
+                    on_async(True, 'PIN removed.')
+                    return
+                on_async(False, _helper_verdict(
+                    int(retry or 0), None if ok else 'unavailable'))
 
-        try:
-            import helper_client
-            helper_client.clear_pin(current, _reply)
-        except Exception:
-            _keyring_settle(current, '', False)
-            return False, 'Could not verify the current PIN.'
-        return None, 'Checking current PIN…'
+            def _ready(may_change: bool) -> None:
+                if not may_change:
+                    deliver(False, KEYRING_REFUSED)
+                    return
+                try:
+                    import helper_client
+                    helper_client.clear_pin(current, _reply)
+                except Exception:
+                    log_exc('settings_lock.remove_pin: helper_client.clear_pin')
+                    _keyring_settle(current, '', False)
+                    deliver(False, 'Could not verify the current PIN.')
+
+            _keyring_prepare(current, '', _ready)
+
+        return _now_or_later(_start, 'Checking current PIN…',
+                             'Could not verify the current PIN.', on_async)
     if getattr(config, 'pin_hash', None) is None:
         return False, 'No PIN is set.'
     verdict: list = []
@@ -326,15 +374,26 @@ def remove_pin(config, current: str,
     if not verdict or not verdict[0][0]:
         return False, (verdict[0][1] if verdict
                        else 'Could not verify the current PIN.')
-    if not _keyring_prepare(current, ''):
-        return False, KEYRING_REFUSED
-    try:
-        config.clear_pin()
-    except Exception:
-        _keyring_settle(current, '', False)
-        return False, 'Could not remove the PIN.'
-    _keyring_settle(current, '', True)
-    return True, 'PIN removed.'
+
+    def _start(deliver) -> None:
+        def _ready(may_change: bool) -> None:
+            if not may_change:
+                deliver(False, KEYRING_REFUSED)
+                return
+            try:
+                config.clear_pin()
+            except Exception:
+                log_exc('settings_lock.remove_pin: config.clear_pin')
+                _keyring_settle(current, '', False)
+                deliver(False, 'Could not remove the PIN.')
+                return
+            _keyring_settle(current, '', True)
+            deliver(True, 'PIN removed.')
+
+        _keyring_prepare(current, '', _ready)
+
+    return _now_or_later(_start, 'Removing the PIN…',
+                         'Could not remove the PIN.', on_async)
 
 
 def change_device_password() -> tuple[bool, str]:

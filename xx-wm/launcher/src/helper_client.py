@@ -759,21 +759,35 @@ def pin_change(config, current: str, new: str,
     The login keyring's wrap brackets the change (keyring_client): the
     new PIN is added to it first, and the change is refused with
     ``keyring_client.REFUSED`` when that fails while a PIN is set; the
-    outcome then prunes the old PIN or drops the new one.
+    outcome then prunes the old PIN or drops the new one. With the keyring
+    in play the result is therefore async even for a local hash; without
+    it (or from no PIN) nothing changes.
     """
     import keyring_client
-    if not keyring_client.prepare_change(current, new):
-        on_result(False, 0, keyring_client.REFUSED)
-        return
+
+    answered = []
 
     def _settled(done: bool, retry: int, error) -> None:
+        answered.append(True)
         try:
             keyring_client.settle(current, new, bool(done))
         except Exception as exc:
             _log.warning('keyring not settled: %s', exc)
         on_result(done, retry, error)
 
-    _store_pin(config, current, new, _settled)
+    def _ready(may_change: bool) -> None:
+        if not may_change:
+            on_result(False, 0, keyring_client.REFUSED)
+            return
+        try:
+            _store_pin(config, current, new, _settled)
+        except Exception as exc:
+            # Possibly from a main-loop callback: always answer once.
+            _log.warning('PIN not stored: %s', exc)
+            if not answered:
+                _settled(False, 0, 'Could not save the new PIN.')
+
+    keyring_client.prepare_change(current, new, _ready)
 
 
 def _store_pin(config, current: str, new: str,

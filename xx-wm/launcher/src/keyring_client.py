@@ -5,8 +5,8 @@ The first PIN unlock after boot hands the PIN to ``xx-keyring unlock``,
 which opens the oo7 login keyring; a phone with no PIN does the same with
 an empty PIN. A PIN change brackets the root helper's SetPin:
 
-1. ``prepare_change(current, new)``: ``xx-keyring add`` makes the new PIN
-   open the keyring's wrap as well (synchronous, bounded);
+1. ``prepare_change(current, new, on_ready)``: ``xx-keyring add`` makes the
+   new PIN open the keyring's wrap as well (async, bounded);
 2. the PIN changes (or not);
 3. ``settle(current, new, done)``: ``unlock`` with the new PIN prunes the
    old one, or ``drop`` takes the new one back out.
@@ -14,13 +14,14 @@ an empty PIN. A PIN change brackets the root helper's SetPin:
 So whichever PIN the phone ends up with opens the keyring, even if the
 shell dies between the steps. PINs reach the helper on stdin only: never in
 argv, never in a log. Off outside the real session (XX_WM_SESSION=1, like
-helper_client.pin_helper_enabled); XX_WM_KEYRING=0/1 overrides.
+helper_client.pin_helper_enabled); XX_WM_KEYRING=0/1 overrides. Nothing
+here blocks the main loop: the helper runs as a Gio.Subprocess, and when
+there is nothing to run the callbacks fire at once.
 """
 from __future__ import annotations
 
 import logging
 import os
-import subprocess
 from typing import Callable
 
 _log = logging.getLogger('keyring_client')
@@ -81,25 +82,13 @@ def _stdin(*values: str) -> str:
     return ''.join('%s\n' % v for v in values)
 
 
-def _run_sync(argv: list[str], text: str, timeout: float) -> int | None:
-    """Exit code, or None when it could not run or timed out."""
-    try:
-        done = subprocess.run(argv, input=text, text=True, timeout=timeout,
-                              stdout=subprocess.DEVNULL,
-                              stderr=subprocess.PIPE, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if done.returncode not in (EXIT_OK, EXIT_WRONG_PIN, EXIT_FOREIGN):
-        _log.warning('xx-keyring %s: exit %s: %s', argv[1], done.returncode,
-                     (done.stderr or '').strip()[:300])
-    return done.returncode
-
-
 def _run_async(argv: list[str], text: str,
-               on_exit: Callable[[int | None], None]) -> None:
-    """Run without blocking the main loop; ``on_exit(code or None)``."""
+               on_exit: Callable[[int | None], None],
+               timeout_s: float | None = None) -> None:
+    """Run without blocking the main loop; ``on_exit(code)`` once, with
+    None when it could not run, was killed or ran past ``timeout_s``."""
     try:
-        from gi.repository import Gio
+        from gi.repository import Gio, GLib
         proc = Gio.Subprocess.new(
             argv, Gio.SubprocessFlags.STDIN_PIPE
             | Gio.SubprocessFlags.STDOUT_SILENCE
@@ -108,8 +97,22 @@ def _run_async(argv: list[str], text: str,
         _log.warning('xx-keyring %s did not start: %s', argv[1], exc)
         on_exit(None)
         return
+    timer = {'id': 0}
+
+    def _expired() -> bool:
+        timer['id'] = 0
+        _log.warning('xx-keyring %s: no answer in %ss; stopped',
+                     argv[1], timeout_s)
+        proc.force_exit()
+        return False
+
+    if timeout_s is not None:
+        timer['id'] = GLib.timeout_add(int(timeout_s * 1000), _expired)
 
     def _done(source, result) -> None:
+        if timer['id']:
+            GLib.source_remove(timer['id'])
+            timer['id'] = 0
         stderr = ''
         try:
             _ok, _out, stderr = source.communicate_utf8_finish(result)
@@ -187,31 +190,38 @@ def note_unlock(pin: str, on_done: Callable[[int | None], None] | None = None
     return True
 
 
-def prepare_change(current: str, new: str) -> bool:
-    """Before the PIN changes from ``current`` to ``new``: may it?
+def prepare_change(current: str, new: str,
+                   on_ready: Callable[[bool], None]) -> None:
+    """Before the PIN changes from ``current`` to ``new``:
+    ``on_ready(may_change)``, at once when there is nothing to run.
 
     Refuses only when there is a PIN today and the helper could not record
     the new one (an I/O error, a timeout, a crash): changing the PIN then
     would leave the keyring under a PIN the phone no longer takes. A wrong
     ``current`` (the wrap is out of step) or a keyring the wrap did not
-    make cannot get worse, so they let the change go ahead; from no PIN, the
-    next PIN unlock heals the wrap by itself."""
+    make cannot get worse, so they let the change go ahead. From no PIN
+    there is nothing to add: ``settle``'s unlock with the new PIN re-wraps
+    the no-PIN entry (or makes the wrap) by itself."""
     helper = _helper()
-    if helper is None:
-        return True
-    code = _run_sync([helper, 'add'], _stdin(current, new), PREPARE_TIMEOUT_S)
-    if code in (EXIT_OK, EXIT_WRONG_PIN, EXIT_FOREIGN) or not current:
-        return True
-    return False
+    if helper is None or not current:
+        on_ready(True)
+        return
+
+    def _exit(code: int | None) -> None:
+        on_ready(code in (EXIT_OK, EXIT_WRONG_PIN, EXIT_FOREIGN))
+
+    _run_async([helper, 'add'], _stdin(current, new), _exit,
+               timeout_s=PREPARE_TIMEOUT_S)
 
 
 def settle(current: str, new: str, done: bool,
            on_done: Callable[[int | None], None] | None = None) -> None:
     """After the PIN change: keep ``new`` and prune ``current`` (done), or
-    take ``new`` back out (not done). Async."""
+    take ``new`` back out (not done; nothing was added from no PIN).
+    Async."""
     finish = on_done or (lambda _code: None)
     helper = _helper()
-    if helper is None:
+    if helper is None or (not done and not current):
         finish(None)
         return
     if done:
