@@ -53,7 +53,7 @@ _dest=/usr/share/xx-os/hypr/desk
 
 # piercing-dots scripts that install packages or update the system. XX-OS
 # updates itself, so they are not shipped; the settings menu skips items
-# whose script is missing, and piercing-dots hides them on ID=xx-os anyway.
+# whose script is missing, and piercing-dots hides them on ID=sphenisca anyway.
 _excluded=(
     PiercingXX-Settings-Menu/update-system.sh
     PiercingXX-Settings-Menu/terminal-software-manager.sh

@@ -19,7 +19,7 @@ package.path = here .. "/piercing-dots/?.lua;" .. here .. "/piercing-dots/?/init
 
 -- The phone loads no machine parts from piercing-dots (no LG monitors, no
 -- DSI-1 rotation, no workstation apps), whatever /etc/os-release says.
-require("hyprland/host").use("xx-os")
+require("hyprland/host").use("sphenisca")
 
 -- piercing-dots' hyprland.lua, minus execs: its hyprland.start handler only
 -- runs when the compositor starts, never on the reload that docks, and the

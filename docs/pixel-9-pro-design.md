@@ -290,7 +290,7 @@ week like everything else.
 - it installs packages, which cannot work on an image-based verified root.
 
 The settings menu (Super+S) and `lib/common.sh` need one change in piercing-dots: if
-`/etc/os-release` says `ID=xx-os`, the package-install and update items are hidden,
+`/etc/os-release` says `ID=sphenisca` (SpheniscaOS), the package-install and update items are hidden,
 or hand off to the OS updater. (Done on the C5 branch: the items are hidden and
 `pkg_install` refuses. The package also leaves those five menu scripts out.)
 
@@ -307,7 +307,7 @@ beyond the phone's own.
   and moves to a main commit once C5 is merged.
 
 With C5, the monitor, DSI, goodix, workspace-pin and workstation-app lines never load
-on xx-os. The overlay keeps only what is the phone's own:
+on SpheniscaOS. The overlay keeps only what is the phone's own:
 - the generic monitor rule and the device hook;
 - blur and inactive opacity off;
 - logind power binds;

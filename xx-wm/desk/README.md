@@ -48,7 +48,7 @@ have put there.
 - The XX-WM lock shows on a logind `lock-session` request (C2). The shell owns
   `org.freedesktop.Notifications` (C3); `notify-send` reaches it.
 - `/etc/os-release` need not say anything: the profile pins piercing-dots' host profile
-  to `xx-os` itself.
+  to `sphenisca` itself (the SpheniscaOS os-release ID).
 
 ## What the profile guarantees
 

@@ -3,8 +3,8 @@
 -- Phone overlay for the piercing-dots desk profile, loaded by init.lua after
 -- the piercing-dots files. Only what has to differ on the phone lives here:
 -- the machine lines (LG monitors, DSI-1, goodix, workspace pins, workstation
--- apps) never load on xx-os, because piercing-dots' host profile keeps them to
--- the workstations (C5).
+-- apps) never load on SpheniscaOS, because piercing-dots' host profile keeps
+-- them to the workstations (C5).
 
 local DESK = "/usr/share/xx-os/hypr/desk"
 local DEVICE_FILE = "/usr/share/xx-os/hypr/device.lua"
