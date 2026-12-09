@@ -238,7 +238,7 @@ The owner moved the compositor from river to Hyprland on 2026-12-08 (design doc
 | Change | Set | ALARM | Version 2026-12-09 | Debian | Why |
 |---|---|---|---|---|---|
 | added | image | hyprland | 0.57.2-3 (built 2026-12-06) | 0.55.2 in trixie-backports | the compositor. **Stands in for our rebuild** of Omamobile's patched build (below) |
-| added | image | xdg-desktop-portal-hyprland | 1.5.0-3 | 1.4.1 in trixie-backports | screenshot and screencast portal on Hyprland. Depends on `qt6-base` |
+| added | image | xdg-desktop-portal-hyprland | 1.5.0-3 | 1.4.1 in trixie-backports | screenshot and screencast portal on Hyprland. **Kept (owner, 2026-12-09)** for its window picker: it adds 12 packages and about 94 MiB installed (`qt6-base` 73 MiB, `qt6-translations` 16 MiB; ALARM aarch64 databases, 2026-12-09). The wlr portal is 0.4 MiB but shares only whole outputs, with no window picker. `xx-wm-portals.conf` keeps `wlr` second for phoc |
 | added | build | cmake | 4.5.1-1 | cmake | builds Hyprland |
 | added | build | glaze | 9.1.0-1 | source in trixie-backports | builds Hyprland |
 | added | build | hyprland-protocols | 0.8.0-1 | trixie-backports | builds Hyprland |
