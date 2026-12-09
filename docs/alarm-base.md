@@ -278,10 +278,22 @@ lock, 37 packages are added (about 92 MiB; `hyprland` itself is 48 MiB and `qt6-
 
 **The lock is not regenerated in this change.** A new lock comes only from
 `snapshot.sh` on valkyrie (the repository's DEV key is there), and is promoted only
-under the section 6 policy: `hyprland` 0.57.2-3 was built on 2026-12-06, so its
-7-day hold ends 2026-12-13 at the earliest, and the test-pixel gate needs a phone.
+under the section 6 policy. Hyprland is on the high-risk list (section 6, item 2).
+`hyprland` 0.57.2-3 was built on 2026-12-06, and 0.57.2 is already past 0.57's first
+point release. This lane counts its arrival in the image as a major change (there is
+no previous version to hold back to), so the wait is 14 days: 2026-12-20 at the
+earliest, even counted from the build date. The test-pixel gate also needs a phone. If
+the gate fails, the snapshot is not promoted, and phones stay on snapshot 2026-12-05
+(river).
+
 `make-rootfs.sh` reads the snapshot's own copy of `packages.tsv`, so images built
 from snapshot 2026-12-05 are unchanged (river) until a new snapshot is taken.
+
+**`make-rootfs.sh` stays on the river session for now.** It is switched to the
+Hyprland session only after the first boot on the device (section 4, "Session").
+Until then, an image built from a snapshot without river would have greetd start a
+session it cannot run, so for that first boot the Hyprland session and its greetd
+command are installed by hand.
 
 ### 2.2 Name differences and gaps
 
@@ -471,7 +483,10 @@ The configuration follows the Debian plan in `pixel-9-bringup.md`:
   `initial_session` starts XX-WM, and `agreety` takes over after logout. (To do with
   the first Hyprland snapshot: install the Hyprland session and
   `/usr/share/xx-os/hypr/` instead; `make-rootfs.sh` still installs the river
-  session, which only snapshot 2026-12-05 can run.)
+  session, which only snapshot 2026-12-05 can run.) **Not switched yet, on purpose
+  (2026-12-09):** the switch waits for the first boot of the Hyprland session on the
+  device. For that first boot, an image from a newer snapshot gets the Hyprland
+  session (`xx-wm/hypr/install.sh`) and its greetd command by hand.
 - **Services.** Enabled: NetworkManager, bluetooth and timesyncd. sshd is installed,
   not enabled.
 - **pacman on the phone.** It points at our signed repository only, through a
@@ -567,9 +582,20 @@ Promotion policy (owner, 2026-12-05). A snapshot is promoted only when all four 
 
 1. **Default hold: 7 days** from the snapshot date, for every package.
 2. **Longer hold for high-risk packages.** For a major version change of glibc, Mesa,
-   systemd, linux-firmware, wlroots, river or PipeWire, the snapshot waits for that
-   package's first point release (`x.y.1`) or 14 days, whichever is later. Until then,
-   promote the snapshot with that package held at its previous version.
+   systemd, linux-firmware, wlroots, river, Hyprland or PipeWire, the snapshot waits for
+   that package's first point release (`x.y.1`) or 14 days, whichever is later. Until
+   then, promote the snapshot with that package held at its previous version.
+   - **Hyprland** (added 2026-12-09, as the compositor that replaces river; river stays
+     on the list while it is frozen). Hyprland is versioned `0.x`, so a change of the
+     second number (0.57 to 0.58) counts as a major change, and its first point release
+     is then 0.58.1.
+   - **Hyprland's libraries count with it.** A soname change of aquamarine, hyprutils,
+     hyprgraphics, hyprlang, hyprcursor, hyprwire or hyprtoolkit is held as a Hyprland
+     change, because Hyprland, and later our rebuild, must be rebuilt against it. Such a
+     bump broke Omamobile's build once (section 2.1.1).
+   - **Our rebuild** (once it exists) is held the same way when it moves to a new
+     upstream base, and it passes the gate (3) before it is promoted, like the river
+     build did.
 3. **Gate on test-pixel.** The held snapshot boots on the test phone and passes the
    reliability checklist: boot, calls and SMS, sleep and wake, graphics and the shell,
    charging, and battery drain against the last baseline. Any failure blocks promotion,

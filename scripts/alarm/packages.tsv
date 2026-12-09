@@ -28,6 +28,9 @@ image	mesa-utils	mesa-utils	eglinfo/glxinfo for bring-up
 image	vulkan-tools	vulkan-tools	vulkaninfo for bring-up
 image	libdrm	libdrm2 libdrm-tests	modetest
 # --- Compositor and session --------------------------------------------------------
+# hyprland is high-risk (docs/alarm-base.md 6, item 2): a new 0.x (0.57 to 0.58), or a soname
+# change of its libraries (aquamarine, hyprutils, hyprgraphics, hyprlang, hyprcursor,
+# hyprwire, hyprtoolkit), waits for x.y.1 or 14 days, then the test-pixel gate.
 image	hyprland	hyprland (trixie-backports)	compositor (design 4.1); ALARM's build stands in for OUR REBUILD of Omamobile's patched build (DPMS retry, lock surface follows a turn) until that is in our repository
 image	greetd	greetd	login manager; [initial_session] starts XX-WM
 image	wl-clipboard	wl-clipboard	clipboard tools used by XX-WM

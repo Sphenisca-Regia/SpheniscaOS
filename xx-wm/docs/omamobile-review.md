@@ -17,7 +17,8 @@ The rules this review keeps:
 - XX-WM's own lock screen;
 - xx-keyboard, with squeekboard as the fallback;
 - lisgd for the system gestures;
-- both the phoc and the river (xxwm) back ends.
+- both the phoc and the river (xxwm) back ends (as written; Hyprland has
+  since replaced river, see "Not adopted" at the end).
 
 ## Summary
 
@@ -395,5 +396,10 @@ and the About section already cover it, and more. Nothing to adopt.
 - **Icon-based tiles, artwork and branding:** not adopted (conflicts with
   design.md §Design language: text first, no images). The shade took the
   layout rules only.
-- **Hyprland itself:** not adopted (conflicts with design.md §Docked
-  (river): XX-WM runs on phoc and river with xxwm).
+- **Hyprland itself:** adopted since this review. The owner moved the
+  compositor from river to Hyprland on 2026-12-08
+  (`docs/pixel-9-pro-design.md` §0 and §4.1). XX-WM talks to it through
+  `xx-wm/hypr-ipc` and loads its own handset and desk profiles
+  (`xx-wm/hypr/`). river is frozen and is retired once Hyprland passes M1;
+  phoc stays for the FLX1s and the Librem 5. The review's other rules hold.
+  Omamobile's Hyprland patches stay ideas only.

@@ -219,6 +219,8 @@ printf '%%wheel ALL=(ALL:ALL) ALL\n' >"$ROOT/etc/sudoers.d/10-sphenisca-wheel"
 chmod 440 "$ROOT/etc/sudoers.d/10-sphenisca-wheel"
 
 # The XX-WM river session, as xx-wm/wm/river/install-session.sh installs it.
+# Not switched to the Hyprland session yet, on purpose: that waits for the
+# first boot of the Hyprland session on the device (docs/alarm-base.md 2.1.1).
 sess=/xxos/xx-wm/wm/river/session
 install -Dm755 "$sess/xx-wm-river-session" "$ROOT/usr/local/libexec/xx-wm-river-session"
 install -Dm755 "$sess/xx-wm-river-init" "$ROOT/usr/local/libexec/xx-wm-river-init"
