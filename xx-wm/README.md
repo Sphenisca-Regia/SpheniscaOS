@@ -21,14 +21,14 @@ construction.
 Python + GTK4/libadwaita. phoc on the FLX1s and Librem 5; river with the xxwm window manager (`wm/`) on the Pixel 9 Pro.
 Config is plain text under `~/.config/xx-wm/`. Nothing phones home.
 
-It is not a distro. It installs onto postmarketOS, PureOS, FuriOS. It is not
-GNOME with a theme.
+The shell is not a distro and not GNOME with a theme. Today it installs onto phoc-based systems
+(postmarketOS, Mobian, FuriOS, PureOS); the target is the Pixel 9 Pro on Debian with river.
 
-| Device | OS |
-|---|---|
-| Fairphone 5 | postmarketOS |
-| Librem 5 | PureOS |
-| Furi Phone FLX1 | FuriOS |
+| Device | OS | Session |
+|---|---|---|
+| Furi Phone FLX1s | FuriOS | phoc |
+| Librem 5 | PureOS | phoc |
+| Pixel 9 Pro (target) | Debian | river + xxwm |
 
 Read `design.md`, then `todo.md`, then `launcher/README.md`.
 
