@@ -8,8 +8,8 @@ services launch without a display. Covered here:
 
 * xx-wm-session.target pulls graphical-session.target in (BindsTo).
 * xx-wm-portals.conf matches the lowercased XDG_CURRENT_DESKTOP and
-  prefers gtk, with wlr for screenshot/screencast (phoc speaks
-  wlr-screencopy).
+  prefers gtk, with hyprland then wlr for screenshot/screencast (the
+  Hyprland portal on Hyprland; phoc speaks wlr-screencopy).
 * the in-session wrapper (xx-wm.in, which runs inside phoc where
   WAYLAND_DISPLAY is known) imports the display into the user manager
   and starts/stops the target; OpenRC hosts skip all of it.
@@ -79,10 +79,10 @@ class TestPortalsConf:
         assert '[preferred]' in text
         assert 'default=gtk;' in text
 
-    def test_screenshot_and_screencast_use_wlr(self):
+    def test_screenshot_and_screencast_use_hyprland_then_wlr(self):
         text = PORTALS_CONF.read_text(encoding='utf-8')
-        assert 'org.freedesktop.impl.portal.Screenshot=wlr;' in text
-        assert 'org.freedesktop.impl.portal.ScreenCast=wlr;' in text
+        assert 'org.freedesktop.impl.portal.Screenshot=hyprland;wlr;' in text
+        assert 'org.freedesktop.impl.portal.ScreenCast=hyprland;wlr;' in text
 
     def test_meson_installs_conf_to_portal_dir(self):
         text = MESON_BUILD.read_text(encoding='utf-8')
