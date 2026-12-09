@@ -10,7 +10,51 @@ choice made here). The research notes behind it are kept outside this repository
 
 ---
 
-## 0. Decision record (2026-11-12)
+## 0. Decision record
+
+### Revision 2026-12-08: Hyprland, with piercing-dots as the docked desktop
+
+Owner, 2026-12-08: switch the compositor to Hyprland ("switch it over"), then "pull
+my piercing-dots in and use that for our convergence theme and interface when a
+monitor/keyboard is plugged in". On 2026-11-12 the owner had ruled Hyprland out.
+It was reopened because the port now stands on Omamobile, and Omamobile is
+Omarchy (Hyprland) on Arch Linux ARM.
+
+**Decided (replaces items 2, 3, 4 and 7 of the 2026-11-12 record below):**
+
+1. **Compositor: Hyprland.** We build from Omamobile's recipe
+   (`packages/hyprland`: Hyprland 0.57 with Omarchy's patches plus three phone
+   fixes: a refused screen-off is retried, the last frame is held across a
+   rotation, the lock surface follows a rotation; *sourced*). We rebuild it in our
+   own signed repository, under the same one-week hold as everything else. Fixes go
+   back to Omamobile's recipe and to Hyprland, not into a long-lived fork of our own.
+2. **The docked desktop is piercing-dots.** It is the owner's own Hyprland desktop
+   (`PiercingXX/piercing-dots`, MIT, the owner's): dwindle layout, keybinds, rules,
+   animations, borders, waybar, launcher, lock look, cursor, fonts and Colemak.
+   piercing-dots stays the source of truth. The OS carries only a small overlay for
+   phone-specific changes (section 4.3).
+3. **One Hyprland session with two profiles,** handset and desk. A Rust daemon,
+   `xx-dock`, switches between them when a monitor or keyboard comes or goes. It
+   talks to Hyprland over its IPC sockets. **No C++ Hyprland plugins:** the plugin
+   interface is not stable between releases.
+4. **Contingency: sway,** driven by the same `xx-dock` through a second adapter.
+   piercing-dots already carries a sway config.
+5. **Own compositor on Smithay: still deferred.** The triggers are now Hyprland's:
+   it breaks the phone faster than Omamobile and we can repair it, or it refuses
+   behaviour the handset needs.
+6. **Base: Arch Linux ARM** (owner, 2026-12-05), its own distribution with an
+   image-based verified root (see `verified-boot-plan.md`). Target: Pixel 9 Pro
+   (`caiman`).
+7. **Retired once Hyprland passes M1:** river, our patched river build
+   (`xx-wm/wm/river`), the river window-manager client (`xx-wm/wm`, about 3,100
+   lines of Rust) and the Zig toolchain. Nothing is deleted before M1 passes. The
+   dwindle code has no successor because Hyprland tiles natively. The handset policy
+   becomes Hyprland window rules. The dock logic moves into `xx-dock`.
+
+Decisions 1, 5 and 6 below still stand. Decision 1's "layer we own" is now
+`xx-dock`, the handset rules and the XX-WM shell, not a river client.
+
+### Original record (2026-11-12)
 
 The owner delegated the engineering decision: "I design, you engineer." Owner's
 constraints: stand on others' work where possible; the best phone experience and true
@@ -21,11 +65,13 @@ convergence; a device that is actually usable; a wrong decision now is expensive
 1. **Our investment goes into the layer we own.** A window-management core written in
    Rust: handset policy, dwindle tiling, keybinds, dock behaviour. It is written
    against a narrow interface so the compositor underneath can be replaced.
-2. **Compositor now: river, unmodified, from upstream.** Its stable window-manager
-   protocol is that interface. No fork.
-3. **Contingency: sway.** If river fails the prototype checklist (touch is the open
-   question), the same Rust core drives sway through a second adapter.
-4. **Own compositor: deferred, with triggers.** Built on Smithay from the pieces in
+2. ~~**Compositor now: river, unmodified, from upstream.**~~ *Superseded 2026-12-08
+   by Hyprland.* Its stable window-manager protocol is that interface. No fork.
+3. ~~**Contingency: sway.**~~ *Superseded 2026-12-08: sway is still the
+   contingency, now behind Hyprland.* If river fails the prototype checklist (touch is
+   the open question), the same Rust core drives sway through a second adapter.
+4. **Own compositor: deferred, with triggers.** *Triggers restated 2026-12-08.*
+   Built on Smithay from the pieces in
    the table in section 4, with ideas from Jay, speaking river's protocol so the Rust
    core runs on it unchanged. Triggers: river's touch handling falls short and
    upstream won't take fixes; the handset needs compositor-side behaviour river will
@@ -42,7 +88,8 @@ convergence; a device that is actually usable; a wrong decision now is expensive
 6. **Graphics on the Pixel: the kernel's display driver as normal Linux graphics**,
    software-rendered first, accelerated second. The Android-display fallback is not
    pursued for the docked desktop.
-7. **Base: Debian.** Target: Pixel 9 Pro only.
+7. ~~**Base: Debian.**~~ *Superseded 2026-12-05 by Arch Linux ARM.* Target: Pixel 9
+   Pro only.
 
 **Why this is the low-regret choice:** the two things that are expensive to change
 later are the user-facing behaviour and the hardware port. Neither depends on which
@@ -75,91 +122,224 @@ them early:
 **Handset.** XX-WM as it is today: text home, search drawer, shade, lock, calls, the
 first-party apps. One app at a time, gestures, on-screen keyboard.
 
-**Docked** (owner's spec): the monitor shows a top bar and nothing else. Windows tile.
-Tapping Super opens a launcher; everything else is the piercing-dots keybinds
-(Super+HJKL focus, +Shift move, +Alt resize, Super+1..0 workspaces, Super+Q close,
-Super+F float). The phone screen goes black and is the trackpad, with a setting to
-change that. The keyboard is Bluetooth or on the dock.
+**Docked** (owner's spec, 2026-11-12; the interface was named on 2026-12-08): the
+monitor shows the owner's piercing-dots desktop as it runs on their workstations:
+- dwindle tiling with 8/10 px gaps, 10 px rounding, the white-black gradient
+  border and dimmed inactive windows;
+- the transparent waybar with workspaces, window title, clock and the right-hand
+  modules;
+- the overshoot animations, the Black-Minimalistic cursor and Colemak with
+  Caps as Backspace.
+
+Tapping Super opens the launcher. Everything else is the piercing-dots binds:
+- Super+HJKL and the arrows focus; +Shift moves, +Alt resizes.
+- Super+1..0 switch workspaces, +Shift moves the window and follows it, +Alt sends
+  it without following.
+- Super+Q closes, Super+F floats, Super+Shift+F goes fullscreen, Super+X toggles
+  the split.
+- Super+W opens the terminal, Super+S the settings menu, Super+/ the keybind sheet,
+  Super+\` locks.
+
+The phone screen goes black and becomes the trackpad, with a setting to change that.
+The keyboard is Bluetooth or on the dock.
+
+**Keyboard, no monitor** (C1, accepted 2026-12-09): the handset with the
+piercing-dots binds added on top.
 
 **One session.** Apps opened on the handset are still running when the monitor is
-plugged in, and the other way round. Docking does not start a second desktop.
+plugged in, and the other way round. Docking does not start a second desktop: it is
+the same Hyprland instance with a different profile loaded.
 
 ## 3. Architecture
 
 ```
   first-party apps (GTK4)        Android apps (container, later)
   ───────────────────────────────────────────────────────────────
-  XX-WM shell      handset UI · top bar · launcher · lock · trackpad
-  XX-WM window manager   handset policy + tiling policy  (new)
+  handset profile  XX-WM shell · handset window rules · lock · xx-keyboard
+  desk profile     piercing-dots: Hyprland config · waybar · launcher
+  xx-dock (Rust)   mode switch · trackpad surface · workspace moves
   ───────────────────────────────────────────────────────────────
-  compositor       river  (fallback: sway)          Wayland, wlroots
-  graphics         kernel DRM/KMS + open Mali driver  (fallback: hwcomposer)
-  hardware bridge  Android vendor services in a container:
-                   modem · camera · fingerprint · audio DSP · GPS · sensors
+  compositor       Hyprland 0.57, Omamobile's recipe  (fallback: sway)
+  graphics         kernel DRM/KMS (gs-decon) + Panthor/Mesa  (llvmpipe until then)
+  hardware         mainline drivers via Omamobile / Trijal08 trees;
+                   userspace daemons where no driver exists
   ───────────────────────────────────────────────────────────────
-  userspace        Debian stable, own package archive
-  kernel           Google's 6.1 Pixel kernel, vendor modules, own build
+  userspace        Arch Linux ARM, own signed repo, image-based verified root
+  kernel           mainline-based Tensor G4 tree, own build (pixel-9-bringup.md)
   boot             Pixel bootloader · A/B slots · own verified-boot key
 ```
 
-## 4. Compositor: river, with XX-WM as the window manager
+(Revised 2026-12-08. Sections 6 and 7 still describe the 2026-11-12 Halium and Debian
+plan. For the current hardware and system plan read `pixel-9-bringup.md`,
+`alarm-base.md` and `verified-boot-plan.md`.)
+
+## 4. Compositor: Hyprland, two profiles, one session
+
+*Rewritten 2026-12-08. The 2026-11-12 comparison that chose river is kept at the end
+of this section for its record of the alternatives.*
 
 **Decision: Wayland, not X11.** On a touch phone X11 has no good answer for the
 on-screen keyboard, per-screen scaling, rotation or a secure lock (*assumed*), and the
-desktop world is leaving it. The owner's X11 configs stay useful as the source of the
-keybinds, not as the display server.
+desktop world is leaving it.
 
-**Decision: do not fork a compositor. Write the window manager.**
+### 4.1 Why Hyprland now
 
-| | river 0.5 | sway 1.12 | mango (dwl family) | phoc 0.58 |
-|---|---|---|---|---|
-| Model | Compositor does drawing and input; **window management is a separate program** speaking a stable protocol | i3-compatible, steered over IPC | Small C compositor with native dwindle | Phone compositor, no tiling beyond half-snap |
-| Handset and tiling in one instance | Yes: our program decides, per screen | Yes, by convention (workspaces pinned to screens) | Yes (per-tag layouts) | No |
-| Dwindle | Whatever we write | Needs a helper script | Native | None |
-| Fork needed | **No** | No | Yes | — |
-| Licence / language | GPL-3.0 / Zig | MIT / C | GPL-3.0 / C | GPL-3+ / C |
-| Community size | ~1.3k stars, 25 third-party WMs | ~15k stars, runs on phones under Sxmo | ~4k stars | Phosh's compositor |
+| | Hyprland 0.57 (Omamobile build) | river 0.5 + our client (the 2026-11-12 choice) |
+|---|---|---|
+| Phone work already done | Omamobile runs it daily on Pixels: maximise rules, autorotate through its sensors proxy, screen-off retry, rotation hold, lock surface follows a rotation (*sourced*, `packages/hyprland`, `omamobile-shell`) | Ours to build. Some of it is already ported into XX-WM (`xx-wm/docs/omamobile-review.md`) |
+| Desktop | Native dwindle, workspaces tied to monitors, per-monitor rules, monitor hot-plug | Every behaviour is code we write |
+| The owner's desktop | **piercing-dots already is a Hyprland 0.56+ Lua config** (*sourced*). It loads unchanged | Its binds would have to be re-expressed |
+| Packaging | In ALARM `extra`; Omamobile tracks ALARM's rebuilds | River, Zig 0.16 and wlroots 0.20 built and kept in step by us |
+| Rendering | GLES only: no CPU renderer, so llvmpipe until Panthor works (*assumed*; check in M3) | pixman software renderer available |
+| Licence / language | BSD-3-Clause (*assumed*) / C++ | GPL-3.0 / Zig |
+| Risk | Fast releases that break the ABI (Omamobile's #1098: a hyprgraphics soname bump made their build uninstallable, *sourced*); an unstable plugin interface | One maintainer, Zig churn |
 
-(*sourced* for river's architecture, protocol list and release; several per-protocol
-details for the others are *assumed* and listed for re-checking in the notes.)
+What tips it: Omamobile has already done the phone-specific compositor work, and
+piercing-dots is already Hyprland. With river, both would be ours to build and
+maintain.
 
-Why river:
-- Its design since 0.4 is exactly the split this project needs. The README states the
-  window-management protocol is stable and "We do not break window managers"
-  (*sourced*). XX-WM becomes a window manager in fact, not just in name.
-- Layout policy is ours and can differ per screen: handset screen = one app filling
-  it; monitor = dwindle tiling with the owner's binds. No convention-bending.
-- It exposes every protocol the shell uses today (layer-shell, window list, session
-  lock, input method, virtual pointer and keyboard, output and power management,
-  screen capture, idle, fractional scale) (*sourced* from its source tree).
-- Nothing to carry as a fork. Long-lived forks trail upstream by weeks to months
-  (SwayFX landed ~10 weeks after sway 1.12, *sourced*).
+What it costs, and the mitigations:
+- **C++, not Rust.** The compositor was never ours (river is Zig). Our code is still
+  Rust: `xx-dock`, the trackpad surface and the status helpers. We write no Hyprland
+  plugins and no Hyprland patches of our own unless they go upstream.
+- **Release churn.** We pin the version, hold it one week behind like the rest of
+  the repository, and only promote it after the hardware gate on `test-pixel`
+  (snapshot promotion policy). `xx-dock` keeps to the `hyprctl` commands and event
+  socket that piercing-dots and Omamobile both already use.
+- **Upstreaming.** Before planning to upstream anything, read Hyprland's
+  contribution rules on LLM-written code (niri forbids it). Until then, fixes go
+  to Omamobile's recipe (MIT).
+- **Contingency: sway,** driven by `xx-dock` over sway IPC. Triggers: Hyprland fails
+  M1 on the phone, or a release breaks the handset and we cannot hold it back.
 
-What it costs:
-- River is close to a one-maintainer project, and it requires a very recent Zig; the
-  required version was bumped the day before this was written (*sourced*). We package
-  river and its toolchain ourselves.
-- None of the 25 existing window managers is for a phone. Touch behaviour and
-  what happens if the window-manager program crashes are unverified.
+### 4.2 Modes
 
-**Fallback: upstream sway, steered over its IPC.** Bigger community, proven on phones,
-and the owner already has a 120-bind sway config. Its gaps: no touchscreen gesture
-bindings (*assumed*), and "one app at a time" is enforced by convention.
+| Mode | When | Profile | Phone screen |
+|---|---|---|---|
+| **handset** | No external monitor, no hardware keyboard | Handset: XX-WM shell, one app fills the screen, gestures, xx-keyboard | The UI |
+| **keyboard** | A hardware keyboard, no monitor | Handset layout plus the piercing-dots binds (C1, accepted 2026-12-09) | The UI |
+| **desk** | An external monitor, with or without a keyboard | Desk: piercing-dots | Black trackpad (setting: trackpad / second screen / off) |
 
-**If the project ever wants to own the compositor: fork mango.** Not now.
+`xx-dock` (Rust, a systemd user service):
+- **Inputs.** Hyprland's event socket (`monitoradded`, `monitorremoved`) and udev.
+  A keyboard counts when it has `ID_INPUT_KEYBOARD=1`, carries letter keys, sits on
+  the USB or Bluetooth bus, and is not a virtual device. This leaves out gpio-keys,
+  the touchscreen, xx-keyboard and squeekboard.
+- **Reconciles; does not toggle.** On every event, and at its own start, it works
+  out the mode from what is connected now and makes the session match. If it
+  crashes, the session stays as it was, and systemd restarts it. Hot-plug is
+  debounced (1 s) so a flaky dock cannot flap the session.
+- **Switching profile.** The Hyprland entry file `require`s `xx/active`. That is a
+  link the daemon points at the handset or desk profile before it runs
+  `hyprctl reload`. Windows survive a reload (*assumed*; M1 checks it, along with
+  the lock and the shell's layer surfaces). The profile files live read-only under
+  `/usr/share/xx-os/hypr/`, and only the link is in the user's config.
+- **Desk-only programs** (waybar, the launcher, the desk wallpaper) are user units
+  under `xx-desk.target`, which `xx-dock` starts and stops. Programs that live for
+  the whole session (keyring, polkit agent, clipboard, idle) start once and do not
+  restart on a mode change.
+- **Workspaces.** On dock, the workspaces with windows move to the monitor
+  (`moveworkspacetomonitor`), and the phone screen gets the trackpad. On undock,
+  Hyprland returns them to the phone screen, and the handset rules maximise
+  everything again.
+- **Trackpad.** A full-screen layer surface on the phone screen. It takes touch
+  through Wayland and emits pointer events through the virtual-pointer protocol, so
+  it needs no `/dev/input` access and no uinput:
+  - one finger moves; a tap clicks; tap-and-drag drags;
+  - two fingers scroll; a two-finger tap right-clicks;
+  - a three-finger swipe changes workspace, as on the owner's touchpads;
+  - a keyboard button opens xx-keyboard on the phone screen when no keyboard is
+    connected.
+  
+  The surface is black on OLED, at minimum brightness. Autorotate is held to
+  portrait while docked. Turning the panel off is not the default, because the
+  touch controller may sleep with the panel (*assumed*; M-C2 checks it).
+- **One lock, one notification daemon.** The mode can change while the phone is
+  locked, so the lock program cannot depend on the mode. The same holds for
+  notifications: two daemons cannot both own `org.freedesktop.Notifications`.
+  Settled by C2 and C3 (section 11): the XX-WM lock and the shell's notifications
+  in both modes.
 
-**Ruled out:** Hyprland (owner), niri (scrolling columns only, limited touch), qtile
-(its new Wayland backend is still fixing memory-safety bugs), X11 window managers for
-the handset.
+### 4.3 Bringing piercing-dots in
+
+piercing-dots is modular already: `hyprland.lua` requires `env`, `general`, `execs`,
+`keybinds`, `rules` and `hypr-dynamic-cursor`. The desk profile loads them from a
+pinned piercing-dots commit, then an xx-os overlay that overrides only what has to
+differ on the phone:
+
+| piercing-dots file | Taken as-is | Overridden on the phone, and why |
+|---|---|---|
+| `keybinds.lua` | All binds, gestures, workspaces | Commands for apps with no aarch64 build (list below). The shutdown binds go through logind. |
+| `general.lua` | Input, gaps, borders, dwindle, misc, curves, animations | **Monitor and device lines.** The `DSI-1 transform = 3` and goodix touchscreen rules would rotate the Pixel's DSI panel, and the LG monitor lines name the owner's desk. Replaced by a generic rule for external monitors and the phone panel's rule from the device package. **Blur (3 passes, xray) and inactive opacity are off until Panthor works (M6)**, because llvmpipe can't afford them. |
+| `rules.lua` | Window rules | Workspaces 1-5 are pinned to the LG monitors. Replaced: `xx-dock` puts workspaces on whatever monitor is connected. |
+| `execs.lua` | Session-wide services: keyring, polkit, clipboard, hypridle, environment export | Dropped on the phone: SynoDrive, the SteelSeries sink, docker-desktop, easyeffects and `hyprpm reload` (no plugins). Waybar and the launcher move to `xx-desk.target`. |
+| `env.lua`, cursor | Everything | — |
+| waybar `config`, `modules.json`, `style.css` | Layout and style | Added modules: modem signal and call state, from a small Rust status helper (`xx-bar-status`, JSON output) |
+| `hyprlock.conf` | The look (black, Rubik Light, centred field) | Becomes the XX-WM lock's desk skin; hyprlock itself is not used (C2) |
+| `fuzzel.ini` | Launcher look | ulauncher (Python, heavy) is not installed on the phone. `wm-app-launcher.sh` already falls back to fuzzel |
+| kitty, nvim, yazi, tmux, starship, fastfetch | As-is | kitty needs desktop OpenGL; if llvmpipe or Panthor fall short, foot is the fallback (*assumed*; check in M-C1) |
+
+**Packaging.** One package, `xx-desk-piercing`, built from a pinned piercing-dots
+commit plus the overlay. It installs to `/usr/share/xx-os/hypr/desk/`, and the user
+config only links to it. Updating the pin is an ordinary package update, held one
+week like everything else.
+
+**Never run `install.sh` on the phone.** On the phone it would do harm:
+- it writes greetd config to `/etc`;
+- `set_boot_beep.sh` zeroes the boot menu timeout;
+- it installs packages, which cannot work on an image-based verified root.
+
+The settings menu (Super+S) and `lib/common.sh` need one change in piercing-dots: if
+`/etc/os-release` says `ID=xx-os`, the package-install and update items are hidden,
+or hand off to the OS updater.
+
+**Change to piercing-dots itself** (C5, approved 2026-12-09): a
+host-profile hook, so machine-specific lines load only on the machine they belong
+to. That covers the LG monitors, DSI-1, SynoDrive and the SteelSeries sink. It is
+what lets the same files run on the workstations and the phone with no overlay
+beyond the phone's own.
+
+**Apps to check on aarch64** (all *assumed*; one pass in M-C1):
+- Packaged in ALARM: kitty, yazi, neovim, nautilus, gimp, fuzzel, waybar,
+  hyprlock, hypridle, hyprpaper, hyprsunset.
+- Upstream ships arm64: VS Code, Obsidian.
+- **Waterfox:** no official aarch64 Linux build known. The fallback is Chromium,
+  which Omamobile already ships.
+- **Discord:** no arm64 Linux client. The fallback is the web app.
+- **opencode-desktop, Mission Center:** to check.
+
+**Theme continuity.** piercing-dots is monochrome: black, white and greys, with
+Rubik and Fira Sans. The handset keeps XX-WM's text-first themes. A matching XX-WM
+"piercing" theme, so that undocking does not flip the look, is a small follow-up.
+
+**Rust rule.** The piercing-dots shell scripts ship as they are: they are the owner's
+existing, working tools. Like the Python shell, they are migration targets. Everything
+new in this section is Rust.
+
+### 4.4 What changes in XX-WM
+
+| Piece | Change |
+|---|---|
+| Compositor backend layer | Add `hyprland` (`hyprctl` and the event socket): list, activate and close windows, lock, output power, mode events from `xx-dock`. `river` is frozen and removed once M1 passes. `phoc` stays for the FLX1s and Librem 5 while that is open (section 11) |
+| Handset rules | A handset Hyprland profile modelled on Omamobile's `hypr/phone.lua`: maximise between the bar and the keyboard, dialogs float centred, picture-in-picture pinned, workspace switches fade |
+| Lock | Standard session-lock on Hyprland (the compositor holds the lock if the shell dies). Must survive a profile reload (M1) |
+| Dock controller | Moves out of the shell into `xx-dock` (Rust). The shell only reacts to mode changes, for example by handing calls and notifications to the bar |
+| Settings | Docked behaviour (trackpad / second screen / off), keyboard-mode behaviour (C1), keybind sheet (piercing-dots' `keybinds.html`) |
+
+### 4.5 The 2026-11-12 comparison (record)
+
+River was chosen over sway, mango and phoc because its window-manager protocol let
+our own program set the handset and tiling policy, per screen, without a fork. Sway
+was the fallback. Hyprland was out because the owner had ruled it out. niri was out
+because it only does scrolling columns, has limited touch and forbids LLM-written
+contributions. qtile's Wayland backend was too young.
 
 ### Rust options, evaluated 2026-11-12
 
-Each option was evaluated against the same checklist; the deciding claims below were
-re-read from the primary page afterwards.
+Still the reference if the project ever builds its own compositor.
 
 | Option | Verdict | Deciding facts |
 |---|---|---|
-| **Window manager in Rust on river** | **Chosen** | River is Zig, but the part we write can be any language; two of its existing window managers are Rust (`rrwm`, `orilla`) (*sourced*) |
 | cosmic-comp | Fork only, heavy | GPL-3.0, tree tiling per screen, has lock / input-method / output-power. Depends on five COSMIC libraries; keybinds live in COSMIC's settings; its control protocol cannot place or tile windows; no virtual pointer (needed for phone-as-trackpad); 950 open issues; nobody found running another shell on it (*sourced*) |
 | Jay | Not for a phone yet | Has almost every protocol and an in-process Rust config library. **Touch input is not mentioned anywhere in its feature list** (*re-checked*); needs OpenGL or Vulkan, no software rendering mentioned; no dwindle; one main developer on a from-scratch stack |
 | Pinnacle | Too young | Pre-1.0 (v0.2.4), 649 stars. Does let an outside program supply the layout per screen. Phone protocols and touch could not be established |
@@ -167,45 +347,27 @@ re-read from the primary page afterwards.
 | Fork niri | Not recommended | 29k stars, per-screen layout overrides. Scrolling columns only; an open bug moves focus when the on-screen keyboard is tapped on multi-screen setups; **its contribution rules forbid LLM-written code and text** (*re-checked*), so nothing built the way this project is built could go upstream |
 | Own compositor on Smithay | The serious alternative, later | Smithay supplies layer-shell, lock, input method, virtual keyboard, idle, fractional scale and a software renderer. It does not supply screen capture, virtual pointer, output management or the window-list protocol XX-WM uses. Still 0.x with breaking changes every release. Scale: niri took one developer from 2023 to v0.1 in early 2025 |
 
-Conclusion: no Rust compositor is ready to be the base today. The Rust route that
-works now is the one already chosen, with the window manager written in Rust. If the
-project later decides to own its compositor, the path is Smithay with Catacomb and
-niri as references, and the window-manager logic written for river carries over.
-
-**The decision is confirmed by a prototype, not by this table** (milestone M1): the
-same checklist run on river and on sway on the Librem 5, which has a real GPU and
-normal Linux graphics.
-
-### What changes in XX-WM
-
-The shell is only lightly tied to phoc: it draws through standard protocols, and the
-phoc-specific parts are the lock shield and one auto-maximize setting, in a handful of
-files (*measured in the tree*).
-
-| New piece | What it does |
-|---|---|
-| Compositor backend layer | One interface (`phoc`, `river`, `sway`) for: list/activate/close windows, lock, output power, dock detection. phoc stays supported for FuriOS, Librem 5 and existing installs |
-| Window-manager client | Speaks river's protocol. Handset policy and dwindle policy. Reads the keybinds from one file in the piercing-dots vocabulary |
-| Lock | Standard session-lock protocol on river and sway (the compositor keeps the screen locked if the shell dies). The phoc shield stays for phoc |
-| Top bar | A layer surface on the monitor in the shell's own type and themes: workspaces, focused title, clock, battery, signal, call and notification state |
-| Launcher | The existing search, shown as a centered prompt on Super. Same renames, hidden apps and typed verbs as on the handset |
-| Dock controller | On monitor connect: black the handset, turn touches into pointer events, move the on-screen keyboard out of the way, hand notifications and calls to the bar. Undo on disconnect |
-| Settings | Docked behaviour (phone as trackpad / second screen / off), bar on or off, keybind sheet |
-
-All of this is buildable now on hardware that already works. None of it waits for the
-Pixel.
+If the project later owns its compositor, the path is Smithay with Catacomb and niri
+as references. `xx-dock` and the profiles carry over, because they speak IPC, not
+compositor internals.
 
 ## 5. Graphics: the gate that decides the rest
 
 | Route | What it is | Compositor it allows | Docked monitor |
 |---|---|---|---|
-| **A. Kernel display driver + open GPU driver** (target) | The Pixel kernel's own display driver used as normal Linux graphics; Mesa's driver for the Mali-G715 | Any current one: river 0.5, sway 1.12 | A normal second screen, if DisplayPort shows up as a connector |
-| **B. Same, software-rendered** (first milestone) | As A, CPU rendering | Same | Same; fine for text and terminals, poor for a browser |
+| **A. Kernel display driver + open GPU driver** (target) | The Pixel kernel's own display driver used as normal Linux graphics; Mesa's driver for the Mali-G715 | Any current one: Hyprland 0.57, sway 1.12 | A normal second screen, if DisplayPort shows up as a connector |
+| **B. Same, software-rendered** (first milestone) | As A, CPU rendering | Hyprland through Mesa's llvmpipe (it has no CPU renderer of its own); sway with pixman. For the first picture, `weston --renderer=pixman` separates driver faults from compositor faults | Same; fine for text and terminals, poor for a browser |
 | **C. Android's display service through libhybris** (fallback) | What FuriOS does | **Only old ones.** The hwcomposer backend exists only in wlroots forks at 0.17–0.18; river, sway and mango are on 0.20 (*sourced*) | Nobody was found doing it |
 
 So route C would mean staying on phoc for the handset and leaving the monitor
 unsolved, or forward-porting the hwcomposer backend ourselves. **The product in
 section 2 needs route A or B.**
+
+Update 2026-12-08: Omamobile reports display (gs-decon, 120 Hz) and GPU working on the
+Pixel 9a (`tegu`), the same Tensor G4 (*reported*, in the zumapro survey kept outside this repository). So route A
+on caiman is a port, not research. DisplayPort alt mode has not been run on any
+Tensor phone under Linux (their husky roadmap lists it as not run, *sourced*). The
+docked half of the product rests on it: milestone M-C4.
 
 What is known: Mesa lists the Mali-G715 at GLES 3.1 / Vulkan 1.4 (*sourced*). The
 kernel half of that driver is in mainline Linux but not in the Pixel's 6.1 kernel
@@ -281,7 +443,7 @@ notes):
 2. **An honest status table**, per feature, with objective tiers. It is the front page.
 3. **Never promise** dates, camera parity or banking apps.
 4. **Calls proven before any public launch.**
-5. **Upstream first.** Fixes go to Halium, libhybris, river, Mesa. Fund the Halium 16
+5. **Upstream first.** Fixes go to Omamobile, Hyprland, Mesa and the kernel trees (2026-12-08; originally Halium, libhybris, river, Mesa). Fund the Halium 16
    work; do not fork it.
 6. **Shared governance written down early**, several equal voices. Asahi's lesson
    after its lead left in 2025.
@@ -302,14 +464,29 @@ Each has an exit test. M3 and M5 are gates: failing one changes the product.
 | | Milestone | Exit test | Where |
 |---|---|---|---|
 | M0 | Fix list | P0 and P1 items in `../xx-wm/docs/review-2026-11-11.md` closed | Any |
-| M1 | Compositor prototype | Checklist passes on river (else sway): handset policy, keyboard resizes the app, lock survives a shell kill, monitor hot-plug, dwindle with the owner's binds | Librem 5 or laptop |
-| M2 | Docked session | Section 2 "Docked" works end to end, phone screen as trackpad | Librem 5 or laptop |
+| M1 | Compositor prototype | Checklist passes on Hyprland (else sway): handset rules, keyboard resizes the app, lock survives a shell kill **and a profile reload**, windows survive a profile reload, monitor hot-plug, piercing-dots desk profile loads with the owner's binds | aarch64 laptop or Librem 5, then the Pixel |
+| M2 | Docked session | Section 2 "Docked" works end to end through `xx-dock`, phone screen as trackpad (milestones M-C1 to M-C3 below) | Librem 5 or laptop |
 | M3 | **Gate: Linux graphics on the Pixel** | Stock kernel boots to a shell; panel shows a picture through normal Linux graphics; touch works; the monitor appears. Software rendering is enough | Pixel 9 Pro (bring-up phone) |
-| M4 | XX-WM on the Pixel | Handset and docked session running, unaccelerated | Pixel |
+| M4 | XX-WM on the Pixel | Handset profile and desk profile running on Hyprland, llvmpipe | Pixel |
 | M5 | **Gate: calls** | SIM, data, SMS, then a voice call on the owner's carrier | Pixel |
 | M6 | Acceleration | Open GPU driver working; browser usable on the monitor | Pixel |
 | M7 | Daily-driver hardware | Audio, camera, fingerprint, GPS, suspend with acceptable standby | Pixel |
 | M8 | Public alpha | Own key, re-locked bootloader, A/B updates, installer, status table, contributor guide | — |
+
+**Convergence milestones (added 2026-12-08).** They run inside M1, M2, M4 and M6.
+
+| | Milestone | Exit test | Where |
+|---|---|---|---|
+| M-C1 | piercing-dots desk profile | `xx-desk-piercing` builds from a pinned commit plus the overlay. The desk profile loads on Hyprland on aarch64 with every bind working. The app list in 4.3 is checked, with fallbacks set. `install.sh` is never run | aarch64 laptop |
+| M-C2 | `xx-dock` | Mode is reconciled from what is connected, under 1 s after the debounce. 50 plug/unplug cycles of a monitor and a keyboard: no lost window, no lost lock, no stuck mode. Killing `xx-dock` mid-switch leaves a usable session. Panel-off with touch alive is checked | aarch64 laptop, then the Pixel |
+| M-C3 | Trackpad | Move, tap, drag, two-finger scroll and right-click, three-finger workspace swipe. The keyboard button brings up xx-keyboard. No `/dev/input` access | Pixel (any second screen) |
+| M-C4 | **Gate: DisplayPort out on caiman** | A USB-C monitor or dock shows up as a DRM connector, Hyprland puts an output on it, and hot-plug works. Needs the MAX77779 TCPC (`linux-omamobile` #97, merged), DP alt mode and the DP controller | Pixel + USB-C dock |
+| M-C5 | Full desk | M-C1 to M-C4 on the Pixel with Panthor (M6): blur and inactive opacity back on, browser usable, a day's work done docked | Pixel |
+
+**If M-C4 fails:** the handset still ships. The docked desktop then needs one of two
+things: a USB display adapter (DisplayLink-class, which needs a proprietary
+userspace, so it is not a default), or carrying the DP driver from Google's 6.1 tree
+forward to mainline ourselves.
 
 M0–M2 need no Pixel and start now. M3 needs the bring-up phone, a serial debug adapter
 and a DisplayPort dock. M3 and M5 can run in parallel once there is a shell.
@@ -331,9 +508,11 @@ it as a phone.
 4. The Halium base for Android 14/16 being immature.
 5. Google publishing less device code over time, for a phone supported to 2031.
 6. Battery life under Android-style power management.
-7. River's bus factor and toolchain churn (mitigated by the sway fallback and the
-   backend layer).
-8. Maintainer burnout: one person cannot carry a phone OS. Governance and scope rules
+7. Hyprland release churn and ABI breaks (mitigated by pinning, the one-week hold,
+   the hardware gate before promotion, IPC only and no plugins, and the sway
+   fallback). *Replaced river's bus factor, 2026-12-08.*
+8. DisplayPort alt mode on Tensor G4 under mainline: nobody has run it (M-C4).
+9. Maintainer burnout: one person cannot carry a phone OS. Governance and scope rules
    in section 8 exist for this.
 
 ## 11. Decisions the owner still has to make
@@ -348,7 +527,23 @@ Settled since this was written:
   other slot keeps stock Android as the fallback. Plan: `pixel-9-bringup.md`.
 - The carrier is **Verizon**. A 1.8 V USB serial adapter is on order for M3.
 
+- **Compositor: Hyprland**, with piercing-dots as the docked desktop (owner,
+  2026-12-08). Section 0, revision 2026-12-08.
+- **C1-C5 accepted as recommended** (owner, 2026-12-09):
+  - **C1.** A keyboard with no monitor keeps the handset layout and adds the
+    piercing-dots binds.
+  - **C2.** One lock program in both modes: the XX-WM lock (PIN pad, fingerprint),
+    with a desk skin that copies the piercing-dots hyprlock look.
+  - **C3.** One notification daemon in both modes: the shell's, shown on the
+    monitor in desk mode. swaync is not started on the phone.
+  - **C4.** The handset shell stays XX-WM, on Hyprland. From Omamobile we take the
+    compositor-side pieces: their Hyprland build, the `phone.lua`-style rules, and
+    the sensors and autorotate work.
+  - **C5.** The host-profile hook goes into piercing-dots itself, so machine-specific
+    lines load only on their own machine.
+
 Still open:
+
 
 - Whether phoc support continues for the FLX1s and Librem 5 (the design keeps it; it
   costs a backend).
