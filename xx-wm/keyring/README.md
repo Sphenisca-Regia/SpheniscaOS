@@ -101,7 +101,8 @@ the user's words.
   aside (renamed to `<name>.reset-<unix time>`, never deleted). A restart
   finishes it: the next unlock makes a fresh wrap and oo7 an empty
   keyring. The user's store is never replaced without that step. A wrap
-  that does not parse is handled the same way.
+  that does not parse is handled the same way. The pepper is never backed
+  up, so nothing brings the old keyring back (see Limits).
 - **No PIN.** The shell's start-up calls `unlock` with an empty PIN. A drop-in
   on `oo7-daemon.service` runs `unlock --auto` each time the daemon starts. It
   acts only when the wrap's single entry is `nopin`, so a daemon that crashes
@@ -189,6 +190,20 @@ Environment:
 - Python cannot wipe memory reliably: the helper zeroes its copy of the
   pepper after each HMAC, but the `hmac` module and the D-Bus reply keep
   their own copies until reused. The helper exits after a minute idle.
+- **A reinstall erases saved passwords; the pepper is never backed up**
+  (owner decision, 2026-12). Losing the helper's state (a reflash, a
+  wiped `/var/lib`) loses the pepper, and with it every keyring sealed
+  under it. A backup of the pepper, root-only or not, would put it next
+  to the files it protects and undo the point of it: a copy of the wrap
+  plus a copy of the pepper can be searched offline. So the user is told
+  instead: Settings → Screen lock says "They are tied to this phone:
+  reinstalling the system erases them." under the PIN-once note
+  (`launcher/src/settings_lock.py`, `KEYRING_DEVICE_NOTE`).
+- **A phone with no PIN is protected by the pepper alone** (owner
+  decision, 2026-12). Its `nopin` entry opens for anyone using the phone,
+  as the phone itself does, but a copy of the wrap still cannot be opened
+  anywhere else. That is the most a phone that asks for no secret can
+  have: there is nothing the user knows to mix in.
 - The old PIN's entry stays until the next unlock after a PIN change.
 - The master is never rotated (see above).
 - Fingerprint unlock cannot open the keyring. It has no secret to unwrap

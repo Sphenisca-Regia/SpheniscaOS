@@ -530,6 +530,43 @@ class TestUserText:
         assert 'saved passwords' in settings_fingerprint.ADD_SUBTITLE
         assert "can't be opened" in settings_lock.KEYRING_RESET_NOTE
 
+    def test_a_reinstall_losing_them_is_said(self):
+        import settings_lock
+        note = settings_lock.KEYRING_DEVICE_NOTE
+        assert 'tied to this phone' in note
+        assert 'reinstalling the system erases them' in note
+        # One short sentence, after the PIN-once note in the same row.
+        assert note.count('.') == 1 and note.endswith('.')
+        assert settings_lock.KEYRING_NOTE == (
+            settings_lock.KEYRING_ONCE_NOTE + ' ' + note)
+
+    def test_screen_lock_shows_it_with_the_pin_rows(self, monkeypatch):
+        import settings_lock
+        ui = settings_lock.ui
+        rows = []
+
+        def nav_row(title, subtitle='', on_activate=None):
+            row = SimpleNamespace(title=title, set_visible=lambda _v: None)
+            rows.append(('nav', title))
+            return row
+
+        def note_row(text):
+            rows.append(('note', text))
+            return SimpleNamespace(text=text)
+
+        monkeypatch.setattr(ui, 'nav_row', nav_row)
+        monkeypatch.setattr(ui, 'note_row', note_row)
+        monkeypatch.setattr(ui, 'set_subtitle', lambda _row, _text: None)
+        monkeypatch.setattr(ui, 'group',
+                            lambda title, items=(), note=None:
+                            ['cap', list(items), SimpleNamespace()])
+        win = SimpleNamespace(config=SimpleNamespace(pin_hash='set'))
+        settings_lock.LockSection().build(win)
+        assert ('note', settings_lock.KEYRING_NOTE) in rows
+        assert ('nav', 'Change PIN') in rows
+        assert rows.index(('nav', 'Change PIN')) < rows.index(
+            ('note', settings_lock.KEYRING_NOTE))
+
 
 class TestLockScreenHook:
     def _lock(self, pin_hash):

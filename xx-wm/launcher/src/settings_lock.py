@@ -12,7 +12,9 @@ this module logs nothing at all. Change device password opens `passwd`
 in a terminal, the same terminal-table path as system updates.
 
 Saved passwords (the login keyring, keyring_client) open with the PIN
-once after each restart; fingerprint never opens them. When the root
+once after each restart; fingerprint never opens them. They are tied
+to this phone: the root helper's device secret is never backed up, so a
+reinstall makes them unreadable, and the note says so. When the root
 helper's state was reset, the keyring sealed before it can't be opened:
 a "Saved passwords" row then offers a fresh keyring (the old files are
 moved aside by xx-keyring, never deleted).
@@ -421,6 +423,11 @@ def remove_pin(config, current: str,
 
 KEYRING_ONCE_NOTE = ('Saved passwords open with your PIN once after each '
                      'restart. Fingerprint does not open them.')
+# The keyring is sealed under a device secret the root helper keeps and
+# never backs up (a backup would undo it), so a reinstall loses them.
+KEYRING_DEVICE_NOTE = ('They are tied to this phone: reinstalling the '
+                       'system erases them.')
+KEYRING_NOTE = KEYRING_ONCE_NOTE + ' ' + KEYRING_DEVICE_NOTE
 KEYRING_RESET_TITLE = 'Saved passwords'
 KEYRING_RESET_SUBTITLE = "From before the reset can't be opened"
 KEYRING_RESET_NOTE = ("Saved passwords from before the reset can't be "
@@ -501,7 +508,7 @@ class LockSection(settings_page._Section):
             self._keyring_row,
             ui.nav_row('Change device password…', 'Opens passwd in a terminal',
                        lambda _r: self._on_change_password(win)),
-            ui.note_row(KEYRING_ONCE_NOTE)], note='')
+            ui.note_row(KEYRING_NOTE)], note='')
         self._status = built[2]
         self.refresh(win)
         return built

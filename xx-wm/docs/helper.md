@@ -413,6 +413,13 @@ files is not enough to try PINs offline:
   again. `xx-keyring` then exits 9 and Settings → Screen lock shows
   "Saved passwords: from before the reset can't be opened", with a way
   to start a fresh keyring (the old files are moved aside, not deleted).
+- **The pepper is never backed up** (owner decision, 2026-12), not even
+  in a root-only backup: a backup holding the pepper next to the user's
+  files would let a copy of the wrap be searched offline again, which is
+  what the pepper exists to stop. A reinstall therefore erases saved
+  passwords, and the user is told so in Settings → Screen lock ("They are
+  tied to this phone: reinstalling the system erases them."). Backup
+  tooling must leave `/var/lib/xx-wm-helper/keyring-pepper/` out.
 
 Why this stays in Python: the helper is the one root process that
 already owns the PIN record and its lockout, and the pepper must be
