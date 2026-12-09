@@ -104,6 +104,16 @@ if ! skipped cargo; then
     done
 fi
 
+echo "=== Running cargo test (dock) ==="
+if ! skipped cargo; then
+    command -v cargo >/dev/null 2>&1 || missing cargo "Install Rust (e.g. pacman -S rust)"
+    # The dock tests run a fake Hyprland and must never see a real one.
+    (cd dock && env -u HYPRLAND_INSTANCE_SIGNATURE -u WAYLAND_DISPLAY cargo test --quiet) || {
+        echo "cargo test (dock) FAILED"
+        exit 1
+    }
+fi
+
 echo "=== Running shellcheck ==="
 if ! skipped shellcheck; then
     if command -v shellcheck >/dev/null 2>&1; then
