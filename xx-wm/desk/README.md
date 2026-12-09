@@ -44,7 +44,8 @@ have put there.
   compositor start and on every `hyprctl reload`, and Hyprland clears `package.loaded`
   before each reload.
 - Session-wide programs are already running and do not restart on a mode change:
-  keyring, polkit agent, clipboard daemon, idle, and the export of `WAYLAND_DISPLAY`
+  keyring, polkit agent, clipboard history (cliphist runs in every mode, not only
+  at the desk), idle, and the export of `WAYLAND_DISPLAY`
   and `HYPRLAND_INSTANCE_SIGNATURE` to the systemd user manager (the desk units need
   both). The profile starts none of them.
 - xx-dock starts `xx-desk.target` after it points the link at the desk profile and

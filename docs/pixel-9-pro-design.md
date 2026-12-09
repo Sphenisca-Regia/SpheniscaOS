@@ -252,6 +252,9 @@ against a fake Hyprland and a fake systemd only; nothing has run on a device yet
   `xx-wm-hyprland-session.target`, binds `graphical-session.target` and starts
   xx-dock, cliphist and xdg-user-dirs by name. The polkit agent, notifications and
   idle are the XX-WM shell's own. The keyring is D-Bus-activated.
+  **Clipboard history runs in every mode** (handset, keyboard and desk; owner,
+  2026-12-09): cliphist is a session service, not part of `xx-desk.target`, so a
+  mode switch leaves it running and the history carries across.
   `xx-wm/hypr/README.md` has the table.
 - **Workspaces.** On dock, the workspaces with windows move to the monitor
   (`hl.dsp.workspace.move` under the Lua config), and the phone screen gets the trackpad. On undock,

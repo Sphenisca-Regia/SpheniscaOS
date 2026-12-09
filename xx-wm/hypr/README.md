@@ -69,7 +69,7 @@ phone session does about each service that file starts:
 | Idle, blank, lock, suspend, inhibit | The shell's own (`display_manager.py`, `auto_suspend.py`, `screensaver_service.py`). Hyprland offers ext-idle-notify and idle-inhibit to it. hypridle is not started: it would blank and lock a second time. |
 | Keyring | gnome-keyring starts on demand through D-Bus activation (`org.freedesktop.secrets`), as in the river session. Nothing is started here. |
 | xx-dock | Started by the session target by name (`Wants=xx-dock.service`), so it needs no enabling. |
-| Clipboard history | The distro's `cliphist.service`, started by the session target by name. It feeds the desk binds' Super+Shift+Y menu. cliphist comes with `xx-desk-piercing`; without it the target skips the unit. |
+| Clipboard history | **Runs in every mode: handset, keyboard and desk** (owner, 2026-12-09). The distro's `cliphist.service` (ALARM `cliphist` 1:0.7.0-2: `wl-paste --watch cliphist store`, `PartOf=graphical-session.target`, `Restart=on-failure`), started once by the session target by name. It is not part of `xx-desk.target`, so a mode switch neither stops nor restarts it, and what was copied in handset mode is in the history at the desk. The desk binds' Super+Shift+Y menu reads it. cliphist comes with `xx-desk-piercing`; without it the target skips the unit. |
 | User folders | The distro's `xdg-user-dirs.service` (a oneshot), started by the target by name |
 | Waybar, wallpaper, nm-applet | `xx-desk.target` units, desk mode only (`../desk/units/`) |
 | hyprsunset, the notify scripts, `hyprctl setcursor` | Not started. The cursor comes from piercing-dots' `env.lua` in the desk profile |

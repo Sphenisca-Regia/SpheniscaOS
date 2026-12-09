@@ -23,7 +23,11 @@ After=graphical-session-pre.target
 # notifications and idle (blank, lock, suspend, inhibit) are the XX-WM
 # shell's own and are not started here; see ../README.md.
 #   xx-dock          handset, keyboard and desk modes
-#   cliphist         clipboard history for the desk binds' Super+Shift+Y
-#                    (the distro's unit; installed with xx-desk-piercing)
+#   cliphist         clipboard history, in every mode (handset, keyboard,
+#                    desk; owner, 2026-12-09). The distro's unit is PartOf
+#                    graphical-session.target only, never xx-desk.target, so
+#                    a mode switch leaves it running. The desk binds'
+#                    Super+Shift+Y menu reads it. Installed with
+#                    xx-desk-piercing.
 #   xdg-user-dirs    the user folders (the distro's oneshot)
 Wants=xx-dock.service cliphist.service xdg-user-dirs.service

@@ -212,6 +212,19 @@ class TestTarget:
         for other in ('hypridle', 'swaync', 'polkit', 'dunst'):
             assert not [w for w in wants if other in w]
 
+    def test_clipboard_history_survives_mode_switches(self):
+        # Owner, 2026-12-09: cliphist runs in every mode. The session target
+        # starts it; nothing desk-only may own it, or leaving desk mode
+        # (xx-dock stopping xx-desk.target) would stop it.
+        assert 'cliphist.service' in _unit(TARGET)['Wants']
+        desk_owned = [HYPR.parent / 'desk', HYPR.parent / 'dock' / 'units',
+                      HYPR.parent / 'dock' / 'config']
+        for top in desk_owned:
+            for path in sorted(top.rglob('*')):
+                if path.is_file() and path.suffix in ('.service', '.target',
+                                                      '.conf', '.toml'):
+                    assert 'cliphist' not in path.read_text(encoding='utf-8'), path
+
     @pytest.mark.skipif(not Path('/usr/lib/systemd/user/graphical-session.target').exists(),
                         reason="no systemd's graphical-session.target here")
     def test_systemd_refuses_a_manual_start(self):
