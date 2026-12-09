@@ -10,6 +10,12 @@ helper_client.pin_change (config first, then moved into the helper when
 it is installed). PIN digits are never logged —
 this module logs nothing at all. Change device password opens `passwd`
 in a terminal, the same terminal-table path as system updates.
+
+Saved passwords (the login keyring, keyring_client) open with the PIN
+once after each restart; fingerprint never opens them. When the root
+helper's state was reset, the keyring sealed before it can't be opened:
+a "Saved passwords" row then offers a fresh keyring (the old files are
+moved aside by xx-keyring, never deleted).
 """
 from __future__ import annotations
 
@@ -63,19 +69,36 @@ def _keyring_refused():
         return None
 
 
-def _keyring_prepare(current: str, new: str, on_ready) -> None:
-    """``on_ready(may_change)`` once the keyring wrap knows ``new`` (at
-    once when there is nothing to wrap, else from the main loop)."""
+def _keyring_prepare(current: str, new: str, on_ready,
+                     pin_held: bool = True) -> None:
+    """``on_ready(may_change, refusal)`` once the keyring wrap knows
+    ``new`` (at once when there is nothing to wrap, else from the main
+    loop); ``refusal`` is the message to show when it may not."""
     answered: list = []
 
-    def _once(may_change: bool) -> None:
-        if not answered:
-            answered.append(True)
-            on_ready(may_change)
+    def _once(may_change: bool, why=None, retry_after: int = 0) -> None:
+        if answered:
+            return
+        answered.append(True)
+        if may_change:
+            on_ready(True, '')
+            return
+        try:
+            import keyring_client
+            if why == keyring_client.WRONG_PIN:
+                on_ready(False, 'Current PIN is wrong.')
+                return
+            if why == keyring_client.LOCKED_OUT:
+                on_ready(False, 'Locked out — try again in %ds.'
+                         % int(retry_after or 0))
+                return
+        except Exception:
+            log_exc('settings_lock._keyring_prepare: keyring_client')
+        on_ready(False, KEYRING_REFUSED)
 
     try:
         import keyring_client
-        keyring_client.prepare_change(current, new, _once)
+        keyring_client.prepare_change(current, new, _once, pin_held=pin_held)
     except Exception:
         log_exc('settings_lock: keyring_client.prepare_change')
         _once(True)
@@ -350,9 +373,9 @@ def remove_pin(config, current: str,
                 on_async(False, _helper_verdict(
                     int(retry or 0), None if ok else 'unavailable'))
 
-            def _ready(may_change: bool) -> None:
+            def _ready(may_change: bool, refusal: str) -> None:
                 if not may_change:
-                    deliver(False, KEYRING_REFUSED)
+                    deliver(False, refusal)
                     return
                 try:
                     import helper_client
@@ -376,9 +399,9 @@ def remove_pin(config, current: str,
                        else 'Could not verify the current PIN.')
 
     def _start(deliver) -> None:
-        def _ready(may_change: bool) -> None:
+        def _ready(may_change: bool, refusal: str) -> None:
             if not may_change:
-                deliver(False, KEYRING_REFUSED)
+                deliver(False, refusal)
                 return
             try:
                 config.clear_pin()
@@ -390,10 +413,59 @@ def remove_pin(config, current: str,
             _keyring_settle(current, '', True)
             deliver(True, 'PIN removed.')
 
-        _keyring_prepare(current, '', _ready)
+        _keyring_prepare(current, '', _ready, pin_held=False)
 
     return _now_or_later(_start, 'Removing the PIN…',
                          'Could not remove the PIN.', on_async)
+
+
+KEYRING_ONCE_NOTE = ('Saved passwords open with your PIN once after each '
+                     'restart. Fingerprint does not open them.')
+KEYRING_RESET_TITLE = 'Saved passwords'
+KEYRING_RESET_SUBTITLE = "From before the reset can't be opened"
+KEYRING_RESET_NOTE = ("Saved passwords from before the reset can't be "
+                      'opened. Start a fresh keyring to save new ones; the '
+                      'old files are kept aside, not deleted. Restart the '
+                      'phone to finish.')
+KEYRING_RESET_DONE = 'Fresh keyring ready — restart the phone to finish.'
+
+
+def _reset_verdict(code, retry_after: int) -> tuple[bool, str]:
+    import keyring_client as kc
+    if code == kc.EXIT_OK:
+        return True, KEYRING_RESET_DONE
+    if code == kc.EXIT_NOT_RESET:
+        return True, 'Saved passwords open again; nothing to reset.'
+    if code == kc.EXIT_WRONG_PIN:
+        return False, 'Current PIN is wrong.'
+    if code == kc.EXIT_LOCKED_OUT:
+        return False, 'Locked out — try again in %ds.' % int(retry_after or 0)
+    if code == kc.EXIT_HELPER:
+        return False, 'Could not reach the PIN service.'
+    return False, 'Could not start a fresh keyring.'
+
+
+def reset_keyring(pin: str, on_result) -> str | None:
+    """Start a fresh keyring after a reset: ``on_result(ok, message)``
+    later; returns an error string when it could not start at all."""
+    try:
+        import keyring_client
+        started = keyring_client.reset(
+            pin, lambda code, retry: on_result(*_reset_verdict(code, retry)))
+    except Exception:
+        log_exc('settings_lock.reset_keyring: keyring_client.reset')
+        started = False
+    if not started:
+        return 'Saved passwords are not available here.'
+    return None
+
+
+def keyring_needs_reset() -> bool:
+    try:
+        import keyring_client
+        return keyring_client.needs_reset()
+    except Exception:
+        return False
 
 
 def change_device_password() -> tuple[bool, str]:
@@ -412,6 +484,7 @@ class LockSection(settings_page._Section):
         self._status = None
         self._pin_row = None
         self._remove_row = None
+        self._keyring_row = None
         self._pin_entries: dict = {}
 
     def build(self, win) -> list:
@@ -419,11 +492,16 @@ class LockSection(settings_page._Section):
                                    lambda r: self._open_pin(win, r))
         self._remove_row = ui.nav_row('Remove PIN', '',
                                       lambda r: self._open_remove(win, r))
+        self._keyring_row = ui.nav_row(
+            KEYRING_RESET_TITLE, KEYRING_RESET_SUBTITLE,
+            lambda r: self._open_keyring_reset(win, r))
         built = ui.group(self.title, [
             self._pin_row,
             self._remove_row,
+            self._keyring_row,
             ui.nav_row('Change device password…', 'Opens passwd in a terminal',
-                       lambda _r: self._on_change_password(win))], note='')
+                       lambda _r: self._on_change_password(win)),
+            ui.note_row(KEYRING_ONCE_NOTE)], note='')
         self._status = built[2]
         self.refresh(win)
         return built
@@ -437,6 +515,10 @@ class LockSection(settings_page._Section):
                         else 'No PIN · swipe up unlocks')
         try:
             self._remove_row.set_visible(has_pin)
+        except AttributeError:
+            pass
+        try:
+            self._keyring_row.set_visible(keyring_needs_reset())
         except AttributeError:
             pass
 
@@ -512,6 +594,34 @@ class LockSection(settings_page._Section):
             self.refresh(win)
             _status(win, message)
         return None
+
+    def _open_keyring_reset(self, win, anchor):
+        try:
+            has_pin = bool(win.config.pin_hash)
+        except Exception:
+            has_pin = False
+        fields = [('pin', 'PIN', '', 'pin')] if has_pin else []
+        box, self._pin_entries = ui.form_sheet(
+            win, anchor, 'Start a fresh keyring', fields,
+            'Start a fresh keyring',
+            lambda values: self._on_keyring_reset(win, values),
+            note=KEYRING_RESET_NOTE)
+        return box, self._pin_entries
+
+    def _on_keyring_reset(self, win, values: dict) -> str | None:
+        def _later(ok: bool, message: str) -> None:
+            self._say(message)
+            if ok:
+                self.refresh(win)
+            _status(win, message)
+
+        error = reset_keyring(values.get('pin', ''), _later)
+        for entry in (getattr(self, '_pin_entries', None) or {}).values():
+            try:
+                entry.set_text('')
+            except Exception:
+                log_exc('settings_lock._on_keyring_reset: entry.set_text')
+        return error
 
     def _on_change_password(self, win) -> None:
         ok, detail = change_device_password()

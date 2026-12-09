@@ -22,6 +22,10 @@ ENROLL_IDLE_S = 120
 
 ADD_TITLE = 'Add a fingerprint'
 
+# A fingerprint never opens the login keyring (xx-wm/keyring/README.md):
+# only the PIN, once after each restart, unseals it.
+ADD_SUBTITLE = 'Unlocks the screen · saved passwords still need your PIN'
+
 
 def plan_rows(state: str, fingers, has_pin: bool, enrolling: bool) -> list:
     """What the card shows, as (kind, value) pairs:
@@ -42,7 +46,7 @@ def plan_rows(state: str, fingers, has_pin: bool, enrolling: bool) -> list:
     elif fprint_client.next_finger(fingers) is None:
         rows.append(('add', 'Every finger is added'))
     else:
-        rows.append(('add', 'Unlock with your finger on the lock screen'))
+        rows.append(('add', ADD_SUBTITLE))
     if len(fingers) > 1:
         rows.append(('remove-all', ''))
     return rows

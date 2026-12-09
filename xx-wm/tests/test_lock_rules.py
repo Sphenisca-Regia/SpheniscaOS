@@ -240,6 +240,27 @@ class TestRemovePin:
         section.refresh(win)
         assert section._remove_row.get_visible() is True
 
+    def test_keyring_row_only_after_a_reset(self, fake_gtk):
+        import keyring_client
+        import settings_lock
+        keyring_client._reset_for_tests()
+        win = _sheet_win()
+        section = settings_lock.LockSection()
+        section.build(win)
+        assert section._keyring_row.get_visible() is False
+        keyring_client._state['reset'] = True
+        try:
+            section.refresh(win)
+            assert section._keyring_row.get_visible() is True
+            win.config.pin_hash = None
+            _box, entries = section._open_keyring_reset(win, object())
+            assert list(entries) == []  # no PIN: nothing to ask
+            win.config.pin_hash = 'set'
+            _box, entries = section._open_keyring_reset(win, object())
+            assert list(entries) == ['pin']
+        finally:
+            keyring_client._reset_for_tests()
+
     def test_sheet_verifies_first(self, fake_gtk, cfg, monkeypatch):
         import settings_lock
         monkeypatch.setenv('XX_WM_PIN_HELPER', '0')

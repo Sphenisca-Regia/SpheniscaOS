@@ -758,10 +758,13 @@ def pin_change(config, current: str, new: str,
 
     The login keyring's wrap brackets the change (keyring_client): the
     new PIN is added to it first, and the change is refused with
-    ``keyring_client.REFUSED`` when that fails while a PIN is set; the
-    outcome then prunes the old PIN or drops the new one. With the keyring
-    in play the result is therefore async even for a local hash; without
-    it (or from no PIN) nothing changes.
+    ``keyring_client.REFUSED`` when that fails while a PIN is set. The
+    helper checks ``current`` in that first step (KeyringKeyPair), so a
+    wrong current PIN or a lockout answers here, as SetPin would, and
+    SetPin is not asked (the miss is counted once). The outcome then
+    prunes the old PIN or drops the new one. With the keyring in play the
+    result is therefore async even for a local hash; without it (or from
+    no PIN) nothing changes.
     """
     import keyring_client
 
@@ -775,9 +778,12 @@ def pin_change(config, current: str, new: str,
             _log.warning('keyring not settled: %s', exc)
         on_result(done, retry, error)
 
-    def _ready(may_change: bool) -> None:
+    def _ready(may_change: bool, why=None, retry_after: int = 0) -> None:
         if not may_change:
-            on_result(False, 0, keyring_client.REFUSED)
+            if why in (keyring_client.WRONG_PIN, keyring_client.LOCKED_OUT):
+                on_result(False, int(retry_after or 0), None)
+            else:
+                on_result(False, 0, keyring_client.REFUSED)
             return
         try:
             _store_pin(config, current, new, _settled)
@@ -787,7 +793,8 @@ def pin_change(config, current: str, new: str,
             if not answered:
                 _settled(False, 0, 'Could not save the new PIN.')
 
-    keyring_client.prepare_change(current, new, _ready)
+    keyring_client.prepare_change(current, new, _ready,
+                                  pin_held=bool(_in_helper(config)))
 
 
 def _store_pin(config, current: str, new: str,

@@ -23,6 +23,7 @@ data = sys.stdin.read()
 with open(os.environ['FAKE_KEYRING_LOG'], 'a') as log:
     log.write(json.dumps({'argv': sys.argv[1:], 'stdin': data}) + '\\n')
 time.sleep(float(os.environ.get('FAKE_KEYRING_SLEEP_' + cmd, '0')))
+sys.stdout.write(os.environ.get('FAKE_KEYRING_OUT_' + cmd, ''))
 sys.exit(int(os.environ.get('FAKE_KEYRING_EXIT_' + cmd, '0')))
 '''
 
@@ -36,9 +37,10 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setenv('XX_WM_KEYRING', '1')
     monkeypatch.setenv('XX_WM_KEYRING_HELPER', str(helper))
     monkeypatch.setenv('FAKE_KEYRING_LOG', str(log))
-    for cmd in ('unlock', 'add', 'drop'):
-        monkeypatch.delenv('FAKE_KEYRING_EXIT_' + cmd, raising=False)
-        monkeypatch.delenv('FAKE_KEYRING_SLEEP_' + cmd, raising=False)
+    for cmd in ('unlock', 'add', 'drop', 'reset'):
+        for knob in ('EXIT', 'SLEEP', 'OUT'):
+            monkeypatch.delenv('FAKE_KEYRING_%s_%s' % (knob, cmd),
+                               raising=False)
     kc._reset_for_tests()
     # No bus watch in tests: the callbacks are driven directly.
     kc._state['watch'] = 0
@@ -56,7 +58,9 @@ def fake(tmp_path, monkeypatch):
                           exit=lambda cmd, code: monkeypatch.setenv(
                               'FAKE_KEYRING_EXIT_' + cmd, str(code)),
                           sleep=lambda cmd, secs: monkeypatch.setenv(
-                              'FAKE_KEYRING_SLEEP_' + cmd, str(secs)))
+                              'FAKE_KEYRING_SLEEP_' + cmd, str(secs)),
+                          out=lambda cmd, text: monkeypatch.setenv(
+                              'FAKE_KEYRING_OUT_' + cmd, text))
     kc._reset_for_tests()
 
 
@@ -71,14 +75,22 @@ def _wait(predicate, timeout=20.0):
         time.sleep(0.01)
 
 
-def _prepare(current, new):
-    """prepare_change's verdict and whether it came back at once."""
+def _verdict(current, new, pin_held=True):
+    """prepare_change's (may_change, why, retry_after) and whether it came
+    back at once."""
     ready = []
-    kc.prepare_change(current, new, ready.append)
+    kc.prepare_change(current, new, lambda *a: ready.append(a),
+                      pin_held=pin_held)
     at_once = bool(ready)
     _wait(lambda: ready)
     assert len(ready) == 1
     return ready[0], at_once
+
+
+def _prepare(current, new):
+    """prepare_change's may_change and whether it came back at once."""
+    verdict, at_once = _verdict(current, new)
+    return verdict[0], at_once
 
 
 def _settings(call, *args):
@@ -169,13 +181,33 @@ class TestUnlock:
         assert codes == [0]
         assert len(fake.calls()) == 2
 
-    @pytest.mark.parametrize('code', [kc.EXIT_WRONG_PIN, kc.EXIT_FOREIGN])
+    @pytest.mark.parametrize('code', [kc.EXIT_STALE, kc.EXIT_FOREIGN,
+                                      kc.EXIT_WRONG_PIN, kc.EXIT_RESET])
     def test_a_wrap_out_of_step_stops_retrying(self, fake, code):
+        # A PIN the helper refuses (6) would count toward its lockout at
+        # every retry: never retried either.
         fake.exit('unlock', code)
         _started, codes = _note(PIN)
         assert codes == [code]
         assert kc.note_unlock(PIN) is False
         assert len(fake.calls()) == 1
+
+    @pytest.mark.parametrize('code', [kc.EXIT_LOCKED_OUT, kc.EXIT_HELPER,
+                                      kc.EXIT_IO])
+    def test_passing_trouble_retries_at_the_next_unlock(self, fake, code):
+        fake.exit('unlock', code)
+        _started, codes = _note(PIN)
+        assert codes == [code]
+        assert kc._state['opened'] is False
+        assert kc.needs_reset() is False
+        fake.exit('unlock', 0)
+        assert _note(PIN)[1] == [0]
+
+    def test_a_reset_is_remembered_for_settings(self, fake):
+        assert kc.needs_reset() is False
+        fake.exit('unlock', kc.EXIT_RESET)
+        _note(PIN)
+        assert kc.needs_reset() is True
 
     def test_daemon_restart_reopens(self, fake):
         kc._on_vanished(None, kc.SECRET_SERVICE)  # not up yet: no effect
@@ -233,10 +265,25 @@ class TestChange:
         assert done == [None]
         assert fake.calls() == []
 
-    @pytest.mark.parametrize('code', [kc.EXIT_WRONG_PIN, kc.EXIT_FOREIGN])
+    @pytest.mark.parametrize('code', [kc.EXIT_STALE, kc.EXIT_FOREIGN,
+                                      kc.EXIT_RESET])
     def test_a_wrap_out_of_step_never_refuses(self, fake, code):
         fake.exit('add', code)
         assert _prepare(PIN, NEW) == (True, False)
+
+    def test_a_wrong_current_pin_refuses(self, fake):
+        fake.exit('add', kc.EXIT_WRONG_PIN)
+        assert _verdict(PIN, NEW) == ((False, kc.WRONG_PIN, 0), False)
+
+    def test_a_lockout_refuses_with_the_seconds(self, fake):
+        fake.exit('add', kc.EXIT_LOCKED_OUT)
+        fake.out('add', '90\n')
+        assert _verdict(PIN, NEW) == ((False, kc.LOCKED_OUT, 90), False)
+
+    def test_an_unreachable_helper_refuses_only_a_pin_it_holds(self, fake):
+        fake.exit('add', kc.EXIT_HELPER)
+        assert _verdict(PIN, NEW) == ((False, kc.REFUSED, 0), False)
+        assert _verdict(PIN, NEW, pin_held=False) == ((True, None, 0), False)
 
     def test_timeout_refuses(self, fake, monkeypatch):
         monkeypatch.setattr(kc, 'PREPARE_TIMEOUT_S', 0.5)
@@ -249,11 +296,11 @@ class TestChange:
         fake.sleep('add', 1)
         ready = []
         began = time.monotonic()
-        kc.prepare_change(PIN, NEW, ready.append)
+        kc.prepare_change(PIN, NEW, lambda *a: ready.append(a))
         assert time.monotonic() - began < 0.5
         assert ready == []
         _wait(lambda: ready)
-        assert ready == [True]
+        assert ready == [(True, None, 0)]
 
 
 class FakeConfig:
@@ -348,6 +395,24 @@ class TestPinChangeHook:
         assert _settings(settings_lock.change_pin, cfg, PIN, NEW, NEW) == (
             False, settings_lock.KEYRING_REFUSED)
 
+    @pytest.mark.parametrize('code,out,message', [
+        (kc.EXIT_WRONG_PIN, '', 'Current PIN is wrong.'),
+        (kc.EXIT_LOCKED_OUT, '60\n', 'Locked out — try again in 60s.')])
+    def test_helper_refusal_answers_before_set_pin(self, fake, monkeypatch,
+                                                   code, out, message):
+        # xx-keyring add asked the helper first (KeyringKeyPair, counted):
+        # SetPin is not asked, so the miss counts once.
+        import helper_client
+        import settings_lock
+        monkeypatch.setattr(helper_client, 'set_pin',
+                            lambda *_a: pytest.fail('SetPin asked'))
+        fake.exit('add', code)
+        fake.out('add', out)
+        cfg = FakeConfig(PIN, in_helper=True)
+        assert _settings(settings_lock.change_pin, cfg, PIN, NEW, NEW) == (
+            False, message)
+        assert [c['argv'] for c in fake.calls()] == [['add']]
+
     def test_settings_local_change_answers_later(self, fake):
         import settings_lock
         cfg = FakeConfig(PIN)
@@ -411,6 +476,59 @@ class TestRemovePinHook:
         assert ok is done
         _wait(lambda: len(fake.calls()) == 2)
         assert [c['argv'] for c in fake.calls()] == [['add'], [last]]
+
+
+class TestReset:
+    def test_reset_moves_the_old_keyring_aside(self, fake):
+        import settings_lock
+        fake.exit('unlock', kc.EXIT_RESET)
+        _note(PIN)
+        assert settings_lock.keyring_needs_reset() is True
+        later = []
+        assert settings_lock.reset_keyring(
+            PIN, lambda *a: later.append(a)) is None
+        _wait(lambda: later)
+        assert later == [(True, settings_lock.KEYRING_RESET_DONE)]
+        assert fake.calls()[-1] == {'argv': ['reset'], 'stdin': PIN + '\n'}
+        assert kc.needs_reset() is False
+
+    @pytest.mark.parametrize('code,out,ok,message', [
+        (kc.EXIT_WRONG_PIN, '', False, 'Current PIN is wrong.'),
+        (kc.EXIT_LOCKED_OUT, '30\n', False,
+         'Locked out — try again in 30s.'),
+        (kc.EXIT_HELPER, '', False, 'Could not reach the PIN service.'),
+        (kc.EXIT_IO, '', False, 'Could not start a fresh keyring.'),
+        (kc.EXIT_NOT_RESET, '', True,
+         'Saved passwords open again; nothing to reset.')])
+    def test_reset_verdicts(self, fake, code, out, ok, message):
+        import settings_lock
+        kc._state['reset'] = True
+        fake.exit('reset', code)
+        fake.out('reset', out)
+        later = []
+        settings_lock.reset_keyring(PIN, lambda *a: later.append(a))
+        _wait(lambda: later)
+        assert later == [(ok, message)]
+        assert kc.needs_reset() is (not ok)
+
+    def test_no_helper_says_so_at_once(self, fake, monkeypatch):
+        import settings_lock
+        monkeypatch.setenv('XX_WM_KEYRING', '0')
+        assert settings_lock.reset_keyring(PIN, lambda *a: None) == (
+            'Saved passwords are not available here.')
+
+
+class TestUserText:
+    def test_pin_once_and_fingerprint_are_said(self):
+        import settings_fingerprint
+        import settings_lock
+        assert 'once after each restart' in settings_lock.KEYRING_ONCE_NOTE
+        assert 'Fingerprint does not open' in settings_lock.KEYRING_ONCE_NOTE
+        rows = settings_fingerprint.plan_rows('ready', ['right-thumb'], True,
+                                              False)
+        assert ('add', settings_fingerprint.ADD_SUBTITLE) in rows
+        assert 'saved passwords' in settings_fingerprint.ADD_SUBTITLE
+        assert "can't be opened" in settings_lock.KEYRING_RESET_NOTE
 
 
 class TestLockScreenHook:
