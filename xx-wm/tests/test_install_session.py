@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: MPL-2.0
 """One shell per session (1.3) and session naming (1.6).
 
-Under GDM the wayland-session file starts xx-wm-session → phoc → xx-wm,
-so the systemd user unit (ExecStart=xx-wm, no compositor) must stay
-disabled there — otherwise two Python shells race for the IPC socket.
+Every session starts the shell directly (xx-wm-session under phoc,
+xx-wm-river-init, xx-wm-hyprland-init). The old systemd user unit
+xx-wm.service could start a second shell beside the session's own, so it
+is retired: not shipped, never enabled, and disabled and deleted by the
+installer on hosts that still have it.
 The OpenRC init script must use the meson-configured libexec path.
 """
 import subprocess
@@ -15,7 +17,7 @@ REPO = Path(__file__).parent.parent
 INSTALL_SH = REPO / 'scripts' / 'install.sh'
 OPENRC = REPO / 'launcher' / 'data' / 'openrc' / 'xx-wm'
 MESON_BUILD = REPO / 'launcher' / 'meson.build'
-UNIT = REPO / 'launcher' / 'data' / 'systemd' / 'xx-wm.service'
+RETIRED_UNIT = REPO / 'launcher' / 'data' / 'systemd' / 'xx-wm.service'
 DESKTOP = REPO / 'launcher' / 'data' / 'xx-wm.desktop.in'
 
 
@@ -39,55 +41,28 @@ def _function_body(script, name):
     return ''
 
 
-def test_disable_when_session_file_present(install_script):
+def test_enable_service_never_enables_the_shell_unit(install_script):
     body = _function_body(install_script, 'enable_service')
-    assert 'wayland-sessions/xx-wm.desktop' in body
-    assert 'disable --now xx-wm' in body
-
-
-def test_no_enable_now(install_script):
-    body = _function_body(install_script, 'enable_service')
+    assert 'enable xx-wm\n' not in body
+    assert 'enable xx-wm ' not in body
     assert 'enable --now xx-wm' not in body
+    assert 'systemctl --user start xx-wm' not in body
+    assert 'retire_user_unit' in body
 
 
-def test_enable_service_disables_user_unit_when_session_file_exists(
-        install_script):
-    body = _function_body(install_script, 'enable_service')
-    assert 'wayland-sessions/xx-wm.desktop' in body
-    assert 'disable --now xx-wm' in body
-    assert 'enable --now xx-wm' not in body
-    desktop_at = body.find('wayland-sessions/xx-wm.desktop')
-    disable_at = body.find('disable --now xx-wm')
-    enable_at = body.find('systemctl --user enable xx-wm')
-    assert desktop_at != -1
-    assert disable_at != -1
-    assert enable_at != -1
-    assert desktop_at < disable_at
-    assert desktop_at < enable_at
-    assert disable_at < enable_at
+def test_retire_user_unit_disables_without_stopping(install_script):
+    body = _function_body(install_script, 'retire_user_unit')
+    # Not --now: the unit may be the shell this install runs under.
+    assert 'systemctl --user disable xx-wm.service' in body
+    assert '--now' not in body
+    assert 'rm -f "$_ru_file"' in body
+    assert '/usr/share/systemd/user/xx-wm.service' in body
 
 
-def test_enable_kept_for_no_session_case(install_script):
-    body = _function_body(install_script, 'enable_service')
-    assert 'systemctl --user enable xx-wm' in body
-    desktop_at = body.find('wayland-sessions/xx-wm.desktop')
-    enable_at = body.find('systemctl --user enable xx-wm')
-    disable_at = body.find('disable --now xx-wm')
-    assert desktop_at != -1 and enable_at != -1
-    assert desktop_at < enable_at
-    assert desktop_at < disable_at
-
-
-def test_opt_in_text(install_script):
-    body = _function_body(install_script, 'enable_service')
-    assert 'start xx-wm' in body
-    assert 'NOT already xx-wm-session' in body
-
-
-def test_opt_in_is_start_not_enable(install_script):
-    body = _function_body(install_script, 'enable_service')
-    assert 'start xx-wm' in body
-    assert 'NOT already xx-wm-session' in body
+def test_shell_unit_is_not_shipped():
+    assert not RETIRED_UNIT.exists()
+    meson = MESON_BUILD.read_text(encoding='utf-8')
+    assert "'data/systemd/xx-wm.service'" not in meson
 
 
 def test_openrc_uses_configured_libexec():
@@ -114,7 +89,6 @@ def test_meson_configures_openrc():
 def test_names_xx_wm_session(install_script):
     assert 'PiercingOS' not in install_script
     assert 'Select the XX-WM session' in install_script
-    assert 'Description=XX-WM' in UNIT.read_text()
 
 
 def test_installer_names_the_xx_wm_session(install_script):
@@ -122,9 +96,7 @@ def test_installer_names_the_xx_wm_session(install_script):
     assert 'Select the XX-WM session' in install_script
 
 
-def test_unit_description_is_xx_wm():
-    text = UNIT.read_text(encoding='utf-8')
-    assert 'Description=XX-WM Shell' in text
+def test_session_file_is_named_xx_wm():
     desktop = DESKTOP.read_text(encoding='utf-8')
     assert 'Name=XX-WM' in desktop
 

@@ -117,6 +117,11 @@ def _extras(staged):
     link.parent.mkdir(parents=True)
     link.symlink_to('/usr/share/xx-wm/squeekboard')
     (home / '.cache' / 'piercing-dots').mkdir(parents=True)
+    # Left behind by an install from before xx-wm.service was retired.
+    retired = root / 'usr' / 'share' / 'systemd' / 'user' / 'xx-wm.service'
+    retired.parent.mkdir(parents=True, exist_ok=True)
+    retired.write_text('[Service]\nExecStart=/usr/bin/xx-wm\n')
+    made['retired'] = retired
     state = root / 'var' / 'lib' / 'xx-apps'
     state.mkdir(parents=True)
     (state / 'installed.json').write_text(json.dumps(
@@ -159,6 +164,7 @@ class TestUninstall:
             assert path.read_text() == 'keep', path
         assert extras['greetd'].read_text() == '[terminal]\nvt = 7\n'
         assert not extras['link'].is_symlink()
+        assert not extras['retired'].exists()
         home = staged['home']
         assert not (home / 'fonts' / 'JetBrainsMonoNerdFont-Regular.ttf').exists()
         assert not (home / 'fonts' / '.xx-wm-fonts').exists()

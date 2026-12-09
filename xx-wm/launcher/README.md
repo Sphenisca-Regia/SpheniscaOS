@@ -85,8 +85,7 @@ export XX_WM_USER=<user>  # the device's login user
 protocol XMLs in `/tmp/xx-wm-deploy/` on the device, then `sudo rsync`s
 it into the installed datadir `/usr/share/xx-wm/` (root-owned; no
 `--delete` there, so `phoc.ini` and sounds survive) and restarts the
-running shell: `systemctl --user restart xx-wm` only when that unit is
-active, otherwise `SIGUSR1` to the unique `python3
+running shell: `SIGUSR1` to the unique `python3
 /usr/share/xx-wm/main.py` child (the `/usr/bin/xx-wm` supervisor respawns
 it; never `TERM`/`HUP` — `Gio.Application` maps those to quit and the
 session would end). It never updates `/usr/bin/xx-wm` itself — wrapper
@@ -150,7 +149,7 @@ ps -p 1                            # systemd or OpenRC?
 
 - Wayland session: `wayland-sessions/xx-wm.desktop` (display managers only scan `*.desktop`)
 - Session launcher: `libexec/xx-wm-session` (phoc wrapper, sets GTK_THEME from config); the in-session `bin/xx-wm` starts the on-screen keyboard before the shell: xx-keyboard (built on Stevia, with the PiercingXX layouts), else phosh-osk-stevia, else squeekboard
-- systemd user service: `share/systemd/user/xx-wm.service` (`Restart=on-failure`); OpenRC (older pmOS images; pmOS v26.06 Phosh runs systemd, install.sh detects via `/run/systemd/system`): the session starts through tinydm or greetd so elogind registers it and polkit lets the helper's actions through (`docs/helper.md`, "Sessions and polkit"); `data/openrc/xx-wm` → `/etc/init.d/` is the last resort without one
+- No systemd user unit for the shell: every session starts it directly (`xx-wm-session` under phoc, `xx-wm-river-init`, `xx-wm-hyprland-init`). The old `xx-wm.service` (`WantedBy=graphical-session.target`) could start a second shell beside the session's own; it was retired in 2026-12, and `scripts/install.sh` disables it and deletes its file on hosts that still have it. OpenRC (older pmOS images; pmOS v26.06 Phosh runs systemd, install.sh detects via `/run/systemd/system`): the session starts through tinydm or greetd so elogind registers it and polkit lets the helper's actions through (`docs/helper.md`, "Sessions and polkit"); `data/openrc/xx-wm` → `/etc/init.d/` is the last resort without one
 - Keyboard layouts: xx-keyboard ships its own. `data/squeekboard/` (PiercingXX Colemak, incl. terminal/email/url variants) is for the squeekboard fallback → `datadir/xx-wm/squeekboard`, symlinked by install.sh to `~/.local/share/squeekboard/keyboards/`
 - phoc.ini: default `data/phoc.ini` plus per-device fragments under `data/phoc/` (`fairphone-5`, `furiphone-flx1`, `librem-5`, `tablet`, `qemu` for the Virtual-1 VM display) selected by install.sh; scale notes per device in `devices/*/notes.md`
 

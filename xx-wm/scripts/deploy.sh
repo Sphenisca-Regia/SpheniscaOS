@@ -38,10 +38,9 @@ DEST=/usr/share/xx-wm
 SYNC=/usr/local/libexec/xx-wm-deploy-sync
 RSYNC_FLAGS="-az --delete --exclude __pycache__"
 
-# Restart the running shell: the systemd user unit only when it is the
-# active shell (restarting an inactive unit under GDM would start a
-# second shell). Otherwise SIGUSR1 the unique python child; the
-# /usr/bin/xx-wm supervisor respawns it with fresh FDs. Gio.Application
+# Restart the running shell: SIGUSR1 the unique python child; the
+# /usr/bin/xx-wm supervisor respawns it with fresh FDs. (There is no
+# systemd user unit for the shell: every session starts it directly.) Gio.Application
 # maps TERM/INT/HUP to quit (wait 0 → wrapper exits → phoc -E dies),
 # so iterate never uses those.
 # The child is matched on comm=python3 so the SSH controller (bash) cannot
@@ -51,24 +50,18 @@ RSYNC_FLAGS="-az --delete --exclude __pycache__"
 RESTART_CMD='
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
-if command -v systemctl >/dev/null 2>&1 \
-   && [ "$(ps -p 1 -o comm=)" = systemd ] \
-   && systemctl --user is-active --quiet xx-wm; then
-    systemctl --user restart xx-wm
+# Match on comm=python3 so the SSH controller (bash) cannot match.
+pid=$(ps -u "$(id -un)" -o pid=,comm=,args= | while read -r p c rest; do
+    [ "$c" = python3 ] || continue
+    case $rest in
+        */usr/share/xx-wm/main.py*) echo "$p" ;;
+    esac
+done)
+if [ -n "$pid" ] && [ "$(echo "$pid" | wc -l)" -eq 1 ]; then
+    kill -USR1 "$pid"
 else
-    # Match on comm=python3 so the SSH controller (bash) cannot match.
-    pid=$(ps -u "$(id -un)" -o pid=,comm=,args= | while read -r p c rest; do
-        [ "$c" = python3 ] || continue
-        case $rest in
-            */usr/share/xx-wm/main.py*) echo "$p" ;;
-        esac
-    done)
-    if [ -n "$pid" ] && [ "$(echo "$pid" | wc -l)" -eq 1 ]; then
-        kill -USR1 "$pid"
-    else
-        echo "no unique python3 /usr/share/xx-wm/main.py to restart (got: $pid)" >&2
-        exit 1
-    fi
+    echo "no unique python3 /usr/share/xx-wm/main.py to restart (got: $pid)" >&2
+    exit 1
 fi'
 
 if [ "$DRY_RUN" = 1 ]; then
@@ -77,7 +70,7 @@ if [ "$DRY_RUN" = 1 ]; then
     echo "[dry-run] rsync $RSYNC_FLAGS $REPO_DIR/../common/xx_ui/ ${TARGET}:<staging>/xx_ui/"
     echo "[dry-run] rsync -az $REPO_DIR/launcher/data/wayland.xml $REPO_DIR/launcher/data/wlr-foreign-toplevel-management-unstable-v1.xml $REPO_DIR/launcher/data/wlr-output-power-management-unstable-v1.xml $REPO_DIR/launcher/data/virtual-pointer-unstable-v1.xml $REPO_DIR/launcher/data/wlr-screencopy-unstable-v1.xml $REPO_DIR/launcher/data/phosh-private.xml ${TARGET}:<staging>/"
     echo "[dry-run] ssh $TARGET sudo rsync -a --chown=root:root <staging>/ ${DEST}/"
-    echo "[dry-run] restart: systemctl --user restart xx-wm if active, else SIGUSR1 unique python3 /usr/share/xx-wm/main.py (wrapper respawns)"
+    echo "[dry-run] restart: SIGUSR1 unique python3 /usr/share/xx-wm/main.py (wrapper respawns)"
     exit 0
 fi
 

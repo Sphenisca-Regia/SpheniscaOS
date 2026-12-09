@@ -8,7 +8,6 @@ started keep writing, SIGHUP tears the session down, and a shell that
 crash-loops at startup ends the session with a failure status that
 systemd's Restart=on-failure and OpenRC's respawn can see.
 """
-import configparser
 import os
 import re
 import shutil
@@ -23,7 +22,6 @@ import pytest
 REPO = Path(__file__).parent.parent
 DATA = REPO / 'launcher' / 'data'
 WRAPPER_IN = DATA / 'xx-wm.in'
-UNIT = DATA / 'systemd' / 'xx-wm.service'
 OPENRC = DATA / 'openrc' / 'xx-wm'
 INSTALL_SH = REPO / 'scripts' / 'install.sh'
 
@@ -258,13 +256,6 @@ class TestCrashLoop:
 
 
 class TestServiceRestartPolicy:
-    def test_systemd_unit_gives_up_after_a_few_failures(self):
-        unit = configparser.ConfigParser(strict=False, interpolation=None)
-        unit.read_string(UNIT.read_text(encoding='utf-8'))
-        assert unit['Service']['Restart'] == 'on-failure'
-        assert int(unit['Unit']['StartLimitBurst']) > 0
-        assert int(unit['Unit']['StartLimitIntervalSec']) >= 300
-
     def test_openrc_respawn_is_bounded(self):
         text = OPENRC.read_text(encoding='utf-8')
         assert 'respawn_max=0' not in text
@@ -347,9 +338,11 @@ class TestInstallStatus:
         rundir = tmp_path / 'systemd'
         rundir.mkdir()
         funcs = tmp_path / 'funcs.sh'
-        funcs.write_text(_extract(['is_systemd', 'has_openrc', 'enable_service']))
+        funcs.write_text(_extract(['is_systemd', 'has_openrc',
+                                   'retire_user_unit', 'enable_service']))
         env = dict(os.environ, PATH='%s:%s' % (bindir, os.environ['PATH']),
-                   SUDO='', XX_WM_SYSTEMD_RUN_DIR=str(rundir))
+                   SUDO='', XX_WM_SYSTEMD_RUN_DIR=str(rundir),
+                   XX_WM_RETIRED_UNIT=str(tmp_path / 'absent.service'))
         proc = subprocess.run(['sh', '-c', '. "%s"; enable_service' % funcs],
                               capture_output=True, text=True, env=env,
                               timeout=30, check=False)

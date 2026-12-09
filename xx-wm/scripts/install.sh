@@ -1102,27 +1102,35 @@ write_openrc_conf() {
         echo "warn: could not write /etc/conf.d/xx-wm" >&2
 }
 
+# The shell has no systemd user unit any more: every session starts it
+# directly (xx-wm-session from xx-wm.desktop, the river and Hyprland init
+# scripts). Installs before 2026-12 shipped xx-wm.service and enabled it
+# on hosts without the session file; it could start a second shell beside
+# the session's own. Disable it (without --now: it may be the shell this
+# install runs under; it is gone after the next login) and delete the
+# file meson left behind, which a new meson install no longer owns.
+retire_user_unit() {
+    _ru_file=${XX_WM_RETIRED_UNIT:-/usr/share/systemd/user/xx-wm.service}
+    [ -e "$_ru_file" ] || return 0
+    systemctl --user disable xx-wm.service 2>/dev/null || true
+    if $SUDO rm -f "$_ru_file"; then
+        echo "removed the retired systemd user unit $_ru_file (the session starts the shell)."
+    else
+        echo "warn: could not remove $_ru_file; disable it: systemctl --user disable xx-wm.service" >&2
+    fi
+}
+
 enable_service() {
     _es_status=0
     if is_systemd; then
+        retire_user_unit
         systemctl --user daemon-reload 2>/dev/null || true
         # Re-apply the saved charge limit and network blocks at boot.
         $SUDO systemctl enable xx-wm-helper-boot.service 2>/dev/null || {
             echo "warn: enable xx-wm-helper-boot.service failed" >&2
             _es_status=1
         }
-        if [ -f /usr/share/wayland-sessions/xx-wm.desktop ]; then
-            # Idempotent: a previous install.sh always-enabled the unit.
-            # --now stops a running duplicate if we are somehow inside a session.
-            systemctl --user disable --now xx-wm 2>/dev/null || true
-            echo "wayland-session installed; systemd --user xx-wm disabled (would double-start under GDM)."
-            echo "Opt-in only from a session that is NOT already xx-wm-session:"
-            echo "  systemctl --user start xx-wm"
-            echo "Do not 'enable --now' under GDM: WantedBy=graphical-session.target would start a second Python shell."
-        else
-            systemctl --user enable xx-wm 2>/dev/null || \
-                echo "warn: enable the service after first login: systemctl --user enable xx-wm" >&2
-        fi
+        echo "The shell starts from its session: pick XX-WM in the greeter, or set greetd's autologin."
     elif has_openrc; then
         # OpenRC hosts (older pmOS images). polkit grants the helper's
         # actions only to a caller in an active logind session, and only

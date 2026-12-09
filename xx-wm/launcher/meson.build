@@ -382,14 +382,10 @@ configure_file(
   install_dir: join_paths(get_option('datadir'), 'wayland-sessions'),
 )
 
-# systemd user service
-configure_file(
-  input: 'data/systemd/xx-wm.service',
-  output: 'xx-wm.service',
-  configuration: session_conf,
-  install: true,
-  install_dir: join_paths(get_option('datadir'), 'systemd', 'user'),
-)
+# No systemd user unit for the shell: every session starts it directly
+# (xx-wm-session under phoc, xx-wm-river-init, xx-wm-hyprland-init). The
+# old xx-wm.service could start a second shell beside the session's own;
+# scripts/install.sh disables and deletes it on hosts that still have it.
 
 # Session target, started by the in-session wrapper once phoc is up: pulls
 # graphical-session.target in (BindsTo), which xdg-desktop-portal.service

@@ -86,7 +86,13 @@ has_openrc() {
 
 stop_services() {
     if is_systemd; then
+        # xx-wm.service is retired (the session starts the shell); an
+        # install from before 2026-12 may still have it enabled.
         run systemctl --user disable --now xx-wm 2>/dev/null || true
+        if [ -e "$ROOT/usr/share/systemd/user/xx-wm.service" ]; then
+            as_root rm -f "$ROOT/usr/share/systemd/user/xx-wm.service" || \
+                warn "could not remove $ROOT/usr/share/systemd/user/xx-wm.service"
+        fi
         as_root systemctl disable --now xx-wm-helper-boot.service \
             2>/dev/null || true
     elif has_openrc; then

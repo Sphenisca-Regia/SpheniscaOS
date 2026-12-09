@@ -213,12 +213,47 @@ def test_enable_service_systemd_branch(tmp_path):
     rundir.mkdir()
     env = {'PATH': '%s:%s' % (bindir, os.environ['PATH']),
            'SUDO': '',
-           'XX_WM_SYSTEMD_RUN_DIR': str(rundir)}
-    proc = _run_funcs(['is_systemd', 'has_openrc', 'enable_service'],
+           'XX_WM_SYSTEMD_RUN_DIR': str(rundir),
+           'XX_WM_RETIRED_UNIT': str(tmp_path / 'absent.service')}
+    proc = _run_funcs(['is_systemd', 'has_openrc', 'retire_user_unit',
+                       'enable_service'],
                       'enable_service', tmp_path, env)
     assert proc.returncode == 0
-    assert 'rc-update' not in log.read_text()
-    assert 'enable xx-wm' in log.read_text()
+    calls = log.read_text()
+    assert 'rc-update' not in calls
+    assert 'systemctl enable xx-wm-helper-boot.service' in calls
+    # The shell has no user unit: it is never enabled or started.
+    assert '--user enable' not in calls
+    assert '--user start' not in calls
+    # Nothing to retire on a fresh host.
+    assert 'disable xx-wm.service' not in calls
+
+
+def test_enable_service_retires_the_old_shell_unit(tmp_path):
+    bindir = tmp_path / 'bin'
+    bindir.mkdir()
+    log = tmp_path / 'calls.log'
+    _write_stub(bindir, 'systemctl',
+                'echo "systemctl $*" >> "%s"\nexit 0\n' % log)
+    rundir = tmp_path / 'systemd'
+    rundir.mkdir()
+    old = tmp_path / 'user' / 'xx-wm.service'
+    old.parent.mkdir()
+    old.write_text('[Service]\nExecStart=/usr/bin/xx-wm\n')
+    env = {'PATH': '%s:%s' % (bindir, os.environ['PATH']),
+           'SUDO': '',
+           'XX_WM_SYSTEMD_RUN_DIR': str(rundir),
+           'XX_WM_RETIRED_UNIT': str(old)}
+    proc = _run_funcs(['is_systemd', 'has_openrc', 'retire_user_unit',
+                       'enable_service'],
+                      'enable_service', tmp_path, env)
+    assert proc.returncode == 0, proc.stderr
+    calls = log.read_text()
+    # Disabled without --now: it may be the running shell.
+    assert 'systemctl --user disable xx-wm.service' in calls
+    assert 'disable --now xx-wm' not in calls
+    assert not old.exists()
+    assert 'removed the retired systemd user unit' in proc.stdout
 
 
 def test_has_openrc_false_under_systemd(tmp_path):
