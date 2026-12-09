@@ -26,7 +26,9 @@ require("hyprland/host").use("sphenisca")
 -- session-wide services it starts belong to the session, not to a profile.
 require("hyprland/env")
 require("hyprland/general")
-require("hyprland/keybinds")
+-- piercing-dots' keybinds.lua with the phone's changes, each key bound once.
+-- The same file serves keyboard mode (hypr/handset/keyboard.lua).
+assert(loadfile(here .. "/keybinds.lua"))("desk")
 require("hyprland/rules")
 require("hyprland/hypr-dynamic-cursor")
 

@@ -43,7 +43,10 @@ makedepends=(git)
 #   scripts/distro sets SPHENISCA_GIT to a local mirror (git+file://...) and
 #   SPHENISCA_COMMIT to the commit under test; PIERCING_DOTS_GIT and
 #   PIERCING_DOTS_COMMIT do the same for piercing-dots.
-_pd_commit=${PIERCING_DOTS_COMMIT:-55ea1d33707fb85285f27d0c7eced52a6c98aec3}
+#   The default SpheniscaOS pin predates xx-wm/desk/keybinds.lua; it has to
+#   move to a published commit that has the file before a build without
+#   SPHENISCA_COMMIT works.
+_pd_commit=${PIERCING_DOTS_COMMIT:-d2d84c224a3884f8ffc7132b7baa7373061b14f7}
 _pd_git=${PIERCING_DOTS_GIT:-git+https://github.com/PiercingXX/piercing-dots.git}
 _commit=${SPHENISCA_COMMIT:-63fa4466c27b7cf61d47b0b79b994049caf84205}
 _git=${SPHENISCA_GIT:-git+https://github.com/Sphenisca-Regia/SpheniscaOS.git}
@@ -83,7 +86,7 @@ prepare() {
     cp -R "$pd/resources/.scripts" "$out/scripts"
     # The bar and the wallpaper are the desk's own, not piercing-dots'.
     local desk="$srcdir/SpheniscaOS/xx-wm/desk"
-    cp "$desk/init.lua" "$desk/overlay.lua" "$desk/README.md" \
+    cp "$desk/init.lua" "$desk/overlay.lua" "$desk/keybinds.lua" "$desk/README.md" \
         "$desk/hyprpaper.conf" "$desk/wallpaper.png" "$out/"
     mkdir -p "$out/waybar"
     cp "$desk/waybar/config.jsonc" "$desk/waybar/style.css" "$out/waybar/"

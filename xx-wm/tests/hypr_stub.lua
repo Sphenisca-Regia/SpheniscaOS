@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MPL-2.0
 -- A stand-in for Hyprland's `hl` table: every call is printed as one line,
--- `CALL <dotted name> <args>`, with tables serialised with sorted keys.
+-- `CALL <dotted name> <args>`, with tables serialised with sorted keys; a
+-- call returns `{ name = <dotted name>, arg = <first argument> }`.
 -- Run as `lua hypr_stub.lua <entry file>`; it never talks to a compositor.
 
 local out = print
@@ -49,7 +50,9 @@ local function recorder(name)
             if name == "on" and os.getenv("XX_STUB_FIRE_START") and args[1] == "hyprland.start" then
                 args[2]()
             end
-            return { name = name }
+            -- The result names the call and carries its first argument, so
+            -- a bind's line shows what it runs.
+            return { name = name, arg = args[1] }
         end,
     })
 end

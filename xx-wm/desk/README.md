@@ -10,9 +10,10 @@ wallpaper. The `xx-desk-piercing` package
 
 | What | Where | Owner |
 |---|---|---|
-| Entry file | `$XDG_CONFIG_HOME/hypr/hyprland.lua`; it does `require("xx/active")` | hypr-handset lane |
+| Entry file | `/usr/share/xx-os/hypr/hyprland.lua`, which the session starts Hyprland on (`--config`); it does `require("xx/active")`. Nothing in `~/.config/hypr` is needed besides the link below | hypr-handset lane |
 | Mode link | `$XDG_CONFIG_HOME/hypr/xx/active` → `/usr/share/xx-os/hypr/handset` or `/usr/share/xx-os/hypr/desk` | xx-dock (sets it, then `hyprctl reload`) |
 | Desk profile | `/usr/share/xx-os/hypr/desk/init.lua` (Lua finds it as `xx/active/init.lua`) | this package |
+| Desk binds | `/usr/share/xx-os/hypr/desk/keybinds.lua`: only `hl.bind` and `hl.gesture`. The desk profile runs it, and the handset profile feeds it in keyboard mode (C1) | this package |
 | Desk programs | `xx-desk.target` (user) | xx-dock defines, starts and stops it |
 | Device hook | `/usr/share/xx-os/hypr/device.lua` (optional) | the device package |
 
@@ -21,6 +22,7 @@ Installed tree:
 ```
 /usr/share/xx-os/hypr/desk/
   init.lua          entry: piercing-dots files, then overlay.lua
+  keybinds.lua      the binds: piercing-dots' keybinds.lua plus the phone's changes
   overlay.lua       what differs on the phone
   piercing-dots/    dots/hypr/hyprland/ from the pinned commit (hyprland/*.lua, hosts/, scripts/)
   scripts/          resources/.scripts/ from the pinned commit, minus the package and update scripts
@@ -58,7 +60,8 @@ have put there.
   piercing-dots' `execs.lua` is not loaded.
 - It restores `package.path` after loading the piercing-dots files.
 - It writes no files, and never runs piercing-dots' `install.sh`.
-- Binds it changes are unbound first, so each key has one action.
+- Each key is bound once: `keybinds.lua` records piercing-dots' binds, replaces the
+  ones the phone changes, then binds them. Nothing is unbound.
 
 ## Device hook
 
@@ -83,16 +86,26 @@ On the phone, compared with piercing-dots:
   scale. The panel rule comes from the device hook.
 - **Rendering.** Blur and inactive opacity are off until Panthor (M6).
 - **Apps.** Binds for apps with no aarch64 package in ALARM start the first one
-  present; the chains are in `overlay.lua`, and the table in the design doc §4.3
+  present; the chains are in `keybinds.lua`, and the table in the design doc §4.3
   lists them.
 - **Power.** Power off and suspend go to logind over D-Bus, and the lock bind is
   `loginctl lock-session`.
-- **Top bar.** Super+R toggles the `xx-desk-waybar` unit.
+- **Top bar.** Super+R toggles the `xx-desk-waybar` unit (desk mode only).
 - **Lock.** `misc:allow_session_lock_restore` is on, as in the handset profile: a
   reload re-reads it from the active profile, and a shell restarted while the session
   is locked must be able to take the lock back.
 
 Everything else is piercing-dots as it is.
+
+## Keyboard mode
+
+With a hardware keyboard and no monitor (C1), the handset profile stays and feeds
+`keybinds.lua` in (`hypr/handset/keyboard.lua`). It gets the same binds as the
+desk, with two differences: no Super+R (there is no desk bar to toggle), and no
+second three-finger workspace swipe (the handset profile has one). The file calls
+nothing in `hl` but `hl.bind` and `hl.gesture`; anything else piercing-dots'
+keybinds.lua calls is logged and skipped. If piercing-dots' file fails to load, no
+desk bind is made and keyboard mode uses its own minimal set.
 
 ## Top bar
 

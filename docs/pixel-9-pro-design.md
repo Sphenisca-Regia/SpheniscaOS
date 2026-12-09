@@ -278,7 +278,7 @@ differ on the phone:
 
 | piercing-dots file | Taken as-is | Overridden on the phone, and why |
 |---|---|---|
-| `keybinds.lua` | All binds, gestures, workspaces | Commands for apps with no aarch64 build (list below). The shutdown binds go through logind. |
+| `keybinds.lua` | All binds, gestures, workspaces | Commands for apps with no aarch64 build (list below). The shutdown binds go through logind. As built: `xx-wm/desk/keybinds.lua` records piercing-dots' binds, swaps in the phone's, and binds each key once. The desk profile and keyboard mode (C1) both load it. |
 | `general.lua` | Input, gaps, borders, dwindle, misc, curves, animations | **Monitor and device lines.** The `DSI-1 transform = 3` and goodix touchscreen rules would rotate the Pixel's DSI panel, and the LG monitor lines name the owner's desk. Replaced by a generic rule for external monitors and the phone panel's rule from the device package. **Blur (3 passes, xray) and inactive opacity are off until Panthor works (M6)**, because llvmpipe can't afford them. |
 | `rules.lua` | Window rules | Workspaces 1-5 are pinned to the LG monitors. Replaced: `xx-dock` puts workspaces on whatever monitor is connected. |
 | `execs.lua` | Session-wide services: keyring, polkit, clipboard, hypridle, environment export | Dropped on the phone: SynoDrive, the SteelSeries sink, docker-desktop, easyeffects and `hyprpm reload` (no plugins). Waybar and the launcher move to `xx-desk.target`. As built: not loaded at all; waybar, hyprpaper and nm-applet are `xx-desk.target` units, and fuzzel needs none |
@@ -322,6 +322,14 @@ on SpheniscaOS. The overlay keeps only what is the phone's own:
 - logind power binds;
 - app fallbacks;
 - the waybar toggle.
+
+The binds are not in the overlay: they are in `xx-wm/desk/keybinds.lua`, which calls
+nothing in `hl` but `hl.bind` and `hl.gesture`. It runs piercing-dots' file against a
+recorder (any other `hl` call is logged and skipped), replaces the 11 keys the phone
+changes (six app fallbacks, four power and lock keys, the bar toggle), and then binds
+every key once. Nothing is unbound. Keyboard mode (C1) loads the same file
+into the handset profile. There it leaves out Super+R (no desk bar) and the
+three-finger swipe (the handset profile already has it).
 
 `execs.lua` is not loaded by the desk profile at all. Session-wide services belong to
 the session, and waybar, hyprpaper and nm-applet are `xx-desk.target` user units.

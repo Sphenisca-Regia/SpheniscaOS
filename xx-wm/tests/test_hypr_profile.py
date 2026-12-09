@@ -168,7 +168,7 @@ class TestKeyboardMode:
         _write_mode(tmp_path, 'keyboard\n')
         lines = _run(_env(tmp_path, XX_OS_HYPR_DIR=str(root)), root / 'hyprland.lua')
         assert [ln for ln in _calls(lines, 'bind')] == [
-            'CALL bind "SUPER + T" {name="dsp.exec_cmd"}']
+            'CALL bind "SUPER + T" {arg="kitty",name="dsp.exec_cmd"}']
 
     def test_json_mode_file(self, tmp_path):
         root = _root_with_desk_binds(tmp_path, 'hl.bind("SUPER + T", nil)\n')
