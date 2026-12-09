@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: MPL-2.0
+# Maintainer: SpheniscaOS <https://spheniscaregia.com>
+# xx-desk-piercing: the docked desk profile (xx-wm/desk/, design doc 4.3). The
+# owner's piercing-dots Hyprland desktop at a pinned commit, plus the phone
+# overlay and the desk's own top bar and wallpaper, installed read-only under /usr/share/xx-os/hypr/desk/ with its user
+# units under xx-desk.target.
+#
+# Config and shell glue only: no install script, nothing in /etc, nothing run
+# at install time. piercing-dots' install.sh is never run: on the phone it
+# would write greetd config to /etc and install packages.
+pkgname=xx-desk-piercing
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Docked desk profile for SpheniscaOS: the piercing-dots Hyprland desktop with a phone overlay'
+arch=(any)
+url=https://spheniscaregia.com
+license=(MPL-2.0 MIT)
+# Every program a desk bind, the bar or a desk unit starts directly, and the
+# fonts the bar uses (Fira Sans, JetBrainsMono Nerd Font for the clock, Font
+# Awesome 7 for the icons). All are in Arch Linux ARM's aarch64 repositories
+# (checked 2026-12-09). Desk packages live here, not in packages.tsv.
+depends=(
+    hyprland waybar hyprpaper fuzzel kitty network-manager-applet
+    bash systemd util-linux libnotify jq
+    grim slurp wl-clipboard cliphist
+    wireplumber libpulse pavucontrol brightnessctl
+    tmux yazi neovim nautilus gimp mission-center opencode chromium htop gum
+    gnome-control-center xdg-utils
+    ttf-fira-sans ttf-jetbrains-mono-nerd
+    otf-font-awesome
+)
+optdepends=(
+    'flatpak: the Flatpak builds of Waterfox, Obsidian or VS Code, which the binds try first'
+    'firefox: browser if Chromium is missing'
+)
+makedepends=(git)
+
+# Sources, each at a pinned commit.
+# - piercing-dots: the owner's desktop (MIT). The pin is the host-profile (C5)
+#   branch head until the owner merges it; then it moves to a main commit.
+# - SpheniscaOS: this repository, for xx-wm/desk/ (overlay, bar, wallpaper). For development,
+#   scripts/distro sets SPHENISCA_GIT to a local mirror (git+file://...) and
+#   SPHENISCA_COMMIT to the commit under test; PIERCING_DOTS_GIT and
+#   PIERCING_DOTS_COMMIT do the same for piercing-dots.
+_pd_commit=${PIERCING_DOTS_COMMIT:-55ea1d33707fb85285f27d0c7eced52a6c98aec3}
+_pd_git=${PIERCING_DOTS_GIT:-git+https://github.com/PiercingXX/piercing-dots.git}
+_commit=${SPHENISCA_COMMIT:-63fa4466c27b7cf61d47b0b79b994049caf84205}
+_git=${SPHENISCA_GIT:-git+https://github.com/Sphenisca-Regia/SpheniscaOS.git}
+source=("piercing-dots::$_pd_git#commit=$_pd_commit"
+        "SpheniscaOS::$_git#commit=$_commit")
+sha256sums=('SKIP'
+            'SKIP')
+
+_dest=/usr/share/xx-os/hypr/desk
+
+# piercing-dots scripts that install packages or update the system. XX-OS
+# updates itself, so they are not shipped; the settings menu skips items
+# whose script is missing, and piercing-dots hides them on ID=sphenisca anyway.
+_excluded=(
+    PiercingXX-Settings-Menu/update-system.sh
+    PiercingXX-Settings-Menu/terminal-software-manager.sh
+    PiercingXX-Settings-Menu/update-piercingXX.sh
+    PiercingXX-Settings-Menu/update-mirrors.sh
+    PiercingXX-Settings-Menu/clean-system.sh
+)
+
+_units=(xx-desk-waybar.service xx-desk-wallpaper.service xx-desk-nm-applet.service)
+
+# Version: overlay commits, then piercing-dots commits (both only grow).
+pkgver() {
+    printf '0.1.0.r%s.%s' \
+        "$(git -C SpheniscaOS rev-list --count HEAD)" \
+        "$(git -C piercing-dots rev-list --count HEAD)"
+}
+
+prepare() {
+    local pd="$srcdir/piercing-dots" out="$srcdir/desk" f
+    rm -rf "$out"
+    mkdir -p "$out/piercing-dots"
+
+    cp -R "$pd/dots/hypr/hyprland" "$out/piercing-dots/hyprland"
+    cp -R "$pd/resources/.scripts" "$out/scripts"
+    # The bar and the wallpaper are the desk's own, not piercing-dots'.
+    local desk="$srcdir/SpheniscaOS/xx-wm/desk"
+    cp "$desk/init.lua" "$desk/overlay.lua" "$desk/README.md" \
+        "$desk/hyprpaper.conf" "$desk/wallpaper.png" "$out/"
+    mkdir -p "$out/waybar"
+    cp "$desk/waybar/config.jsonc" "$desk/waybar/style.css" "$out/waybar/"
+    install -m755 "$desk/waybar/power-menu.sh" "$out/waybar/power-menu.sh"
+
+    for f in "${_excluded[@]}"; do
+        [ -f "$out/scripts/$f" ] || { echo "excluded script missing: $f" >&2; return 1; }
+        rm "$out/scripts/$f"
+    done
+
+    # The copies read their scripts and bar files from the package, never
+    # from a ~/.scripts or ~/.config/waybar a workstation install left behind.
+    grep -rlIZ -e '\.scripts/' -e '\.config/waybar/' "$out" | xargs -0 -r sed -i \
+        -e "s#~/\.scripts/#$_dest/scripts/#g" \
+        -e "s#\$HOME/\.scripts/#$_dest/scripts/#g" \
+        -e "s#\${HOME}/\.scripts/#$_dest/scripts/#g" \
+        -e "s#~/\.config/waybar/#$_dest/waybar/#g" \
+        -e "s#\$HOME/\.config/waybar/#$_dest/waybar/#g" \
+        -e "s#\${HOME}/\.config/waybar/#$_dest/waybar/#g"
+    # shellcheck disable=SC2016 # literal $HOME in the pattern
+    if grep -rnIE '(~|\$HOME|\$\{HOME\})/\.(scripts|config/waybar)/' "$out"; then
+        echo "home paths left after the rewrite (above)" >&2
+        return 1
+    fi
+}
+
+package() {
+    local unitdir="$pkgdir/usr/lib/systemd/user" u
+    install -d "$pkgdir$_dest"
+    cp -R --no-preserve=ownership "$srcdir/desk/." "$pkgdir$_dest/"
+
+    for u in "${_units[@]}"; do
+        install -Dm644 "$srcdir/SpheniscaOS/xx-wm/desk/units/$u" "$unitdir/$u"
+        # Enabled by the package, not per user: xx-dock starts the target.
+        install -d "$unitdir/xx-desk.target.wants"
+        ln -s "../$u" "$unitdir/xx-desk.target.wants/$u"
+    done
+
+    install -Dm644 "$srcdir/piercing-dots/LICENSE" \
+        "$pkgdir/usr/share/licenses/$pkgname/piercing-dots-LICENSE"
+}

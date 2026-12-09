@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: MPL-2.0
+//
+// The desk top bar: piercing-dots' layout (workspaces and the window title
+// on the left, the clock in the middle, status on the right), with only
+// modules for what the phone has. Started by xx-desk-waybar.service.
+//
+// Not here, on purpose: wlogout (power goes to logind through power-menu.sh),
+// swaync (the shell owns notifications, C3), hyprlock (the XX-WM lock, C2),
+// mpd and the Skippy desk module.
+//
+// Glyphs are Font Awesome 7 (otf-font-awesome 7.3.1 in ALARM aarch64), each
+// checked against that package's fonts: f011 power-off, f240-f244 battery
+// levels, f0e7 bolt, f1e6 plug, f028 volume-high, f027 volume-low, f6a9
+// volume-xmark (Free Solid); f294 bluetooth-b (Brands).
+{
+    "layer": "top",
+    "position": "top",
+    "height": 30,
+    "spacing": 4,
+
+    "modules-left": ["hyprland/workspaces", "hyprland/window"],
+    "modules-center": ["clock"],
+    "modules-right": [
+        "tray",
+        "custom/xx-bar-status",
+        "pulseaudio",
+        "bluetooth",
+        "battery",
+        "custom/power"
+    ],
+
+    "hyprland/workspaces": {
+        "format": "{name}",
+        "on-click": "activate",
+        "all-outputs": true,
+        "sort-by-number": true,
+        "on-scroll-up": "hyprctl dispatch 'hl.dsp.focus({ workspace = \"e+1\" })'",
+        "on-scroll-down": "hyprctl dispatch 'hl.dsp.focus({ workspace = \"e-1\" })'"
+    },
+
+    "hyprland/window": {
+        "format": "{}",
+        "max-length": 60,
+        "icon": true,
+        "icon-size": 20
+    },
+
+    "clock": {
+        "format": "{:%H:%M %a %b %d}",
+        "tooltip-format": "<tt><small>{calendar}</small></tt>",
+        "calendar": {
+            "mode": "month",
+            "weeks-pos": "right",
+            "on-scroll": 1,
+            "format": {
+                "months": "<span color='#d6d6d6'><b>{}</b></span>",
+                "days": "<span color='#f2f2f2'><b>{}</b></span>",
+                "weeks": "<span color='#a8a8a8'><b>W{}</b></span>",
+                "weekdays": "<span color='#c8c8c8'><b>{}</b></span>",
+                "today": "<span color='#ffffff'><b><u>{}</u></b></span>"
+            }
+        },
+        "actions": {
+            "on-click-right": "mode",
+            "on-scroll-up": "shift_up",
+            "on-scroll-down": "shift_down"
+        }
+    },
+
+    // nm-applet (xx-desk-nm-applet.service) sits here.
+    "tray": {
+        "icon-size": 18,
+        "spacing": 8,
+        "show-passive-items": true
+    },
+
+    // Slot for the modem and call state (design doc 4.3). xx-bar-status is a
+    // planned Rust helper, not built yet; until it is installed, exec-if
+    // fails and waybar leaves the module out. The contract it must meet is
+    // in ../README.md, "Bar status slot".
+    "custom/xx-bar-status": {
+        "exec": "/usr/libexec/xx-bar-status --waybar",
+        "exec-if": "test -x /usr/libexec/xx-bar-status",
+        "return-type": "json",
+        "restart-interval": 30,
+        "escape": true,
+        "tooltip": true
+    },
+
+    "pulseaudio": {
+        "format": "{icon}  {volume}%",
+        "format-muted": "  MUTE",
+        "format-icons": { "default": ["", ""] },
+        "on-click": "pavucontrol",
+        "tooltip": false
+    },
+
+    "bluetooth": {
+        "format": "",
+        "format-disabled": "",
+        "format-off": "",
+        "format-connected": " {num_connections}",
+        "tooltip-format-connected": "{device_enumerate}",
+        "tooltip-format-enumerate-connected": "{device_alias}",
+        "on-click": "gnome-control-center bluetooth"
+    },
+
+    "battery": {
+        "states": { "warning": 30, "critical": 15 },
+        "format": "{icon}   {capacity}%",
+        "format-charging": "   {capacity}%",
+        "format-plugged": "   {capacity}%",
+        "format-icons": ["", "", "", "", ""]
+    },
+
+    "custom/power": {
+        "format": "",
+        "tooltip-format": "Lock, suspend, restart or power off",
+        "on-click": "/usr/share/xx-os/hypr/desk/waybar/power-menu.sh"
+    }
+}

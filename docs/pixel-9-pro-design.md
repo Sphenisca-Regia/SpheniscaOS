@@ -272,9 +272,9 @@ differ on the phone:
 | `keybinds.lua` | All binds, gestures, workspaces | Commands for apps with no aarch64 build (list below). The shutdown binds go through logind. |
 | `general.lua` | Input, gaps, borders, dwindle, misc, curves, animations | **Monitor and device lines.** The `DSI-1 transform = 3` and goodix touchscreen rules would rotate the Pixel's DSI panel, and the LG monitor lines name the owner's desk. Replaced by a generic rule for external monitors and the phone panel's rule from the device package. **Blur (3 passes, xray) and inactive opacity are off until Panthor works (M6)**, because llvmpipe can't afford them. |
 | `rules.lua` | Window rules | Workspaces 1-5 are pinned to the LG monitors. Replaced: `xx-dock` puts workspaces on whatever monitor is connected. |
-| `execs.lua` | Session-wide services: keyring, polkit, clipboard, hypridle, environment export | Dropped on the phone: SynoDrive, the SteelSeries sink, docker-desktop, easyeffects and `hyprpm reload` (no plugins). Waybar and the launcher move to `xx-desk.target`. |
+| `execs.lua` | Session-wide services: keyring, polkit, clipboard, hypridle, environment export | Dropped on the phone: SynoDrive, the SteelSeries sink, docker-desktop, easyeffects and `hyprpm reload` (no plugins). Waybar and the launcher move to `xx-desk.target`. As built: not loaded at all; waybar, hyprpaper and nm-applet are `xx-desk.target` units, and fuzzel needs none |
 | `env.lua`, cursor | Everything | — |
-| waybar `config`, `modules.json`, `style.css` | Layout and style | Added modules: modem signal and call state, from a small Rust status helper (`xx-bar-status`, JSON output) |
+| waybar `config`, `modules.json`, `style.css` | The look and layout idea | **Not shipped (owner, 2026-12-09).** The desk has its own bar in `xx-wm/desk/waybar/`: the same monochrome look and layout, only modules for what the phone has, no wlogout, swaync, hyprlock, mpd or Skippy desk module; power goes to logind through a fuzzel picker; Font Awesome 7 glyphs checked against ALARM's package. A slot waits for the modem and call-state helper `xx-bar-status` (Rust, JSON lines, not built yet) |
 | `hyprlock.conf` | The look (black, Rubik Light, centred field) | Becomes the XX-WM lock's desk skin; hyprlock itself is not used (C2) |
 | `fuzzel.ini` | Launcher look | ulauncher (Python, heavy) is not installed on the phone. `wm-app-launcher.sh` already falls back to fuzzel |
 | kitty, nvim, yazi, tmux, starship, fastfetch | As-is | kitty needs desktop OpenGL; if llvmpipe or Panthor fall short, foot is the fallback (*assumed*; check in M-C1) |
@@ -290,8 +290,9 @@ week like everything else.
 - it installs packages, which cannot work on an image-based verified root.
 
 The settings menu (Super+S) and `lib/common.sh` need one change in piercing-dots: if
-`/etc/os-release` says `ID=xx-os`, the package-install and update items are hidden,
-or hand off to the OS updater.
+`/etc/os-release` says `ID=sphenisca` (SpheniscaOS), the package-install and update items are hidden,
+or hand off to the OS updater. (Done on the C5 branch: the items are hidden and
+`pkg_install` refuses. The package also leaves those five menu scripts out.)
 
 **Change to piercing-dots itself** (C5, approved 2026-12-09): a
 host-profile hook, so machine-specific lines load only on the machine they belong
@@ -299,17 +300,46 @@ to. That covers the LG monitors, DSI-1, SynoDrive and the SteelSeries sink. It i
 what lets the same files run on the workstations and the phone with no overlay
 beyond the phone's own.
 
-**Apps to check on aarch64** (all *assumed*; one pass in M-C1):
-- Packaged in ALARM: kitty, yazi, neovim, nautilus, gimp, fuzzel, waybar,
-  hyprlock, hypridle, hyprpaper, hyprsunset.
-- Upstream ships arm64: VS Code, Obsidian.
-- **Waterfox:** no official aarch64 Linux build known. The fallback is Chromium,
-  which Omamobile already ships.
-- **Discord:** no arm64 Linux client. The fallback is the web app.
-- **opencode-desktop, Mission Center:** to check.
+**Status (2026-12-09, lane desk-piercing).** Done, unverified on aarch64 hardware:
+- C5 hook: on branch `agent/host-profile` in piercing-dots, not yet merged.
+- Overlay and profile in `xx-wm/desk/`. The contract is in `xx-wm/desk/README.md`.
+- Package `packaging/xx-desk-piercing/`. Its piercing-dots pin is the C5 branch head
+  and moves to a main commit once C5 is merged.
+
+With C5, the monitor, DSI, goodix, workspace-pin and workstation-app lines never load
+on SpheniscaOS. The overlay keeps only what is the phone's own:
+- the generic monitor rule and the device hook;
+- blur and inactive opacity off;
+- logind power binds;
+- app fallbacks;
+- the waybar toggle.
+
+`execs.lua` is not loaded by the desk profile at all. Session-wide services belong to
+the session, and waybar, hyprpaper and nm-applet are `xx-desk.target` user units.
+fuzzel starts per keypress, so it has no unit.
+
+**Apps on aarch64** (checked 2026-12-09 against the ALARM aarch64 repos and upstream
+download pages; not run on hardware):
+
+| App (bind) | ALARM | Upstream arm64 Linux | Overlay chain |
+|---|---|---|---|
+| Waterfox (Super+C) | no | yes: tarball, deb, rpm (6.7.10) | waterfox → Flatpak → chromium → firefox |
+| Discord (Super+D) | no | no; Flathub is x86_64 only | discord → Chromium web app → Firefox web app |
+| VS Code (Super+Alt+V) | no | yes: deb, rpm, tar.gz (1.149.1) | code → Flatpak → kitty nvim |
+| Obsidian (Super+B) | no | yes: AppImage (1.15.1) | obsidian → Flatpak |
+| opencode desktop (Super+Shift+V) | no (`opencode` CLI is) | yes per its site: deb, rpm, AppImage | opencode-desktop → kitty opencode |
+| Mission Center (Ctrl+Alt+Del) | yes (`mission-center`) | yes, Flathub aarch64 (1.2.0) | missioncenter → Flatpak → kitty htop |
+| kitty, yazi, neovim, nautilus, gimp, fuzzel, waybar, hyprpaper, nm-applet | yes | — | as-is (package dependencies) |
+| wlogout, bluetuith, ulauncher | no | — | not installed and not needed: the desk bar has no wlogout or bluetuith click |
+
+If no command in a chain is present, the bind shows a notification saying the app is
+not installed. Nothing on the phone installs apps at runtime.
+
+**Wallpaper.** SpheniscaOS' own plain file (`xx-wm/desk/wallpaper.png`, solid
+#121212), set by the package's `hyprpaper.conf`. Nothing third-party.
 
 **Theme continuity.** piercing-dots is monochrome: black, white and greys, with
-Rubik and Fira Sans. The handset keeps XX-WM's text-first themes. A matching XX-WM
+Rubik and Fira Sans (Rubik is not in ALARM aarch64; the desk bar uses Fira Sans). The handset keeps XX-WM's text-first themes. A matching XX-WM
 "piercing" theme, so that undocking does not flip the look, is a small follow-up.
 
 **Rust rule.** The piercing-dots shell scripts ship as they are: they are the owner's
@@ -494,6 +524,19 @@ Each has an exit test. M3 and M5 are gates: failing one changes the product.
 | M-C3 | Trackpad | Move, tap, drag, two-finger scroll and right-click, three-finger workspace swipe. The keyboard button brings up xx-keyboard. No `/dev/input` access | Pixel (any second screen) |
 | M-C4 | **Gate: DisplayPort out on caiman** | A USB-C monitor or dock shows up as a DRM connector, Hyprland puts an output on it, and hot-plug works. Needs the MAX77779 TCPC (`linux-omamobile` #97, merged), DP alt mode and the DP controller | Pixel + USB-C dock |
 | M-C5 | Full desk | M-C1 to M-C4 on the Pixel with Panthor (M6): blur and inactive opacity back on, browser usable, a day's work done docked | Pixel |
+
+**M-C1 status (2026-12-09).** Done without hardware:
+- The package builds with makepkg in an x86_64 Arch container. It is `arch=any`.
+- `Hyprland --verify-config` (0.57.2) reports `config ok` for the installed profile,
+  loaded through `require("xx/active")`.
+- The loaded binds match piercing-dots' key for key (111 keys). Only the 12 overlay
+  keys change.
+- The 4.3 app table is filled in.
+
+Still open, on an aarch64 laptop:
+- a real session with `xx-desk.target`;
+- each bind pressed;
+- the C5 merge and the pin moving to a piercing-dots main commit.
 
 **If M-C4 fails:** the handset still ships. The docked desktop then needs one of two
 things: a USB display adapter (DisplayLink-class, which needs a proprietary
