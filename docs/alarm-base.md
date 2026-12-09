@@ -314,9 +314,18 @@ only `oo7` itself (*not checked with pacman*). The package's file list was not
 checked: that it ships `oo7-daemon.service` as a user unit, as oo7 0.7.1's source
 does, is *unverified* until the next snapshot is installed.
 
-gnome-keyring 1:51.1-1 is in the same database and was not chosen: its D-Bus
-activation file starts the daemon itself rather than through systemd, so an
-on-demand start could race the session's and run a second daemon.
+gnome-keyring 1:51.1-1 is in the same database and was not chosen:
+
+- oo7 is Rust, which is our rule when there is a choice.
+- oo7 0.7.1's source has a `Type=dbus` user unit and a PAM socket that takes
+  the keyring's secret directly, which is all `xx-keyring` needs.
+- gnome-keyring's upstream D-Bus activation file starts the daemon itself
+  rather than through systemd, so an on-demand start could race the
+  session's and run a second daemon. This is from upstream source; the ALARM
+  package's file was *not checked*.
+
+The cost is maturity: oo7's daemon is younger than gnome-keyring, so it is
+tried on the phone before the package is locked.
 
 ### 2.2 Name differences and gaps
 
