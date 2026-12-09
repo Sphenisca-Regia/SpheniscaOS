@@ -2156,7 +2156,7 @@ class PepperStore:
             raise _failed('cannot store the keyring device secret')
         return pepper
 
-    def _mac(self, uid: int, message: bytes) -> bytes:
+    def _mac(self, uid: int, message: bytes | bytearray) -> bytes:
         import hashlib
         import hmac
         pepper = self._pepper(uid)
