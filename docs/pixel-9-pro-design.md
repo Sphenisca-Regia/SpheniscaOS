@@ -238,15 +238,21 @@ against a fake Hyprland and a fake systemd only; nothing has run on a device yet
   crashes, the session stays as it was, and systemd restarts it. Hot-plug is
   debounced (1 s) so a flaky dock cannot flap the session. With no event it still
   re-checks every 120 s (`resync_s`; 0 turns it off) to catch a missed one.
-- **Switching profile.** The Hyprland entry file `require`s `xx/active`. That is a
-  link the daemon points at the handset or desk profile before it runs
+- **Switching profile.** The session starts Hyprland on one entry file,
+  `/usr/share/xx-os/hypr/hyprland.lua` (`--config`), and it `require`s `xx/active`.
+  That is a link (`~/.config/hypr/xx/active`, the only file the phone needs in
+  `~/.config/hypr`) that the daemon points at the handset or desk profile before it runs
   `hyprctl reload`. Windows survive a reload (*assumed*; M1 checks it, along with
   the lock and the shell's layer surfaces). The profile files live read-only under
   `/usr/share/xx-os/hypr/`, and only the link is in the user's config.
 - **Desk-only programs** (waybar, the launcher, the desk wallpaper) are user units
   under `xx-desk.target`, which `xx-dock` starts and stops. Programs that live for
   the whole session (keyring, polkit agent, clipboard, idle) start once and do not
-  restart on a mode change.
+  restart on a mode change. As built: the session's own target,
+  `xx-wm-hyprland-session.target`, binds `graphical-session.target` and starts
+  xx-dock, cliphist and xdg-user-dirs by name. The polkit agent, notifications and
+  idle are the XX-WM shell's own. The keyring is D-Bus-activated.
+  `xx-wm/hypr/README.md` has the table.
 - **Workspaces.** On dock, the workspaces with windows move to the monitor
   (`hl.dsp.workspace.move` under the Lua config), and the phone screen gets the trackpad. On undock,
   Hyprland returns them to the phone screen, and the handset rules maximise

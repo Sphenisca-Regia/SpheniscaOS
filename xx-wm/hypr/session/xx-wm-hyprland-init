@@ -1,10 +1,56 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# Run once by the entry file on Hyprland's first frame (`hyprland.start`):
-# the XX-WM shell. When the shell ends the session (power menu, or its
-# wrapper gives up after repeated crashes), Hyprland exits too, which hands
-# the seat back to the greeter. Hyprland keeps every window, and the session
-# lock if one is held, while the shell restarts.
+# Run once by the entry file on Hyprland's first frame (`hyprland.start`).
+#
+# 1. Under systemd: the session environment goes to the user manager and to
+#    D-Bus activation, then xx-wm-hyprland-session.target starts. That pulls
+#    in graphical-session.target and the session services (xx-dock and the
+#    rest; see the target). Only now are WAYLAND_DISPLAY and
+#    HYPRLAND_INSTANCE_SIGNATURE known: Hyprland sets them for its children.
+#    xx-wm-hyprland-session stops the target when Hyprland exits.
+# 2. The XX-WM shell. When the shell ends the session (power menu, or its
+#    wrapper gives up after repeated crashes), Hyprland exits too, which
+#    hands the seat back to the greeter. Hyprland keeps every window, and
+#    the session lock if one is held, while the shell restarts.
+
+# What the session's units and D-Bus-activated programs need: the display
+# (xx-dock, the desk bar, nm-applet, portals), the Hyprland instance
+# (xx-dock, hyprctl), the desktop names (portal choice), the profile root
+# (xx-dock), and the theme (GTK and Qt apps started by D-Bus). Only the ones
+# that are set are passed on.
+_session_vars="WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE
+XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XX_OS_HYPR_DIR XX_WM_SESSION
+GTK_THEME ADWAITA_COLOR_SCHEME QT_QPA_PLATFORMTHEME GSK_RENDERER"
+
+_systemd_user() {
+    [ -d "${XX_WM_SYSTEMD_RUN_DIR:-/run/systemd/system}" ] && \
+        command -v systemctl >/dev/null 2>&1
+}
+
+_session_begin() {
+    _systemd_user || return 0
+    _set=
+    for _v in $_session_vars; do
+        eval "_val=\${$_v-}"
+        if [ -n "$_val" ]; then
+            _set="$_set $_v"
+        fi
+    done
+    # dbus-update-activation-environment --systemd feeds both; without it,
+    # the user manager alone.
+    # shellcheck disable=SC2086  # a word list
+    if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+        dbus-update-activation-environment --systemd $_set 2>/dev/null || \
+            systemctl --user import-environment $_set 2>/dev/null || true
+    else
+        systemctl --user import-environment $_set 2>/dev/null || true
+    fi
+    # The units start in the background; the shell does not wait for them.
+    systemctl --user --no-block start xx-wm-hyprland-session.target 2>/dev/null || \
+        echo "xx-wm: could not start xx-wm-hyprland-session.target" >&2
+}
+
+_session_begin
 
 xx-wm
 hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1 || true

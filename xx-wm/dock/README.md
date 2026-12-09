@@ -134,7 +134,10 @@ dependency.
 ### Units
 
 - `units/xx-dock.service`: the daemon (`Restart=on-failure`), wanted by
-  `graphical-session.target`.
+  `graphical-session.target`. In the Hyprland session,
+  `xx-wm-hyprland-session.target` (`../hypr/session/`) starts it by name, so it
+  needs no `systemctl --user enable`. That target imports the environment
+  first, `HYPRLAND_INSTANCE_SIGNATURE` and `XX_OS_HYPR_DIR` included.
 - `units/xx-desk.target`: started in desk mode only. Desk-only programs use
   `PartOf=xx-desk.target` and `WantedBy=xx-desk.target`.
 

@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# The XX-WM on Hyprland graphical session, as the user manager sees it.
+# xx-wm-hyprland-init starts it once Hyprland is up and the session
+# environment has been imported; xx-wm-hyprland-session stops it when
+# Hyprland exits, and again before the next Hyprland starts (a session that
+# died without cleaning up).
+#
+# graphical-session.target cannot be started by hand (RefuseManualStart=yes)
+# and stops once nothing needs it (StopWhenUnneeded=yes), as in systemd's
+# own unit (checked against systemd 262.2). BindsTo pulls it in with this
+# target and takes this target down if it stops. When this target stops,
+# graphical-session.target is no longer needed and stops too, and so does
+# everything PartOf it: xx-dock, xx-desk.target and its desk units.
+[Unit]
+Description=XX-WM on Hyprland graphical session
+Documentation=file:///usr/share/xx-os/hypr/README.md
+BindsTo=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target
+# Session services, by name, so each starts once whether or not it is also
+# enabled elsewhere; a missing one is skipped. The polkit agent,
+# notifications and idle (blank, lock, suspend, inhibit) are the XX-WM
+# shell's own and are not started here; see ../README.md.
+#   xx-dock          handset, keyboard and desk modes
+#   cliphist         clipboard history for the desk binds' Super+Shift+Y
+#                    (the distro's unit; installed with xx-desk-piercing)
+#   xdg-user-dirs    the user folders (the distro's oneshot)
+Wants=xx-dock.service cliphist.service xdg-user-dirs.service

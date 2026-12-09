@@ -2,9 +2,17 @@
 # SPDX-License-Identifier: MPL-2.0
 # Session launcher for XX-WM on Hyprland: the session environment of the
 # river session (theme, Qt platform theme, keymap), the `xx/active` profile
-# link reset to handset, then Hyprland with the XX-WM entry file. Hyprland's
-# stdout and stderr go to ~/.local/share/xx-wm/hyprland.log; its own log is
-# under $XDG_RUNTIME_DIR/hypr/.
+# link reset to handset, then Hyprland with the XX-WM entry file
+# (/usr/share/xx-os/hypr/hyprland.lua; nothing in ~/.config/hypr is read but
+# that link). Hyprland's stdout and stderr go to
+# ~/.local/share/xx-wm/hyprland.log; its own log is under
+# $XDG_RUNTIME_DIR/hypr/.
+#
+# Under systemd, Hyprland runs as this script's child, not in its place: when
+# it exits, for any reason, the script stops xx-wm-hyprland-session.target
+# (which xx-wm-hyprland-init started) and clears the session's display
+# variables from the user manager. It does the same before Hyprland starts,
+# so a session that died with its launcher leaves nothing for the next one.
 #   XX_OS_HYPR_DIR  profile root (default: /usr/share/xx-os/hypr)
 
 _cfg="$HOME/.config/xx-wm/config.json"
@@ -87,4 +95,62 @@ mkdir -p "$_log_dir" && chmod 700 "$_log_dir"
 _log="$_log_dir/hyprland.log"
 [ -f "$_log" ] && mv -f "$_log" "$_log.1"
 
-exec Hyprland --config "$_hypr_dir/hyprland.lua" >"$_log" 2>&1
+# --- systemd user session ---------------------------------------------------
+# Variables that name this session's display: stale once Hyprland is gone.
+# xx-wm-hyprland-init imports them, with the rest of the environment.
+_display_vars="WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE"
+
+_systemd_user() {
+    [ -d "${XX_WM_SYSTEMD_RUN_DIR:-/run/systemd/system}" ] && \
+        command -v systemctl >/dev/null 2>&1
+}
+
+# A stop that hangs must not hold the seat: give up after 30 s.
+_user_ctl() {
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 30 systemctl --user "$@"
+    else
+        systemctl --user "$@"
+    fi
+}
+
+_session_clean() {
+    _systemd_user || return 0
+    _user_ctl stop xx-wm-hyprland-session.target 2>/dev/null || true
+    # shellcheck disable=SC2086  # a word list
+    _user_ctl unset-environment $_display_vars 2>/dev/null || true
+}
+
+# Whatever an earlier session left running goes before this one starts.
+_session_clean
+
+# --- Hyprland -------------------------------------------------------------------
+# A greeter's TERM, INT or HUP goes to Hyprland, which then exits; the wait
+# below sees that and the clean-up runs.
+_hypr_pid=
+# shellcheck disable=SC2329  # called by the trap
+_stop_hyprland() {
+    if [ -n "$_hypr_pid" ]; then
+        kill -TERM "$_hypr_pid" 2>/dev/null || true
+    fi
+}
+trap _stop_hyprland TERM INT HUP
+
+# An asynchronous command gets /dev/null as its stdin; Hyprland keeps the
+# session's own (fd 3 carries it across).
+exec 3<&0
+Hyprland --config "$_hypr_dir/hyprland.lua" <&3 3<&- >"$_log" 2>&1 &
+_hypr_pid=$!
+exec 3<&-
+
+# `wait` also returns when a trapped signal arrives: wait again until
+# Hyprland is gone.
+while :; do
+    wait "$_hypr_pid"
+    _status=$?
+    kill -0 "$_hypr_pid" 2>/dev/null || break
+done
+trap - TERM INT HUP
+
+_session_clean
+exit "$_status"
