@@ -251,7 +251,12 @@ against a fake Hyprland and a fake systemd only; nothing has run on a device yet
   restart on a mode change. As built: the session's own target,
   `xx-wm-hyprland-session.target`, binds `graphical-session.target` and starts
   xx-dock, cliphist and xdg-user-dirs by name. The polkit agent, notifications and
-  idle are the XX-WM shell's own. The keyring is D-Bus-activated.
+  idle are the XX-WM shell's own. **The login keyring opens at login** (owner,
+  2026-12-09): the target also starts oo7's `oo7-daemon.service`, and its D-Bus
+  activation file hands on-demand starts to that same unit. The first PIN unlock
+  after boot opens the keyring; a phone with no PIN opens it without asking; a PIN
+  change re-wraps the keyring's key so the user is never locked out of it
+  (`xx-wm/keyring/README.md`). On-device behaviour is *unverified* (no phone yet).
   **Clipboard history runs in every mode** (handset, keyboard and desk; owner,
   2026-12-09): cliphist is a session service, not part of `xx-desk.target`, so a
   mode switch leaves it running and the history carries across.
@@ -629,6 +634,13 @@ Settled since this was written:
     the sensors and autorotate work.
   - **C5.** The host-profile hook goes into piercing-dots itself, so machine-specific
     lines load only on their own machine.
+- **Clipboard history in every mode** (owner, 2026-12-09). Section 4.2.
+- **A login keyring, unlocked at login** (owner, 2026-12-09): oo7, opened by the
+  first PIN unlock after boot, or at once on a phone with no PIN. Section 4.2.
+- **`xx-wm.service` retired** (owner, 2026-12-09): every session starts the shell
+  directly.
+- **Hyprland's high-risk hold stays** (owner, 2026-12-09): earliest promotion
+  2026-12-20, after the test-pixel gate (`alarm-base.md` §2.1.1).
 
 Still open:
 

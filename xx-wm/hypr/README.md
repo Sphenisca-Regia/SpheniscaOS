@@ -18,6 +18,9 @@ against that source. It has not run on a device yet.
 | `session/xx-wm-hyprland-session.target` | `$PREFIX/lib/systemd/user/` | The session in the user manager: binds `graphical-session.target`, starts the session services |
 | `session/xx-wm-hyprland.desktop` | `/usr/share/wayland-sessions/` | Greeter entry "XX-WM (Hyprland)" |
 | `../hypr-ipc/` → `xx-hypr-ipc` | `$PREFIX/libexec/` | Helper the shell uses to talk to Hyprland |
+| `../keyring/` → `xx-keyring` | `$PREFIX/libexec/` | Opens the oo7 login keyring at the first PIN unlock (`KEYRING_BIN`; skipped with a warning when not built) |
+| `../keyring/data/org.freedesktop.secrets.service` | `$PREFIX/share/dbus-1/services/` | Secret Service activation through `oo7-daemon.service` only (`XX_WM_DBUS_SERVICES_DIR`) |
+| `../keyring/data/oo7-daemon-xx-keyring.conf` | `$PREFIX/lib/systemd/user/oo7-daemon.service.d/xx-keyring.conf` | Re-opens a no-PIN phone's keyring whenever the daemon (re)starts; only with `xx-keyring` |
 
 `sh install.sh` installs all of these. `DESTDIR=…` stages them without
 root.
@@ -67,7 +70,7 @@ phone session does about each service that file starts:
 | Polkit agent | The shell's own, in process (`launcher/src/polkit_agent.py`). None is started here. |
 | Notifications | The shell's own daemon (C3). swaync, dunst and the others are not started. |
 | Idle, blank, lock, suspend, inhibit | The shell's own (`display_manager.py`, `auto_suspend.py`, `screensaver_service.py`). Hyprland offers ext-idle-notify and idle-inhibit to it. hypridle is not started: it would blank and lock a second time. |
-| Keyring | gnome-keyring starts on demand through D-Bus activation (`org.freedesktop.secrets`), as in the river session. Nothing is started here. |
+| Keyring | oo7's `oo7-daemon.service`, started by the session target by name (`Wants=`). The activation file `org.freedesktop.secrets.service` (from `../keyring/data/`) hands every on-demand start to that same unit, so a libsecret app never starts a second daemon. The first PIN unlock after boot opens the login keyring, and a phone with no PIN opens it without asking (`../keyring/README.md`). `install.sh` installs `xx-keyring`, the activation file and the unit's drop-in. |
 | xx-dock | Started by the session target by name (`Wants=xx-dock.service`), so it needs no enabling. |
 | Clipboard history | **Runs in every mode: handset, keyboard and desk** (owner, 2026-12-09). The distro's `cliphist.service` (ALARM `cliphist` 1:0.7.0-2: `wl-paste --watch cliphist store`, `PartOf=graphical-session.target`, `Restart=on-failure`), started once by the session target by name. It is not part of `xx-desk.target`, so a mode switch neither stops nor restarts it, and what was copied in handset mode is in the history at the desk. The desk binds' Super+Shift+Y menu reads it. cliphist comes with `xx-desk-piercing`; without it the target skips the unit. |
 | User folders | The distro's `xdg-user-dirs.service` (a oneshot), started by the target by name |

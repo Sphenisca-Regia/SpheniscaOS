@@ -36,8 +36,9 @@ as usual.
   on `oo7-daemon.service` runs `unlock --auto` each time the daemon starts. It
   acts only when the wrap's single entry is `nopin`, so a daemon that crashes
   and restarts reopens the keyring by itself.
-- **PIN phones after a daemon crash.** The shell sees the bus name come back
-  and opens the keyring again at the next PIN unlock.
+- **PIN phones after a daemon crash.** The shell sees the bus name go away
+  and opens the keyring again at the next PIN unlock. Until then the keyring
+  stays closed (the shell keeps no PIN).
 
 ## Commands
 
@@ -105,6 +106,24 @@ Environment:
 - The daemon's start hook runs inside oo7-daemon.service's sandbox. That
   sandbox, and the PAM socket's peer check under `PrivateUsers=`, are
   unverified on the device.
+
+## Install
+
+`../hypr/install.sh` installs everything with the Hyprland session:
+
+| Source | Installed to | What it is |
+|---|---|---|
+| `target/release/xx-keyring` (`KEYRING_BIN`) | `$PREFIX/libexec/` | The helper; the shell (`launcher/src/keyring_client.py`) looks in `/usr/local/libexec` and `/usr/libexec` |
+| `data/org.freedesktop.secrets.service` | `$PREFIX/share/dbus-1/services/` | Session activation: the bus asks systemd for `oo7-daemon.service` and never runs a daemon itself (`Exec=/bin/false`), so there is never a second one |
+| `data/oo7-daemon-xx-keyring.conf` | `$PREFIX/lib/systemd/user/oo7-daemon.service.d/xx-keyring.conf` | `ExecStartPost=-…/xx-keyring unlock --auto` |
+
+`xx-wm-hyprland-session.target` wants `oo7-daemon.service`, so the daemon is
+up before the first unlock. In other sessions the shell's first unlock asks
+the bus to activate it. The package is ALARM's `oo7` (`scripts/alarm/packages.tsv`).
+
+The shell runs the helper only in the real session (`XX_WM_SESSION=1`);
+`XX_WM_KEYRING=0` turns it off, `XX_WM_KEYRING=1` on, and
+`XX_WM_KEYRING_HELPER` names another binary (the shell's tests use a fake).
 
 ## Build and test
 

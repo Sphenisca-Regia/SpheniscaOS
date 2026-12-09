@@ -90,7 +90,7 @@ name, the Debian package it replaces, and why it is there. There are four sets:
 
 | Set | Rows | Use |
 |---|---|---|
-| `image` | 84 | installed in the phone root |
+| `image` | 85 | installed in the phone root |
 | `later` | 3 | locked now, installed once the hardware is up (modem) |
 | `build` | 26 | to build our Hyprland rebuild, `hypr-ipc`, xxwm and xx-keyboard; not in the image |
 | `initramfs` | 4 | unpacked into the busybox initramfs |
@@ -101,7 +101,7 @@ For the set of snapshot 2026-12-05 (86 image and 23 build rows, with river):
 - 591 packages and 792 MiB;
 - the image alone installs 531 of them.
 
-The set changed on 2026-12-09 (section 2.1.1) is not locked yet.
+The set changed on 2026-12-09 (sections 2.1.1 and 2.1.2) is not locked yet.
 
 ### 2.1 Versions in snapshot 2026-12-05
 
@@ -296,6 +296,27 @@ Hyprland session only after the first boot on the device (section 4, "Session").
 Until then, an image built from a snapshot without river would have greetd start a
 session it cannot run, so for that first boot the Hyprland session and its greetd
 command are installed by hand.
+
+### 2.1.2 Login keyring (2026-12-09, not locked yet)
+
+The owner asked on 2026-12-09 for a keyring that the phone unlocks at login
+(`xx-wm/keyring/README.md`). The Secret Service is oo7's daemon:
+
+| Change | Set | ALARM | Version | Debian | Why |
+|---|---|---|---|---|---|
+| added | image | oo7 | 0.7.1-1 (built 2026-11-11) | gnome-keyring | the Secret Service and login keyring, opened at the first PIN unlock by `xx-keyring` |
+
+The name, version, architecture (aarch64) and dependencies (`glibc`, `libgcc`,
+`pam`; it provides `org.freedesktop.secrets`) are from ALARM's `extra` database
+of snapshot 2026-12-05 (*verified*). It is about 6.5 MiB to download and 34 MiB
+installed. Its dependencies are already in the image, so the closure should add
+only `oo7` itself (*not checked with pacman*). The package's file list was not
+checked: that it ships `oo7-daemon.service` as a user unit, as oo7 0.7.1's source
+does, is *unverified* until the next snapshot is installed.
+
+gnome-keyring 1:51.1-1 is in the same database and was not chosen: its D-Bus
+activation file starts the daemon itself rather than through systemd, so an
+on-demand start could race the session's and run a second daemon.
 
 ### 2.2 Name differences and gaps
 
