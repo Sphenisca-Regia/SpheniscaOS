@@ -16,7 +16,8 @@ arch=(any)
 url=https://spheniscaregia.com
 license=(MPL-2.0 MIT)
 # Every program a desk bind, the bar or a desk unit starts directly, and the
-# fonts the bar uses (Fira Sans, JetBrainsMono Nerd Font for the clock, Font
+# fonts the desk uses (Fira Sans, which replaces Rubik on the phone for the bar
+# and the lock's desk skin; JetBrainsMono Nerd Font for the clock; Font
 # Awesome 7 for the icons). All are in Arch Linux ARM's aarch64 repositories
 # (checked 2026-12-09). Desk packages live here, not in packages.tsv.
 depends=(

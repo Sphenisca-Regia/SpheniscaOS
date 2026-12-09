@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /*
  * The desk top bar's look: piercing-dots' monochrome, a transparent bar with
- * white text and grey pills. Rubik is not in ALARM aarch64, so the text face
- * is Fira Sans (ttf-fira-sans), the clock JetBrainsMono Nerd Font, and the
+ * white text and grey pills. The text face is Fira Sans (ttf-fira-sans), which
+ * replaces Rubik on the phone, the clock JetBrainsMono Nerd Font, and the
  * glyphs Font Awesome 7 (Free for most, Brands for bluetooth).
  */
 

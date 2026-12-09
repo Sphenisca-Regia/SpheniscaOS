@@ -279,7 +279,7 @@ differ on the phone:
 | `execs.lua` | Session-wide services: keyring, polkit, clipboard, hypridle, environment export | Dropped on the phone: SynoDrive, the SteelSeries sink, docker-desktop, easyeffects and `hyprpm reload` (no plugins). Waybar and the launcher move to `xx-desk.target`. As built: not loaded at all; waybar, hyprpaper and nm-applet are `xx-desk.target` units, and fuzzel needs none |
 | `env.lua`, cursor | Everything | — |
 | waybar `config`, `modules.json`, `style.css` | The look and layout idea | **Not shipped (owner, 2026-12-09).** The desk has its own bar in `xx-wm/desk/waybar/`: the same monochrome look and layout, only modules for what the phone has, no wlogout, swaync, hyprlock, mpd or Skippy desk module; power goes to logind through a fuzzel picker; Font Awesome 7 glyphs checked against ALARM's package. A slot waits for the modem and call-state helper `xx-bar-status` (Rust, JSON lines, not built yet) |
-| `hyprlock.conf` | The look (black, Rubik Light, centred field) | Becomes the XX-WM lock's desk skin; hyprlock itself is not used (C2) |
+| `hyprlock.conf` | The look (black, light-weight text, centred field) | Becomes the XX-WM lock's desk skin, in Fira Sans (`ttf-fira-sans`, ALARM aarch64 1:4.301) instead of hyprlock's Rubik (owner, 2026-12-09); hyprlock itself is not used (C2). Spec only: the skin has no code yet |
 | `fuzzel.ini` | Launcher look | ulauncher (Python, heavy) is not installed on the phone. `wm-app-launcher.sh` already falls back to fuzzel |
 | kitty, nvim, yazi, tmux, starship, fastfetch | As-is | kitty needs desktop OpenGL; if llvmpipe or Panthor fall short, foot is the fallback (*assumed*; check in M-C1) |
 
@@ -343,7 +343,9 @@ not installed. Nothing on the phone installs apps at runtime.
 #121212), set by the package's `hyprpaper.conf`. Nothing third-party.
 
 **Theme continuity.** piercing-dots is monochrome: black, white and greys, with
-Rubik and Fira Sans (Rubik is not in ALARM aarch64; the desk bar uses Fira Sans). The handset keeps XX-WM's text-first themes. A matching XX-WM
+Fira Sans on the phone: it replaces Rubik everywhere, in the desk bar and the
+lock's desk skin (owner, 2026-12-09; Rubik is not in ALARM aarch64,
+`ttf-fira-sans` 1:4.301 is). The handset keeps XX-WM's text-first themes. A matching XX-WM
 "piercing" theme, so that undocking does not flip the look, is a small follow-up.
 
 **Rust rule.** The piercing-dots shell scripts ship as they are: they are the owner's
@@ -596,7 +598,8 @@ Settled since this was written:
   - **C1.** A keyboard with no monitor keeps the handset layout and adds the
     piercing-dots binds.
   - **C2.** One lock program in both modes: the XX-WM lock (PIN pad, fingerprint),
-    with a desk skin that copies the piercing-dots hyprlock look.
+    with a desk skin that copies the piercing-dots hyprlock look, in Fira Sans
+    instead of Rubik (owner, 2026-12-09).
   - **C3.** One notification daemon in both modes: the shell's, shown on the
     monitor in desk mode. swaync is not started on the phone.
   - **C4.** The handset shell stays XX-WM, on Hyprland. From Omamobile we take the

@@ -123,9 +123,9 @@ Left out on purpose: wlogout (the shell's power menu instead), swaync (the shell
 notifications, C3), hyprlock (the XX-WM lock, C2), mpd, bluetuith (not in ALARM)
 and the Skippy desk module.
 
-Fonts: Fira Sans (Rubik, piercing-dots' lock font, is not in ALARM aarch64),
-JetBrainsMono Nerd Font for the clock, and Font Awesome 7 (`otf-font-awesome` 7.3.1
-in ALARM). Every glyph's codepoint was checked against that package's fonts; the
+Fonts: Fira Sans (`ttf-fira-sans`), which replaces Rubik, piercing-dots' lock
+font, everywhere on the phone (owner, 2026-12-09); JetBrainsMono Nerd Font for
+the clock; and Font Awesome 7 (`otf-font-awesome` 7.3.1 in ALARM). Every glyph's codepoint was checked against that package's fonts; the
 list is at the top of `config.jsonc`.
 
 ### Bar status slot
