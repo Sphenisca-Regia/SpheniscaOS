@@ -169,7 +169,7 @@ journal priorities.
 | `src/mode.rs` | the mode decision (pure) and the dock target |
 | `src/keyboard.rs` | keyboard qualification from udev properties (pure) |
 | `src/inputs.rs` | reading `/sys/class/input` and the udev database |
-| `src/hypr.rs` | event socket, instance discovery, `hyprctl` |
+| `src/hypr.rs` | event socket (through `hypr_ipc`), instance discovery, `hyprctl` |
 | `src/uevent.rs` | the netlink uevent listener |
 | `src/systemd.rs` | `systemctl --user` |
 | `src/files.rs` | link, mode file, journal, atomic writes |
@@ -185,6 +185,13 @@ Dependencies:
 - `rustix`: the netlink socket with no `unsafe` and no C library.
 - `serde_json`: `hyprctl -j` output and the status file.
 - `toml`: the config.
+- `xx-hypr-ipc` (`../hypr-ipc`, library `hypr_ipc`, ours): the event socket
+  reader (with a 5 s connect timeout) and the mode file reader, so xx-dock and
+  the shell read both the same way. Requests stay on `hyprctl`. The end-to-end
+  tests fake that program, and moving the requests to the library's socket
+  client would mean a fake request socket as well. The instance search (newest
+  live instance when the signature is stale) stays here, because the library
+  takes the instance from the environment only.
 
 ## Checks
 

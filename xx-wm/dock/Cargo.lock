@@ -236,6 +236,14 @@ dependencies = [
  "rustix",
  "serde_json",
  "toml",
+ "xx-hypr-ipc",
+]
+
+[[package]]
+name = "xx-hypr-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

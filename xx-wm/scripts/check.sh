@@ -29,7 +29,9 @@ missing() {
 
 # Every test command runs under timeout(1): a hung test or helper fails the
 # gate instead of holding it. The suite's own per-test deadline
-# (tests/conftest.py) normally fires first.
+# (tests/conftest.py) normally fires first. Every test command also runs
+# without HYPRLAND_INSTANCE_SIGNATURE and WAYLAND_DISPLAY, so no test can
+# reach a live session on the machine that runs the gate.
 PYTEST_TIMEOUT="${XX_CHECK_PYTEST_TIMEOUT:-1800}"
 CARGO_TIMEOUT="${XX_CHECK_CARGO_TIMEOUT:-1800}"
 command -v timeout >/dev/null 2>&1 || missing timeout "Install coreutils"
@@ -87,7 +89,8 @@ echo "=== Running pytest ==="
 if ! skipped pytest; then
     "$PYTHON" -m pytest --version >/dev/null 2>&1 \
         || missing pytest "Install with: .venv/bin/pip install pytest"
-    timeout -k 30 "$PYTEST_TIMEOUT" "$PYTHON" -m pytest tests/ -q || {
+    env -u HYPRLAND_INSTANCE_SIGNATURE -u WAYLAND_DISPLAY \
+        timeout -k 30 "$PYTEST_TIMEOUT" "$PYTHON" -m pytest tests/ -q || {
         echo "pytest FAILED"
         exit 1
     }
@@ -97,7 +100,8 @@ echo "=== Running cargo test (wm, hypr-ipc) ==="
 if ! skipped cargo; then
     command -v cargo >/dev/null 2>&1 || missing cargo "Install Rust (e.g. pacman -S rust)"
     for crate in wm hypr-ipc; do
-        (cd "$crate" && timeout -k 30 "$CARGO_TIMEOUT" cargo test --quiet) || {
+        (cd "$crate" && env -u HYPRLAND_INSTANCE_SIGNATURE -u WAYLAND_DISPLAY \
+            timeout -k 30 "$CARGO_TIMEOUT" cargo test --quiet) || {
             echo "cargo test FAILED in $crate"
             exit 1
         }
@@ -108,7 +112,8 @@ echo "=== Running cargo test (dock) ==="
 if ! skipped cargo; then
     command -v cargo >/dev/null 2>&1 || missing cargo "Install Rust (e.g. pacman -S rust)"
     # The dock tests run a fake Hyprland and must never see a real one.
-    (cd dock && env -u HYPRLAND_INSTANCE_SIGNATURE -u WAYLAND_DISPLAY cargo test --quiet) || {
+    (cd dock && env -u HYPRLAND_INSTANCE_SIGNATURE -u WAYLAND_DISPLAY \
+        timeout -k 30 "$CARGO_TIMEOUT" cargo test --quiet) || {
         echo "cargo test (dock) FAILED"
         exit 1
     }
@@ -124,7 +129,8 @@ if ! skipped shellcheck; then
         missing shellcheck "Install from the distro (pacman -S shellcheck) or .venv/bin/pip install shellcheck-py"
     fi
     for f in scripts/*.sh devices/*/*.sh tools/*.sh wm/dev/*.sh wm/river/*.sh \
-             wm/river/session/* hypr/*.sh hypr/session/* launcher/data/*.in; do
+             wm/river/session/* hypr/*.sh hypr/session/* launcher/data/*.in \
+             desk/waybar/*.sh; do
         [ -f "$f" ] || continue
         first=$(head -1 "$f")
         case "$first" in

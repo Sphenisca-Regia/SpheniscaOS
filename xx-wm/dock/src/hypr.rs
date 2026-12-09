@@ -2,6 +2,11 @@
 //! Hyprland: finding the running instance, listening to its event socket and
 //! asking it things through `hyprctl`.
 //!
+//! The event socket is read with the `xx-hypr-ipc` library (`hypr_ipc`), the
+//! same reader the shell uses. Requests still go through `hyprctl`: the
+//! end-to-end tests (`tests/fake_session.rs`) fake that program, and
+//! `hyprctl` takes care of the instance's request socket.
+//!
 //! Checked against Hyprland v0.57.2 (11cbc6c):
 //!
 //! * the instance dir is `$XDG_RUNTIME_DIR/hypr/<signature>/`, with
@@ -19,14 +24,15 @@
 //!   (`src/ipc/s1/Commands.cpp` `dispatchRequest`); moving a workspace is
 //!   `hl.dsp.workspace.move({workspace = ..., monitor = ...})`
 //!   (`src/config/lua/bindings/LuaBindingsDispatchers.cpp` `hlWorkspaceMove`).
-use std::io::{self, Read};
-use std::os::unix::net::UnixStream;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
 
+use hypr_ipc::events::Event as HyprEvent;
+use hypr_ipc::Instance;
 use serde_json::Value;
 
 use crate::error::{preview, Error};
@@ -42,15 +48,14 @@ pub const MONITOR_EVENTS: [&str; 4] = [
     "monitorremovedv2",
 ];
 
-/// The longest event line kept; longer ones (window titles can be long) are
-/// dropped whole.
-pub const MAX_LINE: usize = 64 << 10;
-
-/// Whether an event line is one of the monitor events. Never panics,
-/// whatever the line.
+/// Whether an event line is one of the monitor events, read the way
+/// `hypr_ipc` reads event lines. Never panics, whatever the line.
 pub fn is_monitor_event(line: &str) -> bool {
-    line.split_once(">>")
-        .is_some_and(|(name, _)| MONITOR_EVENTS.contains(&name))
+    HyprEvent::parse(line).is_some_and(|e| is_monitor(&e))
+}
+
+fn is_monitor(event: &HyprEvent) -> bool {
+    MONITOR_EVENTS.contains(&event.name.as_str())
 }
 
 /// A signature safe to put in a path.
@@ -83,7 +88,8 @@ fn live_pid(dir: &Path) -> Option<u32> {
 /// The running Hyprland instance: `preferred` (from
 /// `HYPRLAND_INSTANCE_SIGNATURE`) when it is alive, else the newest live
 /// instance under `runtime/hypr`. Hyprland restarts get a new signature, so
-/// the environment xx-dock started with can be stale.
+/// the environment xx-dock started with can be stale. (`hypr_ipc` takes the
+/// instance from the environment only, so this search stays here.)
 pub fn find_instance(runtime: &Path, preferred: Option<&str>) -> Option<String> {
     let root = runtime.join("hypr");
     if let Some(sig) = preferred.filter(|s| valid_signature(s)) {
@@ -105,58 +111,6 @@ pub fn find_instance(runtime: &Path, preferred: Option<&str>) -> Option<String> 
         }
     }
     best.map(|(_, sig)| sig)
-}
-
-/// Splits a byte stream into lines, dropping lines over `max` bytes and
-/// replacing invalid UTF-8.
-pub struct LineReader<R> {
-    inner: R,
-    buf: Vec<u8>,
-    max: usize,
-    skipping: bool,
-}
-
-impl<R: Read> LineReader<R> {
-    pub fn new(inner: R, max: usize) -> Self {
-        Self {
-            inner,
-            buf: Vec::new(),
-            max,
-            skipping: false,
-        }
-    }
-
-    /// The next line without its newline. `Ok(None)` at end of stream.
-    pub fn next_line(&mut self) -> io::Result<Option<String>> {
-        let mut chunk = [0u8; 4096];
-        loop {
-            if let Some(pos) = self.buf.iter().position(|&b| b == b'\n') {
-                let rest = self.buf.split_off(pos + 1);
-                let mut line = std::mem::replace(&mut self.buf, rest);
-                line.pop();
-                // The tail of a line already over the limit, or a whole
-                // over-long line that arrived in one read.
-                if self.skipping || line.len() > self.max {
-                    self.skipping = false;
-                    continue;
-                }
-                return Ok(Some(String::from_utf8_lossy(&line).into_owned()));
-            }
-            if self.buf.len() > self.max {
-                self.buf.clear();
-                self.skipping = true;
-            }
-            let n = match self.inner.read(&mut chunk) {
-                Ok(n) => n,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(e),
-            };
-            if n == 0 {
-                return Ok(None);
-            }
-            self.buf.extend_from_slice(chunk.get(..n).unwrap_or(&[]));
-        }
-    }
 }
 
 /// What the event listener reports.
@@ -193,17 +147,19 @@ fn listen<F>(runtime: &Path, preferred: Option<&str>, tx: &Sender<F>, wrap: fn(E
     let mut backoff = MIN;
     let mut said_waiting = false;
     loop {
+        // hypr_ipc's connect gives up after 5 s, so a stalled Hyprland
+        // (full listen backlog) cannot hold this thread.
         let stream = find_instance(runtime, preferred).and_then(|sig| {
-            let path = runtime.join("hypr").join(&sig).join(".socket2.sock");
-            match UnixStream::connect(&path) {
-                Ok(s) => Some((sig, s)),
+            let inst = Instance::at(runtime.join("hypr").join(&sig));
+            match hypr_ipc::events::connect(&inst, None) {
+                Ok(events) => Some((sig, events)),
                 Err(e) => {
-                    crate::debug!("cannot connect to {}: {e}", path.display());
+                    crate::debug!("cannot connect to {}: {e}", inst.events().display());
                     None
                 }
             }
         });
-        let Some((sig, stream)) = stream else {
+        let Some((sig, events)) = stream else {
             if !said_waiting {
                 crate::info!("waiting for Hyprland");
                 said_waiting = true;
@@ -218,26 +174,28 @@ fn listen<F>(runtime: &Path, preferred: Option<&str>, tx: &Sender<F>, wrap: fn(E
         if tx.send(wrap(Event::Connected(sig))).is_err() {
             return;
         }
-        let mut lines = LineReader::new(stream, MAX_LINE);
-        loop {
-            match lines.next_line() {
-                Ok(Some(line)) => {
-                    if is_monitor_event(&line) {
-                        crate::debug!("event {}", preview(&line));
-                        if tx.send(wrap(Event::Monitor(line))).is_err() {
-                            return;
-                        }
+        // Lines over 64 KiB and lines that are not `NAME>>DATA` are
+        // dropped by hypr_ipc; invalid UTF-8 is replaced.
+        let mut closed = true;
+        for item in events {
+            match item {
+                Ok(event) if is_monitor(&event) => {
+                    let line = format!("{}>>{}", event.name, event.data);
+                    crate::debug!("event {}", preview(&line));
+                    if tx.send(wrap(Event::Monitor(line))).is_err() {
+                        return;
                     }
                 }
-                Ok(None) => {
-                    crate::info!("Hyprland event socket closed");
-                    break;
-                }
+                Ok(_) => {}
                 Err(e) => {
                     crate::warn!("Hyprland event socket: {e}");
+                    closed = false;
                     break;
                 }
             }
+        }
+        if closed {
+            crate::info!("Hyprland event socket closed");
         }
         if tx.send(wrap(Event::Disconnected)).is_err() {
             return;
@@ -437,24 +395,19 @@ mod tests {
     }
 
     #[test]
-    fn line_reader() {
-        let data: Vec<u8> = [
-            &b"a>>1\nmonitoradded>>X\n"[..],
-            &[0xff, 0xfe, b'>', b'>', b'\n'],
-            &[b'z'; 200],
-            b"\nlast>>1\npartial",
-        ]
-        .concat();
-        let mut r = LineReader::new(&data[..], 64);
-        assert_eq!(r.next_line().unwrap().as_deref(), Some("a>>1"));
-        assert_eq!(r.next_line().unwrap().as_deref(), Some("monitoradded>>X"));
-        assert_eq!(
-            r.next_line().unwrap().as_deref(),
-            Some("\u{fffd}\u{fffd}>>")
-        );
-        // The 200-byte line is dropped whole.
-        assert_eq!(r.next_line().unwrap().as_deref(), Some("last>>1"));
-        assert_eq!(r.next_line().unwrap(), None);
+    fn monitor_events_from_a_stream() {
+        // The listener's reading: hypr_ipc's event lines, monitor ones kept.
+        let mut data: Vec<u8> = b"a>>1\nmonitoradded>>X\n".to_vec();
+        data.extend_from_slice(&[0xff, 0xfe, b'>', b'>', b'\n']);
+        data.extend(std::iter::repeat_n(b'z', hypr_ipc::events::LINE_LIMIT + 10));
+        data.extend_from_slice(b"\nmonitorremoved>>Y\nlast>>1\nmonitoradded>>partial");
+        let kept: Vec<String> = hypr_ipc::events::Events::new(&data[..])
+            .map(|e| e.unwrap())
+            .filter(is_monitor)
+            .map(|e| format!("{}>>{}", e.name, e.data))
+            .collect();
+        // The over-long line and the partial last line are dropped whole.
+        assert_eq!(kept, ["monitoradded>>X", "monitorremoved>>Y"]);
     }
 
     #[test]

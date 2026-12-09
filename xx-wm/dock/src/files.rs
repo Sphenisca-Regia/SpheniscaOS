@@ -126,16 +126,16 @@ pub fn mode_text(mode: Mode) -> String {
     format!("{mode}\n")
 }
 
-/// Reads a mode file the way the profile's `mode.lua` and `xx-hypr-ipc` do:
-/// one word, or a JSON object with a `mode` field; anything else is handset.
+/// Reads a mode file with `xx-hypr-ipc`'s own reader (`hypr_ipc::mode`),
+/// which follows the profile's `mode.lua`: one word, or a JSON object with a
+/// `mode` field; anything else is handset. The match is exhaustive, so a
+/// mode added on one side and not the other does not build.
 pub fn parse_mode_file(text: &str) -> Mode {
-    if let Some(m) = Mode::parse(text) {
-        return m;
+    match hypr_ipc::mode::parse(text.as_bytes()) {
+        hypr_ipc::mode::Mode::Handset => Mode::Handset,
+        hypr_ipc::mode::Mode::Keyboard => Mode::Keyboard,
+        hypr_ipc::mode::Mode::Desk => Mode::Desk,
     }
-    serde_json::from_str::<Value>(text)
-        .ok()
-        .and_then(|v| v.get("mode").and_then(Value::as_str).and_then(Mode::parse))
-        .unwrap_or(Mode::Handset)
 }
 
 pub fn journal_json(j: &Journal) -> String {

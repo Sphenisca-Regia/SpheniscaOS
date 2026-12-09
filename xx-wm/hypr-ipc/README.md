@@ -4,7 +4,8 @@
 XX-WM's link to Hyprland (0.57, the Lua-config series). This crate has a
 library (`hypr_ipc`) and a helper binary (`xx-hypr-ipc`). The handset shell
 runs the helper and talks to it in JSON lines, through
-`launcher/src/hypr_backend.py`.
+`launcher/src/hypr_backend.py`. `xx-dock` (`../dock`) links the library for
+its event socket reader (`events`) and its mode file reader (`mode`).
 
 It reads Hyprland's two sockets in `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/`:
 
