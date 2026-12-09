@@ -310,19 +310,29 @@ The name, version, architecture (aarch64) and dependencies (`glibc`, `libgcc`,
 `pam`; it provides `org.freedesktop.secrets`) are from ALARM's `extra` database
 of snapshot 2026-12-05 (*verified*). It is about 6.5 MiB to download and 34 MiB
 installed. Its dependencies are already in the image, so the closure should add
-only `oo7` itself (*not checked with pacman*). The package's file list was not
-checked: that it ships `oo7-daemon.service` as a user unit, as oo7 0.7.1's source
-does, is *unverified* until the next snapshot is installed.
+only `oo7` itself (*not checked with pacman*).
+
+The package itself was fetched from the ALARM mirror on 2026-12-09 and its
+SHA-256 matches the database (*verified*). It ships:
+
+- `/usr/lib/oo7-daemon`, with the user unit `oo7-daemon.service` (`Type=dbus`,
+  `BusName=org.freedesktop.secrets`, `Restart=on-failure`, `PrivateUsers=yes`
+  and more sandboxing, `WantedBy=default.target`) and its alias
+  `dbus-org.freedesktop.secrets.service`;
+- `pam_oo7.so` and `/usr/lib/oo7-daemon-login`;
+- `oo7-portal` and its unit, `oo7-cli`, and Python bindings;
+- no D-Bus activation file for `org.freedesktop.secrets` (only one for the
+  portal), so ours (`xx-wm/keyring/data/`) does not collide with it.
 
 gnome-keyring 1:51.1-1 is in the same database and was not chosen:
 
 - oo7 is Rust, which is our rule when there is a choice.
-- oo7 0.7.1's source has a `Type=dbus` user unit and a PAM socket that takes
-  the keyring's secret directly, which is all `xx-keyring` needs.
-- gnome-keyring's upstream D-Bus activation file starts the daemon itself
-  rather than through systemd, so an on-demand start could race the
-  session's and run a second daemon. This is from upstream source; the ALARM
-  package's file was *not checked*.
+- oo7's `Type=dbus` user unit and its PAM socket, which takes the keyring's
+  secret directly, are all `xx-keyring` needs.
+- gnome-keyring's package (fetched and checked the same way) has
+  `org.freedesktop.secrets.service` run `gnome-keyring-daemon --start` itself,
+  not through systemd, beside its own `gnome-keyring-daemon.service`. An
+  on-demand start could then race the session's and run a second daemon.
 
 The cost is maturity: oo7's daemon is younger than gnome-keyring, so it is
 tried on the phone before the package is locked.
