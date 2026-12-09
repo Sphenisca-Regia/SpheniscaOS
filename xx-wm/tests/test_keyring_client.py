@@ -1,0 +1,391 @@
+# SPDX-License-Identifier: MPL-2.0
+"""keyring_client: the shell hands PINs to xx-keyring at the right moments.
+
+A fake ``xx-keyring`` (a script under tmp_path) records each call's argv
+and stdin and exits with the code a test asks for. The PINs here are test
+values; the point is that they travel on stdin and never in argv."""
+import json
+import sys
+import time
+from types import SimpleNamespace
+
+import pytest
+
+import keyring_client as kc
+
+PIN = '482913'
+NEW = '771204'
+
+FAKE = '''#!%s -I
+import json, os, sys, time
+cmd = sys.argv[1] if len(sys.argv) > 1 else ''
+data = sys.stdin.read()
+with open(os.environ['FAKE_KEYRING_LOG'], 'a') as log:
+    log.write(json.dumps({'argv': sys.argv[1:], 'stdin': data}) + '\\n')
+time.sleep(float(os.environ.get('FAKE_KEYRING_SLEEP_' + cmd, '0')))
+sys.exit(int(os.environ.get('FAKE_KEYRING_EXIT_' + cmd, '0')))
+'''
+
+
+@pytest.fixture
+def fake(tmp_path, monkeypatch):
+    helper = tmp_path / 'xx-keyring'
+    helper.write_text(FAKE % sys.executable)
+    helper.chmod(0o755)
+    log = tmp_path / 'calls.jsonl'
+    monkeypatch.setenv('XX_WM_KEYRING', '1')
+    monkeypatch.setenv('XX_WM_KEYRING_HELPER', str(helper))
+    monkeypatch.setenv('FAKE_KEYRING_LOG', str(log))
+    for cmd in ('unlock', 'add', 'drop'):
+        monkeypatch.delenv('FAKE_KEYRING_EXIT_' + cmd, raising=False)
+        monkeypatch.delenv('FAKE_KEYRING_SLEEP_' + cmd, raising=False)
+    kc._reset_for_tests()
+    # No bus watch in tests: the callbacks are driven directly.
+    kc._state['watch'] = 0
+
+    def calls():
+        if not log.exists():
+            return []
+        out = [json.loads(line) for line in log.read_text().splitlines()]
+        for call in out:
+            for arg in call['argv']:
+                assert PIN not in arg and NEW not in arg
+        return out
+
+    yield SimpleNamespace(path=str(helper), calls=calls,
+                          exit=lambda cmd, code: monkeypatch.setenv(
+                              'FAKE_KEYRING_EXIT_' + cmd, str(code)),
+                          sleep=lambda cmd, secs: monkeypatch.setenv(
+                              'FAKE_KEYRING_SLEEP_' + cmd, str(secs)))
+    kc._reset_for_tests()
+
+
+def _wait(predicate, timeout=20.0):
+    from gi.repository import GLib
+    ctx = GLib.MainContext.default()
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        assert time.monotonic() < deadline, 'timed out waiting'
+        while ctx.pending():
+            ctx.iteration(False)
+        time.sleep(0.01)
+
+
+def _note(pin):
+    codes = []
+    started = kc.note_unlock(pin, codes.append)
+    if started:
+        _wait(lambda: codes)
+    return started, codes
+
+
+class TestSwitch:
+    def test_off_outside_the_session(self):
+        assert kc.enabled({}) is False
+        assert kc.enabled({'XX_WM_SESSION': '1'}) is True
+        assert kc.enabled({'XX_WM_SESSION': '1', 'XX_WM_KEYRING': '0'}) \
+            is False
+        assert kc.enabled({'XX_WM_KEYRING': '1'}) is True
+
+    def test_helper_must_be_executable(self, tmp_path):
+        script = tmp_path / 'xx-keyring'
+        script.write_text('#!/bin/sh\n')
+        env = {'XX_WM_KEYRING_HELPER': str(script)}
+        assert kc.helper_path(env) is None
+        script.chmod(0o755)
+        assert kc.helper_path(env) == str(script)
+
+    def test_disabled_does_nothing(self, fake, monkeypatch):
+        monkeypatch.setenv('XX_WM_KEYRING', '0')
+        assert kc.note_unlock(PIN) is False
+        assert kc.prepare_change(PIN, NEW) is True
+        done = []
+        kc.settle(PIN, NEW, True, done.append)
+        assert done == [None]
+        assert fake.calls() == []
+
+    def test_missing_helper_never_blocks_a_change(self, fake, monkeypatch,
+                                                  tmp_path):
+        monkeypatch.setenv('XX_WM_KEYRING_HELPER', str(tmp_path / 'none'))
+        monkeypatch.setattr(kc, 'HELPER_PATHS', ())
+        assert kc.prepare_change(PIN, NEW) is True
+        assert kc.note_unlock(PIN) is False
+
+
+class TestUnlock:
+    def test_first_unlock_opens_with_pin_on_stdin(self, fake):
+        started, codes = _note(PIN)
+        assert started and codes == [0]
+        assert fake.calls() == [{'argv': ['unlock'], 'stdin': PIN + '\n'}]
+        assert kc._state['opened'] is True
+
+    def test_later_unlocks_skip_the_helper(self, fake):
+        _note(PIN)
+        assert kc.note_unlock(PIN) is False
+        assert len(fake.calls()) == 1
+
+    def test_no_pin_opens_with_an_empty_line(self, fake):
+        started, codes = _note('')
+        assert started and codes == [0]
+        assert fake.calls() == [{'argv': ['unlock'], 'stdin': '\n'}]
+
+    def test_one_run_at_a_time(self, fake):
+        fake.sleep('unlock', 0.5)
+        codes = []
+        assert kc.note_unlock(PIN, codes.append) is True
+        assert kc.note_unlock(PIN) is False
+        _wait(lambda: codes)
+        assert len(fake.calls()) == 1
+
+    def test_daemon_down_retries_at_the_next_unlock(self, fake):
+        fake.exit('unlock', kc.EXIT_DAEMON)
+        _started, codes = _note(PIN)
+        assert codes == [kc.EXIT_DAEMON]
+        assert kc._state['opened'] is False
+        fake.exit('unlock', 0)
+        _started, codes = _note(PIN)
+        assert codes == [0]
+        assert len(fake.calls()) == 2
+
+    @pytest.mark.parametrize('code', [kc.EXIT_WRONG_PIN, kc.EXIT_FOREIGN])
+    def test_a_wrap_out_of_step_stops_retrying(self, fake, code):
+        fake.exit('unlock', code)
+        _started, codes = _note(PIN)
+        assert codes == [code]
+        assert kc.note_unlock(PIN) is False
+        assert len(fake.calls()) == 1
+
+    def test_daemon_restart_reopens(self, fake):
+        kc._on_vanished(None, kc.SECRET_SERVICE)  # not up yet: no effect
+        kc._on_appeared(None, kc.SECRET_SERVICE, ':1.5')
+        _note(PIN)
+        assert kc._state['opened'] is True
+        kc._on_vanished(None, kc.SECRET_SERVICE)  # crashed
+        assert kc._state['opened'] is False
+        started, codes = _note(PIN)
+        assert started and codes == [0]
+        assert len(fake.calls()) == 2
+
+    def test_first_vanished_answer_keeps_it_open(self, fake):
+        _note(PIN)
+        kc._on_vanished(None, kc.SECRET_SERVICE)
+        assert kc._state['opened'] is True
+
+
+class TestChange:
+    def test_prepare_adds_then_settle_unlocks_the_new_pin(self, fake):
+        assert kc.prepare_change(PIN, NEW) is True
+        done = []
+        kc.settle(PIN, NEW, True, done.append)
+        _wait(lambda: done)
+        assert fake.calls() == [
+            {'argv': ['add'], 'stdin': PIN + '\n' + NEW + '\n'},
+            {'argv': ['unlock'], 'stdin': NEW + '\n'},
+        ]
+        assert kc._state['opened'] is True
+
+    def test_failed_change_drops_the_new_pin(self, fake):
+        assert kc.prepare_change(PIN, NEW) is True
+        done = []
+        kc.settle(PIN, NEW, False, done.append)
+        _wait(lambda: done)
+        assert [c['argv'] for c in fake.calls()] == [['add'], ['drop']]
+        assert fake.calls()[1]['stdin'] == PIN + '\n' + NEW + '\n'
+
+    def test_io_error_refuses_a_change_from_a_pin(self, fake):
+        fake.exit('add', kc.EXIT_IO)
+        assert kc.prepare_change(PIN, NEW) is False
+
+    def test_io_error_never_refuses_the_first_pin(self, fake):
+        fake.exit('add', kc.EXIT_IO)
+        assert kc.prepare_change('', NEW) is True
+
+    @pytest.mark.parametrize('code', [kc.EXIT_WRONG_PIN, kc.EXIT_FOREIGN])
+    def test_a_wrap_out_of_step_never_refuses(self, fake, code):
+        fake.exit('add', code)
+        assert kc.prepare_change(PIN, NEW) is True
+
+    def test_timeout_refuses(self, fake, monkeypatch):
+        monkeypatch.setattr(kc, 'PREPARE_TIMEOUT_S', 0.5)
+        fake.sleep('add', 10)
+        began = time.monotonic()
+        assert kc.prepare_change(PIN, NEW) is False
+        assert time.monotonic() - began < 5
+
+
+class FakeConfig:
+    def __init__(self, pin=None, in_helper=False):
+        self.pin = pin
+        self.pin_in_helper = in_helper
+        self.cleared = 0
+
+    @property
+    def pin_hash(self):
+        if self.pin is None:
+            return None
+        return 'helper$' if self.pin_in_helper else 'hash'
+
+    def verify_pin(self, pin):
+        return pin == self.pin
+
+    def set_pin(self, pin):
+        self.pin = pin
+
+    def clear_pin(self):
+        self.pin = None
+        self.cleared += 1
+
+    def get_lockout_state(self):
+        return 0, 0
+
+    def get_lockout_start(self):
+        return 0
+
+    def clear_lockout_state(self):
+        pass
+
+
+class TestPinChangeHook:
+    def test_local_change_is_bracketed(self, fake):
+        import helper_client
+        cfg = FakeConfig(PIN)
+        results = []
+        helper_client.pin_change(cfg, PIN, NEW,
+                                 lambda *a: results.append(a))
+        assert results == [(True, 0, None)]
+        assert cfg.pin == NEW
+        _wait(lambda: len(fake.calls()) == 2)
+        assert [c['argv'] for c in fake.calls()] == [['add'], ['unlock']]
+
+    def test_refusal_keeps_the_old_pin(self, fake):
+        import helper_client
+        fake.exit('add', kc.EXIT_IO)
+        cfg = FakeConfig(PIN)
+        results = []
+        helper_client.pin_change(cfg, PIN, NEW,
+                                 lambda *a: results.append(a))
+        assert results == [(False, 0, kc.REFUSED)]
+        assert cfg.pin == PIN
+        assert [c['argv'] for c in fake.calls()] == [['add']]
+
+    def test_helper_refuses_set_pin_so_the_new_pin_is_dropped(
+            self, fake, monkeypatch):
+        import helper_client
+        order = []
+        monkeypatch.setattr(
+            helper_client, 'set_pin',
+            lambda cur, new, reply: (order.append('SetPin'),
+                                     reply(True, (False, 30))))
+        cfg = FakeConfig(PIN, in_helper=True)
+        results = []
+        helper_client.pin_change(cfg, PIN, NEW,
+                                 lambda *a: results.append(a))
+        assert results == [(False, 30, None)]
+        _wait(lambda: len(fake.calls()) == 2)
+        assert [c['argv'] for c in fake.calls()] == [['add'], ['drop']]
+        assert order == ['SetPin']
+
+    def test_settings_reports_the_refusal(self, fake):
+        import settings_lock
+        fake.exit('add', kc.EXIT_IO)
+        cfg = FakeConfig(PIN)
+        ok, message = settings_lock.change_pin(cfg, PIN, NEW, NEW)
+        assert ok is False
+        assert message == settings_lock.KEYRING_REFUSED
+        assert cfg.pin == PIN
+
+    def test_settings_helper_path_reports_the_refusal(self, fake):
+        import settings_lock
+        fake.exit('add', kc.EXIT_IO)
+        cfg = FakeConfig(PIN, in_helper=True)
+        replies = []
+        ok, _message = settings_lock.change_pin(
+            cfg, PIN, NEW, NEW, lambda *a: replies.append(a))
+        assert ok is None
+        assert replies == [(False, settings_lock.KEYRING_REFUSED)]
+
+
+class TestRemovePinHook:
+    def test_local_remove_keeps_the_empty_pin(self, fake):
+        import settings_lock
+        cfg = FakeConfig(PIN)
+        assert settings_lock.remove_pin(cfg, PIN) == (True, 'PIN removed.')
+        assert cfg.pin is None
+        _wait(lambda: len(fake.calls()) == 2)
+        calls = fake.calls()
+        assert calls[0] == {'argv': ['add'], 'stdin': PIN + '\n\n'}
+        assert calls[1] == {'argv': ['unlock'], 'stdin': '\n'}
+
+    def test_wrong_pin_never_reaches_the_keyring(self, fake):
+        import settings_lock
+        cfg = FakeConfig(PIN)
+        ok, _message = settings_lock.remove_pin(cfg, NEW)
+        assert ok is False
+        assert cfg.pin == PIN
+        assert fake.calls() == []
+
+    def test_local_refusal_keeps_the_pin(self, fake):
+        import settings_lock
+        fake.exit('add', kc.EXIT_IO)
+        cfg = FakeConfig(PIN)
+        assert settings_lock.remove_pin(cfg, PIN) == (
+            False, settings_lock.KEYRING_REFUSED)
+        assert cfg.pin == PIN
+
+    @pytest.mark.parametrize('done,last', [(True, 'unlock'),
+                                           (False, 'drop')])
+    def test_helper_remove_settles_by_the_outcome(self, fake, monkeypatch,
+                                                  done, last):
+        import helper_client
+        import settings_lock
+        monkeypatch.setattr(helper_client, 'clear_pin',
+                            lambda cur, reply: reply(True, (done, 0)))
+        cfg = FakeConfig(PIN, in_helper=True)
+        replies = []
+        ok, _message = settings_lock.remove_pin(
+            cfg, PIN, lambda *a: replies.append(a))
+        assert ok is None
+        assert replies and replies[0][0] is done
+        _wait(lambda: len(fake.calls()) == 2)
+        assert [c['argv'] for c in fake.calls()] == [['add'], [last]]
+
+
+class TestLockScreenHook:
+    def _lock(self, pin_hash):
+        unlocked = []
+        return SimpleNamespace(
+            _pin=PIN, _config=SimpleNamespace(pin_hash=pin_hash),
+            _fp_gate=SimpleNamespace(note_pin=lambda: None),
+            _unlock=lambda: unlocked.append(1), unlocked=unlocked)
+
+    def test_matched_pin_goes_to_the_keyring_before_the_wipe(
+            self, fake, monkeypatch):
+        import lock_screen
+        import smart_lock
+        monkeypatch.setattr(smart_lock, 'note_pin_unlock', lambda _c: None)
+        lock = self._lock('hash')
+        lock_screen.LockScreen._on_pin_result(lock, True, 0, None)
+        assert lock.unlocked == [1]
+        _wait(lambda: kc._state['opened'])
+        assert fake.calls() == [{'argv': ['unlock'], 'stdin': PIN + '\n'}]
+
+    def test_no_pin_unlock_opens_with_an_empty_pin(self, fake, monkeypatch):
+        import lock_screen
+        seen = []
+        monkeypatch.setattr(kc, 'note_unlock',
+                            lambda pin, on_done=None: seen.append(pin))
+        for name in ('_stop_fingerprint', '_stop_clock_tick',
+                     '_stop_glance_timer'):
+            monkeypatch.setattr(lock_screen.LockScreen, name,
+                                lambda _self: None)
+        lock = SimpleNamespace(
+            _config=FakeConfig(None), _fail_count=3, _lockout_src=None,
+            _pin='', _open_shade_after_unlock=False,
+            _on_unlock=lambda: None, set_visible=lambda _v: None,
+            _refresh_dots=lambda: None)
+        lock_screen.LockScreen._unlock(lock)
+        assert seen == ['']
+        seen.clear()
+        lock._config = FakeConfig(PIN)
+        lock_screen.LockScreen._unlock(lock)
+        assert seen == []

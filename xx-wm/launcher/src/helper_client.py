@@ -755,7 +755,29 @@ def pin_change(config, current: str, new: str,
     hash the caller has already verified against ``current``): the PIN
     is written to config first, so it is never lost, then moved into
     the helper when it answers.
+
+    The login keyring's wrap brackets the change (keyring_client): the
+    new PIN is added to it first, and the change is refused with
+    ``keyring_client.REFUSED`` when that fails while a PIN is set; the
+    outcome then prunes the old PIN or drops the new one.
     """
+    import keyring_client
+    if not keyring_client.prepare_change(current, new):
+        on_result(False, 0, keyring_client.REFUSED)
+        return
+
+    def _settled(done: bool, retry: int, error) -> None:
+        try:
+            keyring_client.settle(current, new, bool(done))
+        except Exception as exc:
+            _log.warning('keyring not settled: %s', exc)
+        on_result(done, retry, error)
+
+    _store_pin(config, current, new, _settled)
+
+
+def _store_pin(config, current: str, new: str,
+               on_result: PinCallback) -> None:
     if _in_helper(config):
         def _reply(ok: bool, result) -> None:
             if not ok:

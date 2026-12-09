@@ -259,6 +259,14 @@ class XXWMApplication(Adw.Application):
                       'locked' if locked else 'no PIN')
             self._pin_gate_pending = False
             self._pin_gate_done = True
+            if not locked:
+                # No PIN guards this session: the login keyring opens now,
+                # without asking (keyring_client).
+                try:
+                    import keyring_client
+                    keyring_client.note_unlock('')
+                except Exception as exc:
+                    _log.warning('keyring not opened: %s', exc)
             try:
                 if first_boot:
                     # Calls work during setup too: the shell window's

@@ -2048,6 +2048,14 @@ class LockScreen(Gtk.Window):
             gate = LockScreen._fingerprint_gate(self)
             if gate is not None:
                 gate.note_pin()
+            # The first PIN unlock after boot opens the login keyring
+            # (keyring_client; the PIN goes to xx-keyring on stdin). Before
+            # _unlock, which wipes the PIN.
+            try:
+                import keyring_client
+                keyring_client.note_unlock(self._pin)
+            except Exception:
+                log_exc('_on_pin_result: keyring_client.note_unlock')
             self._unlock()
         elif error is not None:
             # Helper unreachable: fail closed without counting a miss.
@@ -2120,6 +2128,13 @@ class LockScreen(Gtk.Window):
             self._start_lockout(secs)
 
     def _unlock(self) -> None:
+        if getattr(self._config, 'pin_hash', None) is None:
+            # No PIN: the keyring opens without asking (keyring_client).
+            try:
+                import keyring_client
+                keyring_client.note_unlock('')
+            except Exception:
+                log_exc('lock_screen._unlock: keyring_client.note_unlock')
         self._fail_count = 0
         try:
             self._config.clear_lockout_state()
