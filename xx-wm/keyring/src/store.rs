@@ -123,8 +123,12 @@ pub fn read(paths: &Paths) -> Result<Option<Wrap>, Error> {
     Ok(Some(Wrap::parse(text)?))
 }
 
-/// Replace the wrap atomically. Call with the lock held.
+/// Replace the wrap atomically. Call with the lock held. Only version 2 is
+/// ever written.
 pub fn write(paths: &Paths, wrap: &Wrap, _lock: &Lock) -> Result<(), Error> {
+    if wrap.is_v1() {
+        return Err(wrap::Error::Format("refusing to write a version 1 wrap").into());
+    }
     let dir = paths.dir();
     ensure_dir(&dir)?;
     let tmp = dir.join(format!(".keyring.wrap.{}.tmp", std::process::id()));
@@ -138,13 +142,81 @@ pub fn write(paths: &Paths, wrap: &Wrap, _lock: &Lock) -> Result<(), Error> {
             .open(&tmp)?;
         file.write_all(wrap.serialize().as_bytes())?;
         file.sync_all()?;
+        #[cfg(test)]
+        crash::point(crash::Point::BeforeRename)?;
         fs::rename(&tmp, paths.wrap())?;
+        #[cfg(test)]
+        crash::point(crash::Point::AfterRename)?;
         File::open(&dir)?.sync_all()
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result.map_err(Error::from)
+}
+
+/// Move `path` aside to `<name>.reset-<stamp>` (never over an existing
+/// file). `Ok(false)` if there was nothing to move.
+pub fn move_aside(path: &Path, stamp: u64) -> io::Result<bool> {
+    if fs::symlink_metadata(path).is_err() {
+        return Ok(false);
+    }
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".reset-{stamp}"));
+    let target = path.with_file_name(name);
+    // A hard link refuses to replace an existing file; rename would not.
+    fs::hard_link(path, &target)?;
+    fs::remove_file(path)?;
+    if let Some(dir) = path.parent() {
+        File::open(dir)?.sync_all()?;
+    }
+    Ok(true)
+}
+
+/// Crash injection for the tests: make the n-th wrap write of this thread
+/// stop at a point, as if the process died there.
+#[cfg(test)]
+pub mod crash {
+    use std::cell::Cell;
+    use std::io;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Point {
+        /// The new file is written and synced but not yet in place.
+        BeforeRename,
+        /// The new file is in place.
+        AfterRename,
+    }
+
+    thread_local! {
+        static PLAN: Cell<Option<(usize, Point)>> = const { Cell::new(None) };
+        static SEEN: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Stop the `nth` (0-based) write from now at `at`.
+    pub fn arm(nth: usize, at: Point) {
+        PLAN.with(|p| p.set(Some((nth, at))));
+        SEEN.with(|s| s.set(0));
+    }
+
+    pub fn disarm() {
+        PLAN.with(|p| p.set(None));
+    }
+
+    pub(super) fn point(at: Point) -> io::Result<()> {
+        let Some((nth, planned)) = PLAN.with(Cell::get) else {
+            return Ok(());
+        };
+        let seen = SEEN.with(Cell::get);
+        if at == Point::AfterRename {
+            SEEN.with(|s| s.set(seen + 1));
+        }
+        if seen == nth && at == planned {
+            PLAN.with(|p| p.set(None));
+            return Err(io::Error::other("injected crash"));
+        }
+        Ok(())
+    }
 }
 
 /// A fresh temp directory for one test, and paths inside it.
@@ -166,7 +238,7 @@ pub fn temp_paths(tag: &str) -> (PathBuf, Paths) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wrap::{new_master, Entry, CHEAP};
+    use crate::wrap::{new_master, Kind, CHEAP};
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
@@ -180,9 +252,8 @@ mod tests {
     fn write_then_read_with_private_modes() {
         let (root, paths) = temp_paths("modes");
         let master = new_master().unwrap();
-        let wrap = Wrap {
-            entries: vec![Entry::seal(b"1234", &master, CHEAP).unwrap()],
-        };
+        let mut wrap = Wrap::new("0123456789abcdef");
+        wrap.add(Kind::Pin, &[1; 32], &master, CHEAP).unwrap();
         let guard = lock(&paths).unwrap();
         write(&paths, &wrap, &guard).unwrap();
         drop(guard);
@@ -196,6 +267,54 @@ mod tests {
             .filter(|n| n.to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn version_1_is_never_written() {
+        let (root, paths) = temp_paths("v1");
+        let wrap = crate::wrap::v1(&[b"1234"], &new_master().unwrap());
+        let guard = lock(&paths).unwrap();
+        assert!(write(&paths, &wrap, &guard).is_err());
+        assert!(!paths.wrap().exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn injected_crashes_leave_old_or_new() {
+        let (root, paths) = temp_paths("crash");
+        let master = new_master().unwrap();
+        let mut a = Wrap::new("0123456789abcdef");
+        a.add(Kind::Pin, &[1; 32], &master, CHEAP).unwrap();
+        let mut b = a.clone();
+        b.add(Kind::Pin, &[2; 32], &master, CHEAP).unwrap();
+        let guard = lock(&paths).unwrap();
+        write(&paths, &a, &guard).unwrap();
+        crash::arm(0, crash::Point::BeforeRename);
+        assert!(write(&paths, &b, &guard).is_err());
+        assert_eq!(read(&paths).unwrap().unwrap(), a);
+        crash::arm(0, crash::Point::AfterRename);
+        assert!(write(&paths, &b, &guard).is_err());
+        assert_eq!(read(&paths).unwrap().unwrap(), b);
+        crash::disarm();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn move_aside_never_replaces() {
+        let (root, paths) = temp_paths("aside");
+        fs::create_dir_all(paths.dir()).unwrap();
+        let f = paths.wrap();
+        assert!(!move_aside(&f, 5).unwrap());
+        fs::write(&f, b"one").unwrap();
+        assert!(move_aside(&f, 5).unwrap());
+        assert!(!f.exists());
+        let moved = paths.dir().join("keyring.wrap.reset-5");
+        assert_eq!(fs::read(&moved).unwrap(), b"one");
+        fs::write(&f, b"two").unwrap();
+        assert!(move_aside(&f, 5).is_err());
+        assert_eq!(fs::read(&moved).unwrap(), b"one");
+        assert_eq!(fs::read(&f).unwrap(), b"two");
         fs::remove_dir_all(root).unwrap();
     }
 

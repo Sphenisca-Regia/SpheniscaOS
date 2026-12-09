@@ -5,25 +5,38 @@
 //! Text format, one record per line:
 //!
 //! ```text
-//! xx-keyring-wrap 1
+//! xx-keyring-wrap 2 <pepper id>
 //! entry <pin|nopin> argon2id <m_kib> <t> <p> <salt hex> <nonce hex> <ciphertext hex>
 //! ```
 //!
 //! Each entry is XChaCha20-Poly1305 over the master, under a key that
-//! Argon2id (v0x13, 32-byte output) derives from the PIN and a random
-//! 16-byte salt. The associated data repeats the header and the entry's
-//! parameters, so a parameter cannot be edited without breaking the tag.
-//! An empty PIN (a phone with no PIN) gets a `nopin` entry: it keeps the
-//! same shape but protects nothing, as the phone itself asks for nothing.
+//! Argon2id (v0x13, 32-byte output) derives from a secret and a random
+//! 16-byte salt. The associated data repeats the header line and the
+//! entry's parameters, so neither the pepper id nor a parameter can be
+//! edited without breaking the tag.
+//!
+//! In version 2 the secret is the 32-byte key the root helper releases for
+//! a PIN it accepts: HMAC-SHA256 over the PIN under a pepper only root can
+//! read (`KeyringKey`, docs/helper.md). A copy of this file without that
+//! pepper cannot be opened, however short the PIN. The pepper id in the
+//! header names the pepper the entries were sealed under, so a pepper that
+//! was lost (a reinstall, a wiped /var/lib) reads as "reset", not as a
+//! wrong PIN. A `nopin` entry is sealed under the helper's no-PIN key.
+//!
+//! Version 1 (`xx-keyring-wrap 1`, no pepper id) used the PIN itself as the
+//! secret. It is still read, so an older wrap opens once more, and is
+//! re-sealed as version 2 by the next write; nothing writes version 1.
 
-use argon2::{Algorithm, Argon2, Params, Version};
+use argon2::{Algorithm, Argon2, Params};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use zeroize::Zeroizing;
 
 use crate::hex;
 
-pub const HEADER: &str = "xx-keyring-wrap 1";
+/// The version 1 header (read only).
+pub const HEADER_V1: &str = "xx-keyring-wrap 1";
+const HEADER_V2: &str = "xx-keyring-wrap 2";
 pub const MASTER_LEN: usize = 32;
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 24;
@@ -68,6 +81,9 @@ impl KdfParams {
     }
 }
 
+/// Whether an entry is sealed under a PIN's key or the no-PIN key. A key
+/// only ever tries entries of its own kind, so the no-PIN key never pays
+/// for a PIN entry's Argon2 and a PIN never opens the `nopin` entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Pin,
@@ -75,6 +91,7 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The kind a raw PIN has in a version 1 wrap ('' = no PIN).
     pub fn of(pin: &[u8]) -> Kind {
         if pin.is_empty() {
             Kind::NoPin
@@ -133,15 +150,15 @@ pub fn new_master() -> Result<Master, Error> {
 }
 
 fn derive(
-    pin: &[u8],
+    secret: &[u8],
     params: &KdfParams,
     salt: &[u8; SALT_LEN],
 ) -> Result<Zeroizing<[u8; 32]>, Error> {
     let p = Params::new(params.m_kib, params.t, params.p, Some(32))
         .map_err(|_| Error::Crypto("argon2 parameters"))?;
     let mut key = Zeroizing::new([0u8; 32]);
-    Argon2::new(Algorithm::Argon2id, Version::V0x13, p)
-        .hash_password_into(pin, salt, &mut key[..])
+    Argon2::new(Algorithm::Argon2id, argon2::Version::V0x13, p)
+        .hash_password_into(secret, salt, &mut key[..])
         .map_err(|_| Error::Crypto("argon2"))?;
     Ok(key)
 }
@@ -151,9 +168,9 @@ fn cipher(key: &[u8; 32]) -> Result<XChaCha20Poly1305, Error> {
 }
 
 impl Entry {
-    fn aad(&self) -> String {
+    fn aad(&self, header: &str) -> String {
         format!(
-            "{HEADER} {} argon2id {} {} {} {}",
+            "{header} {} argon2id {} {} {} {}",
             self.kind.name(),
             self.params.m_kib,
             self.params.t,
@@ -162,17 +179,24 @@ impl Entry {
         )
     }
 
-    /// Wrap `master` under `pin`.
-    pub fn seal(pin: &[u8], master: &Master, params: KdfParams) -> Result<Entry, Error> {
+    /// Wrap `master` under `secret` (a helper key in version 2, the PIN in
+    /// version 1). `header` is the wrap's header line, bound into the tag.
+    fn seal(
+        kind: Kind,
+        secret: &[u8],
+        master: &Master,
+        params: KdfParams,
+        header: &str,
+    ) -> Result<Entry, Error> {
         let mut entry = Entry {
-            kind: Kind::of(pin),
+            kind,
             params,
             salt: random()?,
             nonce: random()?,
             ct: Vec::new(),
         };
-        let key = derive(pin, &entry.params, &entry.salt)?;
-        let aad = entry.aad();
+        let key = derive(secret, &entry.params, &entry.salt)?;
+        let aad = entry.aad(header);
         entry.ct = cipher(&key)?
             .encrypt(
                 XNonce::from_slice(&entry.nonce),
@@ -185,15 +209,13 @@ impl Entry {
         Ok(entry)
     }
 
-    /// The master, if `pin` opens this entry. A PIN only tries entries of
-    /// its own kind, so the empty PIN never pays for a PIN entry's Argon2
-    /// and a PIN never opens the `nopin` entry.
-    pub fn open(&self, pin: &[u8]) -> Result<Option<Master>, Error> {
-        if Kind::of(pin) != self.kind {
+    /// The master, if `secret` of kind `kind` opens this entry.
+    fn open(&self, kind: Kind, secret: &[u8], header: &str) -> Result<Option<Master>, Error> {
+        if kind != self.kind {
             return Ok(None);
         }
-        let key = derive(pin, &self.params, &self.salt)?;
-        let aad = self.aad();
+        let key = derive(secret, &self.params, &self.salt)?;
+        let aad = self.aad(header);
         let plain = match cipher(&key)?.decrypt(
             XNonce::from_slice(&self.nonce),
             Payload {
@@ -273,17 +295,65 @@ impl Entry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Version {
+    /// Entries sealed under the raw PIN (read only).
+    V1,
+    /// Entries sealed under keys from the root helper's pepper named here.
+    V2 { pepper_id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wrap {
+    pub version: Version,
     pub entries: Vec<Entry>,
 }
 
 impl Wrap {
+    /// An empty version 2 wrap for the helper pepper `pepper_id`.
+    pub fn new(pepper_id: &str) -> Wrap {
+        Wrap {
+            version: Version::V2 {
+                pepper_id: pepper_id.to_owned(),
+            },
+            entries: Vec::new(),
+        }
+    }
+
+    fn header(&self) -> String {
+        match &self.version {
+            Version::V1 => HEADER_V1.to_owned(),
+            Version::V2 { pepper_id } => format!("{HEADER_V2} {pepper_id}"),
+        }
+    }
+
+    /// The pepper a version 2 wrap was sealed under.
+    pub fn pepper_id(&self) -> Option<&str> {
+        match &self.version {
+            Version::V1 => None,
+            Version::V2 { pepper_id } => Some(pepper_id),
+        }
+    }
+
+    pub fn is_v1(&self) -> bool {
+        self.version == Version::V1
+    }
+
     pub fn parse(text: &str) -> Result<Wrap, Error> {
         let mut lines = text.lines();
-        if lines.next() != Some(HEADER) {
-            return Err(Error::Format("missing or unknown header"));
-        }
+        let version = match lines.next() {
+            Some(HEADER_V1) => Version::V1,
+            Some(line) => match line
+                .strip_prefix(HEADER_V2)
+                .and_then(|r| r.strip_prefix(' '))
+            {
+                Some(id) if crate::helper::valid_pepper_id(id) => Version::V2 {
+                    pepper_id: id.to_owned(),
+                },
+                _ => return Err(Error::Format("missing or unknown header")),
+            },
+            None => return Err(Error::Format("missing or unknown header")),
+        };
         let mut entries = Vec::new();
         for line in lines {
             if line.is_empty() {
@@ -297,11 +367,11 @@ impl Wrap {
         if entries.is_empty() {
             return Err(Error::Format("no entries"));
         }
-        Ok(Wrap { entries })
+        Ok(Wrap { version, entries })
     }
 
     pub fn serialize(&self) -> String {
-        let mut out = String::from(HEADER);
+        let mut out = self.header();
         out.push('\n');
         for entry in &self.entries {
             out.push_str(&entry.to_line());
@@ -310,14 +380,44 @@ impl Wrap {
         out
     }
 
-    /// The index of the first entry `pin` opens, and the master.
-    pub fn open(&self, pin: &[u8]) -> Result<Option<(usize, Master)>, Error> {
+    /// Seal `master` under `secret` as a new entry of kind `kind`.
+    pub fn add(
+        &mut self,
+        kind: Kind,
+        secret: &[u8],
+        master: &Master,
+        params: KdfParams,
+    ) -> Result<(), Error> {
+        let entry = Entry::seal(kind, secret, master, params, &self.header())?;
+        self.entries.push(entry);
+        Ok(())
+    }
+
+    /// The index of the first entry of kind `kind` that `secret` opens, and
+    /// the master.
+    pub fn open(&self, kind: Kind, secret: &[u8]) -> Result<Option<(usize, Master)>, Error> {
+        let header = self.header();
         for (i, entry) in self.entries.iter().enumerate() {
-            if let Some(master) = entry.open(pin)? {
+            if let Some(master) = entry.open(kind, secret, &header)? {
                 return Ok(Some((i, master)));
             }
         }
         Ok(None)
+    }
+
+    /// Whether the entry at `i` opens with `secret` of kind `kind`.
+    pub fn entry_opens(&self, i: usize, kind: Kind, secret: &[u8]) -> Result<bool, Error> {
+        Ok(self.entries[i]
+            .open(kind, secret, &self.header())?
+            .is_some())
+    }
+
+    /// The same wrap with only the entry at `i`.
+    pub fn keep_only(&self, i: usize) -> Wrap {
+        Wrap {
+            version: self.version.clone(),
+            entries: vec![self.entries[i].clone()],
+        }
     }
 
     pub fn has_kind(&self, kind: Kind) -> bool {
@@ -325,77 +425,114 @@ impl Wrap {
     }
 }
 
+/// A version 1 wrap as the previous release wrote it (for the tests).
+#[cfg(test)]
+pub fn v1(pins: &[&[u8]], master: &Master) -> Wrap {
+    let mut wrap = Wrap {
+        version: Version::V1,
+        entries: Vec::new(),
+    };
+    for pin in pins {
+        wrap.add(Kind::of(pin), pin, master, CHEAP).unwrap();
+    }
+    wrap
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn one(pin: &[u8]) -> (Wrap, Master) {
+    const PID: &str = "0123456789abcdef0123456789abcdef";
+
+    fn one(kind: Kind, secret: &[u8]) -> (Wrap, Master) {
         let master = new_master().unwrap();
-        let entry = Entry::seal(pin, &master, CHEAP).unwrap();
-        (
-            Wrap {
-                entries: vec![entry],
-            },
-            master,
-        )
+        let mut wrap = Wrap::new(PID);
+        wrap.add(kind, secret, &master, CHEAP).unwrap();
+        (wrap, master)
     }
 
     #[test]
-    fn right_pin_opens_wrong_pin_does_not() {
-        let (wrap, master) = one(b"1234");
-        let (i, got) = wrap.open(b"1234").unwrap().unwrap();
+    fn right_key_opens_wrong_key_does_not() {
+        let (wrap, master) = one(Kind::Pin, &[1; 32]);
+        let (i, got) = wrap.open(Kind::Pin, &[1; 32]).unwrap().unwrap();
         assert_eq!(i, 0);
         assert_eq!(*got, *master);
-        assert!(wrap.open(b"1235").unwrap().is_none());
-        assert!(wrap.open(b"").unwrap().is_none());
-    }
-
-    #[test]
-    fn no_pin_entry_opens_only_with_the_empty_pin() {
-        let (wrap, master) = one(b"");
-        assert_eq!(wrap.entries[0].kind, Kind::NoPin);
-        assert_eq!(*wrap.open(b"").unwrap().unwrap().1, *master);
-        assert!(wrap.open(b"0000").unwrap().is_none());
+        assert!(wrap.open(Kind::Pin, &[2; 32]).unwrap().is_none());
+        assert!(wrap.open(Kind::NoPin, &[1; 32]).unwrap().is_none());
     }
 
     #[test]
     fn text_round_trip() {
-        let (mut wrap, master) = one(b"1234");
-        wrap.entries
-            .push(Entry::seal(b"", &master, DEFAULT_PARAMS).unwrap());
+        let (mut wrap, master) = one(Kind::Pin, &[1; 32]);
+        wrap.add(Kind::NoPin, &[2; 32], &master, DEFAULT_PARAMS)
+            .unwrap();
+        let text = wrap.serialize();
+        assert!(text.starts_with(&format!(
+            "xx-keyring-wrap 2 {PID}\nentry pin argon2id 64 1 1 "
+        )));
+        assert!(text.contains("\nentry nopin argon2id 32768 2 1 "));
+        assert_eq!(Wrap::parse(&text).unwrap(), wrap);
+        assert_eq!(Wrap::parse(&text).unwrap().pepper_id(), Some(PID));
+    }
+
+    #[test]
+    fn version_1_still_reads_and_opens_with_the_pin() {
+        let master = new_master().unwrap();
+        let wrap = v1(&[b"1234", b""], &master);
         let text = wrap.serialize();
         assert!(text.starts_with("xx-keyring-wrap 1\nentry pin argon2id 64 1 1 "));
-        assert!(text.contains("\nentry nopin argon2id 32768 2 1 "));
-        assert!(!text.contains("1234"));
-        assert_eq!(Wrap::parse(&text).unwrap(), wrap);
+        let parsed = Wrap::parse(&text).unwrap();
+        assert!(parsed.is_v1() && parsed.pepper_id().is_none());
+        assert_eq!(
+            *parsed.open(Kind::Pin, b"1234").unwrap().unwrap().1,
+            *master
+        );
+        assert_eq!(*parsed.open(Kind::NoPin, b"").unwrap().unwrap().1, *master);
+    }
+
+    #[test]
+    fn edited_header_breaks_the_tag() {
+        let (wrap, _) = one(Kind::Pin, &[1; 32]);
+        let text = wrap.serialize();
+        // Another pepper id, or a downgrade to version 1.
+        let other = text.replace(PID, "fedcba9876543210fedcba9876543210");
+        let other = Wrap::parse(&other).unwrap();
+        assert!(other.open(Kind::Pin, &[1; 32]).unwrap().is_none());
+        let first = text.lines().next().unwrap();
+        let down = Wrap::parse(&text.replacen(first, HEADER_V1, 1)).unwrap();
+        assert!(down.open(Kind::Pin, &[1; 32]).unwrap().is_none());
     }
 
     #[test]
     fn edited_parameters_break_the_tag() {
-        let (wrap, _) = one(b"1234");
+        let (wrap, _) = one(Kind::Pin, &[1; 32]);
         let text = wrap
             .serialize()
             .replace("argon2id 64 1 1", "argon2id 64 2 1");
         let edited = Wrap::parse(&text).unwrap();
-        assert!(edited.open(b"1234").unwrap().is_none());
+        assert!(edited.open(Kind::Pin, &[1; 32]).unwrap().is_none());
     }
 
     #[test]
     fn swapped_kind_breaks_the_tag() {
-        let (wrap, _) = one(b"1234");
+        let (wrap, _) = one(Kind::Pin, &[1; 32]);
         let text = wrap.serialize().replace("entry pin ", "entry nopin ");
         let edited = Wrap::parse(&text).unwrap();
-        assert!(edited.open(b"").unwrap().is_none());
+        assert!(edited.open(Kind::NoPin, &[1; 32]).unwrap().is_none());
     }
 
     #[test]
     fn damaged_files_are_refused() {
-        let (wrap, _) = one(b"1234");
+        let (wrap, _) = one(Kind::Pin, &[1; 32]);
         let good = wrap.serialize();
         let bad = [
             String::new(),
             "xx-keyring-wrap 2\n".to_string(),
+            format!("xx-keyring-wrap 2 {PID}\n"),
             "xx-keyring-wrap 1\n".to_string(),
+            good.replace(PID, "ZZ"),
+            good.replace(PID, ""),
+            good.replace(&format!("2 {PID}"), &format!("3 {PID}")),
             good.replace("argon2id 64 1 1", "argon2id 64 99 1"),
             good.replace("argon2id 64 1 1", "argon2id 4 1 1"),
             good.replace("argon2id 64 1 1", "argon2id 99999999 1 1"),
@@ -407,6 +544,17 @@ mod tests {
         for text in bad {
             assert!(Wrap::parse(&text).is_err(), "accepted {text:?}");
         }
+    }
+
+    #[test]
+    fn keep_only_keeps_the_version() {
+        let (mut wrap, master) = one(Kind::Pin, &[1; 32]);
+        wrap.add(Kind::Pin, &[2; 32], &master, CHEAP).unwrap();
+        let kept = wrap.keep_only(1);
+        assert_eq!(kept.entries.len(), 1);
+        assert_eq!(*kept.open(Kind::Pin, &[2; 32]).unwrap().unwrap().1, *master);
+        assert!(wrap.entry_opens(0, Kind::Pin, &[1; 32]).unwrap());
+        assert!(!wrap.entry_opens(0, Kind::Pin, &[2; 32]).unwrap());
     }
 
     #[test]

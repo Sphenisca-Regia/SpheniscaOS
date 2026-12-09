@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-//! The real `xx-keyring` binary against a fake oo7-daemon PAM socket.
+//! The real `xx-keyring` binary against a fake oo7-daemon PAM socket and a
+//! fake root helper on a fake system bus.
 //!
 //! The fake behaves like oo7 0.7.1 as far as the helper can see: it listens
 //! on a Unix socket, reads one length-prefixed `(ysayay)` request, and always
@@ -8,6 +9,13 @@
 //! oo7 keyring accepts any secret), and later secrets only open it if they
 //! match. Its request decoder is written separately from the crate's
 //! encoder, from the GVariant spec.
+//!
+//! The fake helper answers `Hello`, `KeyringKey` and `KeyringKeyPair` the
+//! way docs/helper.md describes, with the real helper's lockout rule; its
+//! key is a stand-in for HMAC (any function of pepper and PIN will do for
+//! the binary). It uses the crate's own D-Bus encoder; the wire format
+//! against the real dbus-daemon and the real helper is covered by
+//! xx-wm/tests/test_keyring_e2e.py.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -17,7 +25,10 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use xx_keyring::dbus;
+use xx_keyring::wrap::{self, Kind, Version, Wrap};
 
 const BIN: &str = env!("CARGO_BIN_EXE_xx-keyring");
 
@@ -139,9 +150,204 @@ fn serve(mut stream: UnixStream, store: &Path, seen: &Mutex<Seen>) {
     stream.write_all(&[2, 0, 0, 0, 1, 0]).unwrap();
 }
 
+#[derive(Debug, Default)]
+struct HelperState {
+    pin: Option<String>,
+    pepper: u8,
+    fails: u32,
+    calls: usize,
+    /// Answer like a helper from before `KeyringKey`.
+    old: bool,
+}
+
+impl HelperState {
+    fn derive(&self, pin: &str) -> Vec<u8> {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ u64::from(self.pepper);
+        (0..32u8)
+            .map(|i| {
+                for &b in pin.as_bytes().iter().chain(&[0xff, i]) {
+                    h ^= u64::from(b);
+                    h = h.wrapping_mul(0x0100_0000_01b3);
+                }
+                (h >> 24) as u8
+            })
+            .collect()
+    }
+
+    fn pepper_id(&self) -> String {
+        self.derive("\0id")[..16]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    fn retry_after(&self) -> u32 {
+        if self.fails < 5 {
+            0
+        } else {
+            (30 * (self.fails - 4)).min(300)
+        }
+    }
+
+    /// (key, new key, retry, has_pin) as the real helper's keyring_keys.
+    fn keys(&mut self, pin: &str, new_pin: Option<&str>) -> (Vec<u8>, Vec<u8>, u32, bool) {
+        self.calls += 1;
+        let Some(record) = self.pin.clone() else {
+            return (self.derive(""), Vec::new(), 0, false);
+        };
+        if pin.is_empty() || self.retry_after() > 0 {
+            return (Vec::new(), Vec::new(), self.retry_after(), true);
+        }
+        if pin != record {
+            self.fails += 1;
+            return (Vec::new(), Vec::new(), self.retry_after(), true);
+        }
+        self.fails = 0;
+        let new_key = new_pin.map(|p| self.derive(p)).unwrap_or_default();
+        (self.derive(pin), new_key, 0, true)
+    }
+}
+
+struct FakeHelper {
+    stop: Arc<AtomicBool>,
+    state: Arc<Mutex<HelperState>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl FakeHelper {
+    fn start(socket: &Path, pin: Option<&str>) -> FakeHelper {
+        let _ = fs::remove_file(socket);
+        let listener = UnixListener::bind(socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let state = Arc::new(Mutex::new(HelperState {
+            pin: pin.map(str::to_owned),
+            pepper: 1,
+            ..HelperState::default()
+        }));
+        let (stop2, state2) = (stop.clone(), state.clone());
+        let thread = thread::spawn(move || {
+            while !stop2.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((stream, _)) => bus_serve(stream, &state2),
+                    Err(_) => thread::sleep(Duration::from_millis(10)),
+                }
+            }
+        });
+        FakeHelper {
+            stop,
+            state,
+            thread: Some(thread),
+        }
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut HelperState) -> T) -> T {
+        f(&mut self.state.lock().unwrap())
+    }
+}
+
+impl Drop for FakeHelper {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            t.join().unwrap();
+        }
+    }
+}
+
+fn bus_line(stream: &mut UnixStream) -> Vec<u8> {
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    while !line.ends_with(b"\r\n") {
+        if stream.read(&mut byte).unwrap() == 0 {
+            break;
+        }
+        line.push(byte[0]);
+    }
+    line
+}
+
+/// One client: SASL EXTERNAL, then method calls until it hangs up.
+fn bus_serve(mut stream: UnixStream, state: &Mutex<HelperState>) {
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let auth = bus_line(&mut stream);
+    assert!(auth.starts_with(b"\0AUTH EXTERNAL "), "{auth:?}");
+    stream
+        .write_all(b"OK 0123456789abcdef0123456789abcdef\r\n")
+        .unwrap();
+    assert_eq!(bus_line(&mut stream), b"BEGIN\r\n");
+    let mut serial = 100;
+    loop {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let Ok(call) = dbus::read_message(&mut stream, deadline) else {
+            return;
+        };
+        assert_eq!(call.kind, dbus::METHOD_CALL);
+        serial += 1;
+        let member = call.member.clone().unwrap_or_default();
+        let mut body = dbus::Writer::with_capacity(256);
+        let (sig, error) = match member.as_str() {
+            "Hello" => {
+                body.string(b":1.7");
+                ("s", None)
+            }
+            "KeyringKey" | "KeyringKeyPair" if !state.lock().unwrap().old => {
+                assert_eq!(
+                    call.destination.as_deref(),
+                    Some("io.piercingxx.XXWM.Helper1")
+                );
+                assert_eq!(call.path.as_deref(), Some("/io/piercingxx/XXWM/Helper1"));
+                let pair = member == "KeyringKeyPair";
+                assert_eq!(call.signature, if pair { "ss" } else { "s" });
+                let mut r = call.body();
+                let pin = r.string().unwrap().to_owned();
+                let new_pin = pair.then(|| r.string().unwrap().to_owned());
+                let mut st = state.lock().unwrap();
+                let (key, new_key, retry, has_pin) = st.keys(&pin, new_pin.as_deref());
+                body.bytes(&key);
+                if pair {
+                    body.bytes(&new_key);
+                }
+                body.u32(retry);
+                body.boolean(has_pin);
+                body.string(st.pepper_id().as_bytes());
+                (if pair { "ayayubs" } else { "ayubs" }, None)
+            }
+            _ => {
+                body.string(b"no such method");
+                ("s", Some("org.freedesktop.DBus.Error.UnknownMethod"))
+            }
+        };
+        let body = body.into_inner();
+        let reply = dbus::encode(
+            if error.is_some() {
+                dbus::ERROR
+            } else {
+                dbus::METHOD_RETURN
+            },
+            serial,
+            Some(call.serial),
+            Some(":1.7"),
+            None,
+            None,
+            None,
+            error,
+            sig,
+            &body,
+        );
+        if stream.write_all(&reply).is_err() {
+            return;
+        }
+    }
+}
+
 struct Phone {
     root: PathBuf,
     socket: PathBuf,
+    bus: PathBuf,
     store: PathBuf,
     wait_ms: u32,
 }
@@ -154,6 +360,7 @@ impl Phone {
         fs::create_dir_all(root.join("home")).unwrap();
         Phone {
             socket: root.join("run/oo7-pam.sock"),
+            bus: root.join("run/system_bus_socket"),
             store: root.join("fake-oo7-login.keyring"),
             root,
             wait_ms: 500,
@@ -168,6 +375,15 @@ impl Phone {
         FakeOo7::start(&self.socket, &self.store)
     }
 
+    /// The root helper, holding `pin` (None: no PIN set).
+    fn helper(&self, pin: Option<&str>) -> FakeHelper {
+        FakeHelper::start(&self.bus, pin)
+    }
+
+    fn wrap_lines(&self) -> usize {
+        fs::read_to_string(self.wrap()).unwrap().lines().count()
+    }
+
     fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(BIN);
         cmd.args(args)
@@ -175,6 +391,10 @@ impl Phone {
             .env("HOME", self.root.join("home"))
             .env("XDG_DATA_HOME", self.root.join("share"))
             .env("OO7_PAM_SOCKET", &self.socket)
+            .env(
+                "DBUS_SYSTEM_BUS_ADDRESS",
+                format!("unix:path={}", self.bus.display()),
+            )
             .env("USER", "phone")
             .env("XX_KEYRING_WAIT_MS", self.wait_ms.to_string())
             .env("XX_KEYRING_ARGON2", "64,1,1")
@@ -226,13 +446,28 @@ fn assert_secret_stays_hidden(phone: &Phone, out: &Output, secret: &[u8]) {
     assert!(!wrap.contains("1234"));
 }
 
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 #[test]
 fn first_unlock_opens_the_keyring() {
     let phone = Phone::new("first");
+    let helper = phone.helper(Some("1234"));
     let daemon = phone.daemon();
     let out = phone.run(&["unlock"], "1234\n");
-    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(out.stdout.is_empty());
+    let wrap = fs::read_to_string(phone.wrap()).unwrap();
+    let key = helper.with(|h| h.derive("1234"));
+    assert!(wrap.starts_with(&format!(
+        "xx-keyring-wrap 2 {}\n",
+        helper.with(|h| h.pepper_id())
+    )));
+    // The helper's key never shows up anywhere either.
+    for text in [&wrap, &String::from_utf8_lossy(&out.stderr).into_owned()] {
+        assert!(!text.contains(&hex(&key)));
+    }
     daemon.seen(|s| {
         assert_eq!(s.requests, 1);
         assert!(s.unlocked);
@@ -248,32 +483,56 @@ fn first_unlock_opens_the_keyring() {
 }
 
 #[test]
-fn wrong_pin_sends_nothing_and_changes_nothing() {
+fn wrong_pin_counts_sends_nothing_and_changes_nothing() {
     let phone = Phone::new("wrong");
+    let helper = phone.helper(Some("1234"));
     let daemon = phone.daemon();
     assert_eq!(phone.code(&["unlock"], "1234\n"), 0);
     let before = fs::read(phone.wrap()).unwrap();
     let out = phone.run(&["unlock"], "9999\n");
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.status.code(), Some(6));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("9999"));
+    assert_eq!(helper.with(|h| h.fails), 1);
     assert_eq!(daemon.seen(|s| s.requests), 1);
     assert_eq!(fs::read(phone.wrap()).unwrap(), before);
 }
 
 #[test]
+fn lockout_applies_and_reports_the_wait() {
+    let phone = Phone::new("lockout");
+    let helper = phone.helper(Some("1234"));
+    let daemon = phone.daemon();
+    assert_eq!(phone.code(&["unlock"], "1234\n"), 0);
+    for _ in 0..4 {
+        assert_eq!(phone.code(&["unlock"], "0000\n"), 6);
+    }
+    let out = phone.run(&["unlock"], "0000\n");
+    assert_eq!(out.status.code(), Some(7));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "30");
+    // The right PIN is refused too, and so is a PIN change.
+    assert_eq!(phone.code(&["unlock"], "1234\n"), 7);
+    assert_eq!(phone.code(&["add"], "1234\n5678\n"), 7);
+    assert_eq!(helper.with(|h| h.fails), 5);
+    assert_eq!(daemon.seen(|s| s.requests), 1);
+}
+
+#[test]
 fn pin_change_rewraps_without_rekeying() {
     let phone = Phone::new("change");
+    let helper = phone.helper(Some("1234"));
     let daemon = phone.daemon();
     assert_eq!(phone.code(&["unlock"], "1234\n"), 0);
     // The shell: add before the PIN changes, unlock with the new PIN after.
     assert_eq!(phone.code(&["add"], "1234\n5678\n"), 0);
+    assert_eq!(phone.wrap_lines(), 3);
     assert_eq!(
         daemon.seen(|s| s.requests),
         1,
         "add never talks to the daemon"
     );
+    helper.with(|h| h.pin = Some("5678".into()));
     assert_eq!(phone.code(&["unlock"], "5678\n"), 0);
-    assert_eq!(phone.code(&["unlock"], "1234\n"), 2, "the old PIN is gone");
+    assert_eq!(phone.wrap_lines(), 2, "the old PIN's entry is gone");
     daemon.seen(|s| {
         assert_eq!(s.requests, 2);
         assert_eq!(s.secrets[0], s.secrets[1], "same keyring secret");
@@ -284,17 +543,32 @@ fn pin_change_rewraps_without_rekeying() {
 #[test]
 fn failed_pin_change_is_dropped_again() {
     let phone = Phone::new("rollback");
+    let _helper = phone.helper(Some("1234"));
     let _daemon = phone.daemon();
     assert_eq!(phone.code(&["unlock"], "1234\n"), 0);
     assert_eq!(phone.code(&["add"], "1234\n5678\n"), 0);
     assert_eq!(phone.code(&["drop"], "1234\n5678\n"), 0);
-    assert_eq!(phone.code(&["unlock"], "5678\n"), 2);
+    assert_eq!(phone.wrap_lines(), 2);
     assert_eq!(phone.code(&["unlock"], "1234\n"), 0);
+}
+
+#[test]
+fn a_pin_changed_behind_the_shells_back_is_stale_until_added() {
+    let phone = Phone::new("stale");
+    let helper = phone.helper(Some("1234"));
+    let daemon = phone.daemon();
+    assert_eq!(phone.code(&["unlock"], "1234\n"), 0);
+    helper.with(|h| h.pin = Some("5678".into()));
+    assert_eq!(phone.code(&["unlock"], "5678\n"), 2);
+    assert_eq!(phone.code(&["add"], "5678\n1234\n"), 0);
+    assert_eq!(phone.code(&["unlock"], "5678\n"), 0);
+    daemon.seen(|s| assert_eq!(s.secrets[0], s.secrets[1]));
 }
 
 #[test]
 fn no_pin_phone_opens_without_asking() {
     let phone = Phone::new("nopin");
+    let _helper = phone.helper(None);
     let daemon = phone.daemon();
     // Before the shell has ever run, the daemon's start hook does nothing.
     assert_eq!(phone.code(&["unlock", "--auto"], ""), 0);
@@ -313,15 +587,110 @@ fn no_pin_phone_opens_without_asking() {
 #[test]
 fn auto_never_opens_a_pin_phone() {
     let phone = Phone::new("autopin");
+    let helper = phone.helper(Some("1234"));
     let daemon = phone.daemon();
     assert_eq!(phone.code(&["unlock"], "1234\n"), 0);
+    let calls = helper.with(|h| h.calls);
     assert_eq!(phone.code(&["unlock", "--auto"], ""), 0);
     assert_eq!(daemon.seen(|s| s.requests), 1);
+    assert_eq!(helper.with(|h| h.calls), calls, "not even asked");
+}
+
+#[test]
+fn a_version_1_wrap_is_migrated_by_the_first_unlock() {
+    let phone = Phone::new("v1");
+    let _helper = phone.helper(Some("1234"));
+    let daemon = phone.daemon();
+    let master = wrap::new_master().unwrap();
+    let mut old = Wrap {
+        version: Version::V1,
+        entries: Vec::new(),
+    };
+    let cheap = wrap::KdfParams {
+        m_kib: 64,
+        t: 1,
+        p: 1,
+    };
+    old.add(Kind::Pin, b"1234", &master, cheap).unwrap();
+    fs::create_dir_all(phone.wrap().parent().unwrap()).unwrap();
+    fs::write(phone.wrap(), old.serialize()).unwrap();
+    assert_eq!(phone.code(&["unlock"], "1234\n"), 0);
+    let now = Wrap::parse(&fs::read_to_string(phone.wrap()).unwrap()).unwrap();
+    assert!(!now.is_v1());
+    assert_eq!(now.entries.len(), 1);
+    assert!(now.open(Kind::Pin, b"1234").unwrap().is_none());
+    daemon.seen(|s| assert_eq!(s.secrets[0], hex(&master[..]).into_bytes()));
+}
+
+#[test]
+fn a_lost_pepper_is_reset_only_when_asked() {
+    let phone = Phone::new("reset");
+    let helper = phone.helper(Some("1234"));
+    let daemon = phone.daemon();
+    assert_eq!(phone.code(&["unlock"], "1234\n"), 0);
+    let oo7 = phone.root.join("share/keyrings/v1");
+    fs::create_dir_all(&oo7).unwrap();
+    fs::write(oo7.join("login.keyring"), b"old passwords").unwrap();
+    let before = fs::read(phone.wrap()).unwrap();
+    // A reinstall wiped the helper's pepper.
+    helper.with(|h| h.pepper = 2);
+    assert_eq!(phone.code(&["unlock"], "1234\n"), 9);
+    assert_eq!(phone.code(&["add"], "1234\n5678\n"), 9);
+    assert_eq!(fs::read(phone.wrap()).unwrap(), before, "never replaced");
+    assert_eq!(phone.code(&["reset"], "0000\n"), 6);
+    assert_eq!(phone.code(&["reset"], "1234\n"), 0);
+    assert!(!phone.wrap().exists());
+    assert!(!oo7.join("login.keyring").exists());
+    let moved: Vec<_> = fs::read_dir(&oo7)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(moved.len(), 1);
+    assert!(moved[0].starts_with("login.keyring.reset-"));
+    assert_eq!(
+        phone.code(&["reset"], "1234\n"),
+        10,
+        "nothing left to reset"
+    );
+    // After a restart (a fresh oo7 store) the next unlock starts over.
+    drop(daemon);
+    fs::remove_file(&phone.store).unwrap();
+    let daemon = phone.daemon();
+    assert_eq!(phone.code(&["unlock"], "1234\n"), 0);
+    assert!(daemon.seen(|s| s.unlocked));
+}
+
+#[test]
+fn reset_is_refused_while_the_keyring_opens() {
+    let phone = Phone::new("noreset");
+    let _helper = phone.helper(Some("1234"));
+    let _daemon = phone.daemon();
+    assert_eq!(phone.code(&["unlock"], "1234\n"), 0);
+    let before = fs::read(phone.wrap()).unwrap();
+    assert_eq!(phone.code(&["reset"], "1234\n"), 10);
+    assert_eq!(fs::read(phone.wrap()).unwrap(), before);
+}
+
+#[test]
+fn helper_down_or_too_old_is_exit_8() {
+    let phone = Phone::new("nohelper");
+    let daemon = phone.daemon();
+    let out = phone.run(&["unlock"], "1234\n");
+    assert_eq!(out.status.code(), Some(8));
+    assert!(!phone.wrap().exists());
+    let helper = phone.helper(Some("1234"));
+    helper.with(|h| h.old = true);
+    let out = phone.run(&["unlock"], "1234\n");
+    assert_eq!(out.status.code(), Some(8));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("older"));
+    assert!(!phone.wrap().exists());
+    assert_eq!(daemon.seen(|s| s.requests), 0);
 }
 
 #[test]
 fn crashed_daemon_restarts_with_its_store() {
     let mut phone = Phone::new("crash");
+    let _helper = phone.helper(Some("1234"));
     let mut daemon = phone.daemon();
     assert_eq!(phone.code(&["unlock"], "1234\n"), 0);
     let first = daemon.seen(|s| s.secrets[0].clone());
@@ -346,6 +715,7 @@ fn crashed_daemon_restarts_with_its_store() {
 #[test]
 fn daemon_down_is_exit_4() {
     let phone = Phone::new("down");
+    let _helper = phone.helper(Some("1234"));
     let out = phone.run(&["unlock"], "1234\n");
     assert_eq!(out.status.code(), Some(4));
     // The wrap was made, so the next unlock hands over the same secret.
@@ -357,6 +727,7 @@ fn daemon_down_is_exit_4() {
 #[test]
 fn a_keyring_the_wrap_did_not_make_is_left_alone() {
     let phone = Phone::new("foreign");
+    let _helper = phone.helper(Some("1234"));
     let daemon = phone.daemon();
     let v1 = phone.root.join("share/keyrings/v1");
     fs::create_dir_all(&v1).unwrap();
@@ -372,6 +743,7 @@ fn usage_errors() {
     assert_eq!(phone.code(&[], ""), 64);
     assert_eq!(phone.code(&["unlock", "1234"], ""), 64);
     assert_eq!(phone.code(&["add"], "1234\n"), 64);
+    assert_eq!(phone.code(&["reset"], "1234\n5678\n"), 64);
     assert_eq!(phone.code(&["unlock"], &"1".repeat(5000)), 64);
     assert!(!phone.wrap().exists());
 }

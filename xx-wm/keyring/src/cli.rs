@@ -7,16 +7,36 @@
 //! xx-keyring unlock --auto   no stdin; opens a no-PIN phone's keyring
 //! xx-keyring add             stdin: current PIN, new PIN
 //! xx-keyring drop            stdin: current PIN, new PIN
+//! xx-keyring reset           stdin: PIN; starts a fresh keyring after a
+//!                            lost pepper (moves the old one aside)
 //! ```
 //!
-//! Exit codes: 0 ok, 2 wrong PIN, 3 a keyring exists that the wrap did not
-//! make, 4 the keyring daemon is unavailable or refused, 5 the wrap file
-//! could not be read or written, 64 usage.
+//! Every command but `--auto` on a no-PIN wrap asks the root helper for the
+//! wrap key first (`helper`), so every wrong PIN counts against the same
+//! lockout as the lock screen.
+//!
+//! Exit codes:
+//!
+//! | code | meaning |
+//! |---|---|
+//! | 0 | ok |
+//! | 2 | stale: the helper accepted the PIN but the wrap does not open with it |
+//! | 3 | a keyring exists that the wrap did not make |
+//! | 4 | the keyring daemon is unavailable or refused |
+//! | 5 | the wrap file could not be read or written |
+//! | 6 | the helper did not accept the PIN (counted) |
+//! | 7 | locked out; the seconds left are printed on stdout |
+//! | 8 | the helper is unavailable (or too old for `KeyringKey`) |
+//! | 9 | reset: the wrap was sealed under a pepper the helper no longer has, or is damaged; saved passwords from before cannot be opened |
+//! | 10 | `reset` refused: the wrap still opens, or there is none |
+//! | 64 | usage |
 //!
 //! Environment: `XDG_DATA_HOME`/`HOME` (where the wrap lives),
 //! `OO7_PAM_SOCKET`, `USER`/`LOGNAME`, `XX_KEYRING_WAIT_MS` (how long
 //! `unlock` waits for the daemon's socket, default 10000),
-//! `XX_KEYRING_ARGON2=m_kib,t,p` (parameters for new entries; for tests).
+//! `DBUS_SYSTEM_BUS_ADDRESS` (the helper's bus; default the standard
+//! socket), `XX_KEYRING_ARGON2=m_kib,t,p` (parameters for new entries; for
+//! tests).
 
 use std::ffi::OsString;
 use std::io::{self, Read};
@@ -24,6 +44,7 @@ use std::time::Duration;
 
 use zeroize::Zeroizing;
 
+use crate::helper::{KeySource, SystemHelper};
 use crate::hex;
 use crate::ops::{self, Ctx, Fail};
 use crate::pam;
@@ -31,10 +52,15 @@ use crate::store::Paths;
 use crate::wrap::{KdfParams, Master, DEFAULT_PARAMS};
 
 pub const EXIT_OK: i32 = 0;
-pub const EXIT_WRONG_PIN: i32 = 2;
+pub const EXIT_STALE: i32 = 2;
 pub const EXIT_FOREIGN: i32 = 3;
 pub const EXIT_DAEMON: i32 = 4;
 pub const EXIT_IO: i32 = 5;
+pub const EXIT_WRONG_PIN: i32 = 6;
+pub const EXIT_LOCKED_OUT: i32 = 7;
+pub const EXIT_HELPER: i32 = 8;
+pub const EXIT_RESET: i32 = 9;
+pub const EXIT_NOT_RESET: i32 = 10;
 pub const EXIT_USAGE: i32 = 64;
 
 /// The most stdin we read: PINs are short.
@@ -42,7 +68,8 @@ const MAX_INPUT: usize = 4096;
 const DEFAULT_WAIT_MS: u64 = 10_000;
 const MAX_WAIT_MS: u64 = 120_000;
 
-const USAGE: &str = "usage: xx-keyring unlock [--auto] | add | drop  (PINs on stdin, one per line)";
+const USAGE: &str =
+    "usage: xx-keyring unlock [--auto] | add | drop | reset  (PINs on stdin, one per line)";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
@@ -50,6 +77,7 @@ enum Command {
     Auto,
     Add,
     Drop,
+    Reset,
 }
 
 fn parse_args(args: &[OsString]) -> Option<Command> {
@@ -59,6 +87,7 @@ fn parse_args(args: &[OsString]) -> Option<Command> {
         ["unlock", "--auto"] => Some(Command::Auto),
         ["add"] => Some(Command::Add),
         ["drop"] => Some(Command::Drop),
+        ["reset"] => Some(Command::Reset),
         _ => None,
     }
 }
@@ -147,8 +176,42 @@ fn harden() {
 fn report(fail: Fail) -> i32 {
     match fail {
         Fail::WrongPin => {
-            eprintln!("xx-keyring: that PIN does not open the keyring wrap");
+            eprintln!("xx-keyring: the PIN was not accepted");
             EXIT_WRONG_PIN
+        }
+        Fail::LockedOut(seconds) => {
+            eprintln!("xx-keyring: too many wrong PINs; try again in {seconds} s");
+            println!("{seconds}");
+            EXIT_LOCKED_OUT
+        }
+        Fail::Unavailable(why) => {
+            eprintln!("xx-keyring: the PIN service cannot be asked: {why}");
+            EXIT_HELPER
+        }
+        Fail::Stale => {
+            eprintln!(
+                "xx-keyring: the PIN was accepted but does not open the keyring wrap \
+                 (the PIN changed without the shell; see the keyring README)"
+            );
+            EXIT_STALE
+        }
+        Fail::Reset => {
+            eprintln!(
+                "xx-keyring: the wrap was sealed before the PIN service was reset; \
+                 saved passwords from before the reset can't be opened (`reset` starts a fresh keyring)"
+            );
+            EXIT_RESET
+        }
+        Fail::Damaged => {
+            eprintln!(
+                "xx-keyring: the wrap file is damaged; saved passwords can't be opened \
+                 (`reset` starts a fresh keyring)"
+            );
+            EXIT_RESET
+        }
+        Fail::NotReset => {
+            eprintln!("xx-keyring: nothing to reset: the keyring still opens (or there is none)");
+            EXIT_NOT_RESET
         }
         Fail::Foreign(path) => {
             eprintln!(
@@ -180,8 +243,14 @@ fn send(master: &Master) -> i32 {
     }
 }
 
-/// Run with the process's arguments (without argv[0]) and stdin.
+/// Run with the process's arguments (without argv[0]) and stdin, asking
+/// the helper on the system bus.
 pub fn run(args: &[OsString], stdin: impl Read) -> i32 {
+    run_with(args, stdin, &mut SystemHelper::from_env())
+}
+
+/// Run with keys from `src`.
+pub fn run_with(args: &[OsString], stdin: impl Read, src: &mut dyn KeySource) -> i32 {
     harden();
     let Some(command) = parse_args(args) else {
         eprintln!("{USAGE}");
@@ -198,14 +267,17 @@ pub fn run(args: &[OsString], stdin: impl Read) -> i32 {
     let ctx = Ctx { paths, params };
 
     if command == Command::Auto {
-        return match ops::auto(&ctx) {
+        return match ops::auto(&ctx, src) {
             Ok(Some(master)) => send(&master),
             Ok(None) => EXIT_OK,
             Err(fail) => report(fail),
         };
     }
 
-    let count = if command == Command::Unlock { 1 } else { 2 };
+    let count = match command {
+        Command::Unlock | Command::Reset => 1,
+        _ => 2,
+    };
     let input = match read_input(stdin) {
         Ok(Some(input)) => input,
         Ok(None) => {
@@ -223,12 +295,18 @@ pub fn run(args: &[OsString], stdin: impl Read) -> i32 {
     };
 
     let result = match command {
-        Command::Unlock => match ops::unlock(&ctx, &values[0]) {
+        Command::Unlock => match ops::unlock(&ctx, src, &values[0]) {
             Ok(master) => return send(&master),
             Err(fail) => Err(fail),
         },
-        Command::Add => ops::add(&ctx, &values[0], &values[1]),
-        Command::Drop => ops::remove(&ctx, &values[0], &values[1]),
+        Command::Add => ops::add(&ctx, src, &values[0], &values[1]),
+        Command::Drop => ops::remove(&ctx, src, &values[0], &values[1]),
+        Command::Reset => {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            ops::reset(&ctx, src, &values[0], stamp)
+        }
         Command::Auto => unreachable!("handled above"),
     };
     match result {
@@ -251,6 +329,8 @@ mod tests {
         assert_eq!(parse_args(&os(&["unlock", "--auto"])), Some(Command::Auto));
         assert_eq!(parse_args(&os(&["add"])), Some(Command::Add));
         assert_eq!(parse_args(&os(&["drop"])), Some(Command::Drop));
+        assert_eq!(parse_args(&os(&["reset"])), Some(Command::Reset));
+        assert_eq!(parse_args(&os(&["reset", "1234"])), None);
         assert_eq!(parse_args(&os(&[])), None);
         assert_eq!(parse_args(&os(&["unlock", "1234"])), None);
         assert_eq!(parse_args(&os(&["add", "--auto"])), None);
