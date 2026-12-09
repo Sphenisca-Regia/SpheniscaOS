@@ -282,7 +282,9 @@ under the section 6 policy. Hyprland is on the high-risk list (section 6, item 2
 `hyprland` 0.57.2-3 was built on 2026-12-06, and 0.57.2 is already past 0.57's first
 point release. This lane counts its arrival in the image as a major change (there is
 no previous version to hold back to), so the wait is 14 days: 2026-12-20 at the
-earliest, even counted from the build date. The test-pixel gate also needs a phone. If
+earliest, even counted from the build date. The test-pixel gate also needs a phone.
+**The owner confirmed this hold as it stands on 2026-12-09:** earliest promotion
+2026-12-20, and only after the test-pixel gate. If
 the gate fails, the snapshot is not promoted, and phones stay on snapshot 2026-12-05
 (river).
 
