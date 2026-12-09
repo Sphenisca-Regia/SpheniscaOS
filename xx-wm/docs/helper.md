@@ -146,7 +146,8 @@ pieces are:
   install.sh takes an old install's copy out of the runlevel and deletes
   it and `/etc/conf.d/xx-wm`. The rest of OpenRC support stays (owner
   decision, 2026-12) because the fairphone-5 device tree targets
-  postmarketOS, which uses OpenRC by default: the helper's boot script
+  postmarketOS, which still runs OpenRC outside the UIs it ships with
+  systemd (Phosh, GNOME, Plasma): the helper's boot script
   (`data/openrc/xx-wm-helper-boot`), install.sh's OpenRC branch
   (elogind, polkit-elogind, tinydm/greetd) and the runtime init detection
   in the helper and Settings.
