@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -122,6 +123,7 @@ def test_manager_lists_windows_and_routes_activate_and_close(helper, tmp_path):
                             {'op': 'close', 'id': '0xdead'}]
     finally:
         manager._backend.shutdown()
+    assert manager._backend.join(timeout=5)
     assert _wait(lambda: _log(tmp_path)[-1:] == ['eof'])
 
 
@@ -140,6 +142,7 @@ def test_a_helper_that_dies_is_started_again(helper, tmp_path):
         assert _wait(lambda: '{"op": "activate", "id": "0xa1"}' in _log(tmp_path))
     finally:
         backend.shutdown()
+    assert backend.join(timeout=5)
 
 
 def test_requests_without_a_helper_are_dropped(caplog):
@@ -180,3 +183,205 @@ def test_default_backend_prefers_hyprland_then_xxwm(helper, tmp_path, monkeypatc
     finally:
         srv.close()
         os.unlink(sock)
+
+
+# -- bounded shutdown ---------------------------------------------------------
+
+STUCK_HELPER = """\
+import json, signal, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+sys.stdout.write(json.dumps({'windows': []}) + '\\n')
+sys.stdout.flush()
+sys.stdin.close()
+while True:
+    time.sleep(1)
+"""
+
+
+def test_shutdown_kills_a_helper_that_ignores_its_stdin(tmp_path, monkeypatch):
+    """The helper ends when its stdin closes; one that does not is killed
+    _STOP_GRACE later, so the worker (and join) always end."""
+    monkeypatch.setattr(hypr_backend, '_STOP_GRACE', 0.3)
+    path = tmp_path / 'xx-hypr-ipc'
+    path.write_text(f'#!{sys.executable} -I\n{STUCK_HELPER}')
+    path.chmod(0o755)
+    backend = hypr_backend.HyprBackend(helper=str(path))
+    backend.connect(lambda h, a, t: None)
+    assert _wait(lambda: backend._proc is not None)
+    proc = backend._proc
+    started = time.monotonic()
+    backend.shutdown()
+    assert backend.join(timeout=5)
+    assert time.monotonic() - started < 3
+    assert proc.poll() is not None
+
+
+def test_join_without_a_worker_is_immediate():
+    assert hypr_backend.HyprBackend(helper='/nonexistent').join(timeout=0)
+
+
+# -- the lock state -----------------------------------------------------------
+
+LOCKED_HELPER = """\
+import os, sys, time
+if sys.argv[1:] != ['locked']:
+    sys.exit(2)
+mode = os.environ['FAKE_LOCKED']
+if mode == 'hang':
+    time.sleep(60)
+if mode == 'fail':
+    sys.stderr.write('xx-hypr-ipc: no Hyprland\\n')
+    sys.exit(1)
+sys.stdout.write(mode + '\\n')
+"""
+
+
+@pytest.fixture
+def locked_helper(tmp_path):
+    path = tmp_path / 'xx-hypr-ipc-locked'
+    path.write_text(f'#!{sys.executable} -I\n{LOCKED_HELPER}')
+    path.chmod(0o755)
+    return str(path)
+
+
+@pytest.mark.parametrize('mode, want', [
+    ('true', True), ('false', False), ('maybe', None), ('fail', None)])
+def test_locked_reads_the_helper(locked_helper, monkeypatch, mode, want):
+    monkeypatch.setenv('FAKE_LOCKED', mode)
+    assert hypr_backend.locked(helper=locked_helper) is want
+
+
+def test_locked_gives_up_at_its_timeout(locked_helper, monkeypatch):
+    monkeypatch.setenv('FAKE_LOCKED', 'hang')
+    started = time.monotonic()
+    assert hypr_backend.locked(timeout=0.3, helper=locked_helper) is None
+    assert time.monotonic() - started < 5
+
+
+def test_locked_without_a_helper_is_unknown(monkeypatch):
+    monkeypatch.setattr(hypr_backend, 'helper_path', lambda: None)
+    assert hypr_backend.locked() is None
+
+
+class FakeHyprland:
+    """Hyprland's request socket in a temp dir: one request per connection,
+    answered from ``answers`` and closed (as Hyprland v0.57.2 does,
+    src/ipc/s1/Unix.cpp). Every wait is bounded."""
+
+    def __init__(self, root: Path, answers: dict[str, str]):
+        self.root = root
+        self.answers = answers
+        self.requests: list[str] = []
+        self.dir = root / 'hypr' / 'fake_sig'
+        self.dir.mkdir(parents=True)
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(str(self.dir / '.socket.sock'))
+        self.sock.listen(8)
+        self.sock.settimeout(0.1)
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self):
+        while not self._stop.is_set():
+            try:
+                conn, _ = self.sock.accept()
+            except (TimeoutError, OSError):
+                continue
+            with conn:
+                conn.settimeout(2)
+                try:
+                    req = conn.recv(65536).decode()
+                except OSError:
+                    continue
+                self.requests.append(req)
+                conn.sendall(self.answers.get(req, 'unknown request').encode())
+
+    def close(self):
+        self._stop.set()
+        self._thread.join(timeout=5)
+        self.sock.close()
+
+
+def _real_helper() -> str | None:
+    """A built xx-hypr-ipc: $XX_HYPR_IPC_TEST_BIN or the crate's target dir
+    (the Rust build runs elsewhere; without one these tests skip)."""
+    crate = Path(__file__).parent.parent / 'hypr-ipc' / 'target'
+    for path in (os.environ.get('XX_HYPR_IPC_TEST_BIN'),
+                 crate / 'debug' / 'xx-hypr-ipc',
+                 crate / 'release' / 'xx-hypr-ipc'):
+        if path and os.access(path, os.X_OK):
+            return str(path)
+    return None
+
+
+@pytest.fixture
+def fake_hyprland(tmp_path, monkeypatch):
+    fakes = []
+
+    def make(answers):
+        fake = FakeHyprland(tmp_path / 'run', answers)
+        fakes.append(fake)
+        monkeypatch.setenv('XDG_RUNTIME_DIR', str(fake.root))
+        monkeypatch.setenv('HYPRLAND_INSTANCE_SIGNATURE', 'fake_sig')
+        monkeypatch.delenv('XX_HYPR_SOCKET_DIR', raising=False)
+        return fake
+
+    yield make
+    for fake in fakes:
+        fake.close()
+
+
+@pytest.mark.parametrize('answer, want', [
+    ('{"locked": true}', True), ('{"locked": false}', False),
+    ('{"locked": 3}', None)])
+def test_locked_through_the_real_helper(fake_hyprland, answer, want):
+    real = _real_helper()
+    if real is None:
+        pytest.skip('no built xx-hypr-ipc (set XX_HYPR_IPC_TEST_BIN)')
+    fake = fake_hyprland({'j/locked': answer})
+    assert hypr_backend.locked(helper=real) is want
+    assert fake.requests == ['j/locked']
+
+
+@pytest.fixture
+def _no_window_leak():
+    """Leave sys.modules['window'] as it was: other files import window
+    against fake gi and must not get this real one."""
+    saved = {n: m for n, m in sys.modules.items() if n == 'window'}
+    yield
+    sys.modules.pop('window', None)
+    sys.modules.update(saved)
+
+
+@pytest.mark.usefixtures('_no_window_leak')
+@pytest.mark.parametrize('pin_hash', [None, 'helper$'])
+@pytest.mark.parametrize('answer, shown_want', [
+    ('{"locked": true}', [1]), ('{"locked": false}', [])])
+def test_restarted_shell_retakes_the_lock_through_the_real_helper(
+        fake_hyprland, monkeypatch, pin_hash, answer, shown_want):
+    """End to end: the shell's startup retake asks the built helper, the
+    helper asks the fake Hyprland, and a locked session gets the lock back
+    with or without a PIN (design 4.4)."""
+    real = _real_helper()
+    if real is None:
+        pytest.skip('no built xx-hypr-ipc (set XX_HYPR_IPC_TEST_BIN)')
+    try:
+        import window
+    except Exception as exc:  # pragma: no cover - env without GTK/Adw
+        pytest.skip('window not importable: %s' % exc)
+    from types import SimpleNamespace
+    fake = fake_hyprland({'j/locked': answer})
+    monkeypatch.setattr(hypr_backend, 'helper_path', lambda: real)
+    # Other tests may leave a GLib stub without idle_add in window.
+    monkeypatch.setattr(window.GLib, 'idle_add', lambda fn, *a: fn(*a),
+                        raising=False)
+    shown = []
+    shell = SimpleNamespace(config=SimpleNamespace(pin_hash=pin_hash),
+                            is_locked=lambda: False,
+                            _show_lock_screen=lambda: shown.append(1))
+    shell._retake_lock_now = (
+        lambda: window.ShellWindow._retake_lock_now(shell))
+    window.ShellWindow._retake_hypr_lock(shell, start=lambda work: work())
+    assert shown == shown_want
+    assert fake.requests == ['j/locked']

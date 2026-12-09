@@ -73,7 +73,11 @@ loads instead (close, fullscreen, workspaces 1-10).
 - **Lock.** The lock is the shell's own (ext-session-lock).
   `misc:allow_session_lock_restore` is on, so a restarted shell can lock
   again after a crash. Without it Hyprland refuses the new lock client and
-  shows its "lockscreen died" screen.
+  shows its "lockscreen died" screen. On start the shell asks
+  `xx-hypr-ipc locked` (off the main loop, 2 s timeout) and, when Hyprland
+  reports the session locked, takes the lock back with or without a PIN:
+  the PIN unlocks it, or the normal swipe when no PIN is set
+  (`window._retake_hypr_lock`).
 - **Screen power.** Screen power is the shell's job. Key presses and mouse
   movement do not wake the screen.
 - **Scale.** Output scales come from the shell's `phoc.ini`, so river,
