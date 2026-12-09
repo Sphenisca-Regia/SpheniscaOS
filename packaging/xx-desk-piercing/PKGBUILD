@@ -43,12 +43,11 @@ makedepends=(git)
 #   scripts/distro sets SPHENISCA_GIT to a local mirror (git+file://...) and
 #   SPHENISCA_COMMIT to the commit under test; PIERCING_DOTS_GIT and
 #   PIERCING_DOTS_COMMIT do the same for piercing-dots.
-#   The default SpheniscaOS pin predates xx-wm/desk/keybinds.lua; it has to
-#   move to a published commit that has the file before a build without
-#   SPHENISCA_COMMIT works.
+#   The default SpheniscaOS pin is the main commit that brought in the
+#   convergence work (desk tree with keybinds.lua, xx-dock, the session target).
 _pd_commit=${PIERCING_DOTS_COMMIT:-d2d84c224a3884f8ffc7132b7baa7373061b14f7}
 _pd_git=${PIERCING_DOTS_GIT:-git+https://github.com/PiercingXX/piercing-dots.git}
-_commit=${SPHENISCA_COMMIT:-63fa4466c27b7cf61d47b0b79b994049caf84205}
+_commit=${SPHENISCA_COMMIT:-6e64cca654d6408d72c966c6f03edbc18a359b5d}
 _git=${SPHENISCA_GIT:-git+https://github.com/Sphenisca-Regia/SpheniscaOS.git}
 source=("piercing-dots::$_pd_git#commit=$_pd_commit"
         "SpheniscaOS::$_git#commit=$_commit")
