@@ -21,8 +21,19 @@ A **keyboard** is an input device with all of these:
 - on the USB (0x03) or Bluetooth (0x05) bus;
 - not virtual (not bus 0x06, not under `/devices/virtual/input/`; Bluetooth
   keyboards behind `uhid` count);
-- not a touchscreen, not named `gpio-keys`, `squeekboard` or `xx-keyboard`,
-  and not in `ignored_keyboards`.
+- not a touchscreen, not named `gpio-keys`, `squeekboard` or `xx-keyboard`;
+- not a security key (below), and not in `ignored_keyboards`.
+
+**Security keys** never count by default. Many YubiKeys and other FIDO/U2F
+tokens have a HID keyboard interface with every letter key, to type one-time
+passwords, and would otherwise switch the phone to keyboard mode. The
+built-in list (`SECURITY_KEY_IDS` in `src/keyboard.rs`) matches USB
+`vendor:product` ids taken from the USB ID database (`usb.ids`, hwdata
+2026.06.26): Yubico (1050), Nitrokey FIDO (20a0:4287, 42b1, 42b2), Feitian
+Multipass FIDO (096e:085a) and SoloKey (1209:5070, 50b0). As a second net,
+any device whose name contains `YubiKey`, `Security Key`, `FIDO` or `U2F`
+(any case) is left out too. `ignored_keyboards` adds to this list;
+`ignore_security_keys = false` turns the built-in list off.
 
 `xx-dock keyboards` lists every input device with its verdict.
 
@@ -37,7 +48,8 @@ changes only what differs. A run happens:
   capped at five debounces when the events never stop;
 - after connecting to a Hyprland that started or restarted;
 - after a failed run, backing off from 1 s to 30 s;
-- every `resync_s` (30 s) with no event, to catch anything missed;
+- every `resync_s` (120 s; 0 turns it off) with no event, to catch anything
+  missed;
 - on `xx-dock reconcile`.
 
 The events are Hyprland's `monitoradded`, `monitoraddedv2`, `monitorremoved`

@@ -499,15 +499,23 @@ impl Session {
     }
 
     fn add_keyboard(&self, n: u32) {
+        self.add_input(n, "46d", "c31c", &format!("Fake USB Keyboard {n}"));
+    }
+
+    /// An input device with every letter key: a keyboard unless its ids or
+    /// name are on an ignore list.
+    fn add_input(&self, n: u32, vendor: &str, product: &str, name: &str) {
         let uevent =
-            format!("PRODUCT=3/46d/c31c/110\nNAME=\"Fake USB Keyboard {n}\"\nKEY={KEY_BITMAP}\n");
+            format!("PRODUCT=3/{vendor}/{product}/110\nNAME=\"{name}\"\nKEY={KEY_BITMAP}\n");
         fake_input::add(
             &self.sysfs,
             &self.udev,
             &FakeInput {
                 n,
                 devpath: format!(
-                    "devices/pci0000:00/usb1/1-{n}/1-{n}:1.0/0003:046D:C31C.000{n}/input/input{n}"
+                    "devices/pci0000:00/usb1/1-{n}/1-{n}:1.0/0003:{:0>4}:{:0>4}.000{n}/input/input{n}",
+                    vendor.to_uppercase(),
+                    product.to_uppercase()
                 ),
                 uevent: &uevent,
                 udev: &[
@@ -752,6 +760,36 @@ fn keyboard_mode() {
     assert_eq!(s.request("mode"), "handset");
 }
 
+/// A YubiKey's OTP interface looks like a full keyboard; the built-in list
+/// keeps it from switching to keyboard mode, by id and by name. With
+/// `ignore_security_keys = false` it counts again.
+fn security_key() {
+    let mut s = Session::new("seckey", 200);
+    s.start();
+    s.settle("handset");
+    s.add_input(3, "1050", "407", "Yubico YubiKey OTP+FIDO+CCID");
+    s.settle("handset");
+    // Ids nobody lists: only the name catches it.
+    s.add_input(4, "abcd", "1234", "Acme FIDO2 Security Key");
+    s.settle("handset");
+    assert!(mutating(&s.calls()).is_empty(), "{:?}", s.calls());
+    // A real keyboard still counts with the keys plugged in.
+    s.add_keyboard(5);
+    s.settle("keyboard");
+    s.remove_keyboard(5);
+    s.settle("handset");
+    // Built-in list off: the YubiKey is a keyboard again.
+    s.kill();
+    let path = s.config_home.join("xx-dock/config.toml");
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("ignore_security_keys = false\n{text}")).unwrap();
+    s.start();
+    s.settle("keyboard");
+    s.remove_keyboard(3);
+    s.remove_keyboard(4);
+    s.settle("handset");
+}
+
 /// 50 cycles of random plugging, monitors and keyboards interleaved, each
 /// a burst inside the debounce. After each one the session must match the
 /// hardware, with exactly one reload per mode change and none otherwise.
@@ -910,9 +948,10 @@ fn run_tests(filter: Option<&str>) -> ExitCode {
             "{var} must be unset for these tests"
         );
     }
-    let tests: [(&str, fn()); 6] = [
+    let tests: [(&str, fn()); 7] = [
         ("dock_and_undock", dock_and_undock),
         ("keyboard_mode", keyboard_mode),
+        ("security_key", security_key),
         ("single_instance", single_instance),
         ("hyprland_restart", hyprland_restart),
         ("crash_mid_switch", crash_mid_switch),

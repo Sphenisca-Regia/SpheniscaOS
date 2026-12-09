@@ -10,15 +10,20 @@ internal_outputs = ["DSI-*", "eDP-*", "LVDS-*"]
 # Outputs that are not monitors at all.
 ignored_outputs = ["HEADLESS-*", "FALLBACK"]
 
-# Keyboards that must not switch to keyboard mode: "vvvv:pppp" USB/BT ids
-# (hex) or a case-insensitive part of the device name.
-# Example: ["1050:0407", "YubiKey"]
+# Security keys (YubiKeys, FIDO/U2F tokens) never count as keyboards: a
+# built-in list of their USB ids, and any device whose name contains
+# "YubiKey", "Security Key", "FIDO" or "U2F" (any case). false turns the
+# built-in list off; ignored_keyboards below still applies.
+ignore_security_keys = true
+# More keyboards that must not switch to keyboard mode, added to the list
+# above: "vvvv:pppp" USB/BT ids (hex) or a case-insensitive part of the
+# device name. Example: ["046d:c52b", "Macro Pad"]
 ignored_keyboards = []
 
 # Wait this long after the last hot-plug event before reconciling.
 debounce_ms = 1000
 # Reconcile this often with no event, to catch anything missed (0: never).
-resync_s = 30
+resync_s = 120
 # Timeout for each hyprctl/systemctl call.
 command_timeout_ms = 10000
 

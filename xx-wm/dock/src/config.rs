@@ -46,8 +46,12 @@ impl fmt::Display for PhoneScreen {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub outputs: OutputRules,
-    /// Keyboards that never count: `vvvv:pppp` ids or name substrings.
+    /// Keyboards that never count: `vvvv:pppp` ids or name substrings. Added
+    /// to the built-in security-key list, not in place of it.
     pub ignored_keyboards: Vec<String>,
+    /// Use the built-in security-key list ([`crate::keyboard::SECURITY_KEY_IDS`]
+    /// and [`crate::keyboard::SECURITY_KEY_NAMES`]).
+    pub ignore_security_keys: bool,
     pub debounce: Duration,
     /// How often to reconcile with no event, as a safety net. Zero: never.
     pub resync: Duration,
@@ -70,8 +74,9 @@ impl Default for Config {
         Self {
             outputs: OutputRules::default(),
             ignored_keyboards: Vec::new(),
+            ignore_security_keys: true,
             debounce: Duration::from_millis(1000),
-            resync: Duration::from_secs(30),
+            resync: Duration::from_secs(120),
             phone_screen: PhoneScreen::Trackpad,
             profiles_root: PathBuf::from("/usr/share/xx-os/hypr"),
             desk_target: "xx-desk.target".into(),
@@ -196,6 +201,10 @@ impl Config {
                         cfg.ignored_keyboards = x;
                     }
                 }
+                "ignore_security_keys" => match v.as_bool() {
+                    Some(b) => cfg.ignore_security_keys = b,
+                    None => r.warn(key, "not true or false"),
+                },
                 "debounce_ms" => {
                     if let Some(n) = r.int(key, v, MAX_DEBOUNCE_MS) {
                         cfg.debounce = Duration::from_millis(n);
@@ -291,6 +300,18 @@ impl Config {
         }
     }
 
+    /// Every pattern that keeps a device from counting as a keyboard: the
+    /// built-in security keys (unless turned off), then `ignored_keyboards`.
+    pub fn keyboard_ignore_list(&self) -> Vec<String> {
+        let mut out = if self.ignore_security_keys {
+            crate::keyboard::security_key_patterns()
+        } else {
+            Vec::new()
+        };
+        out.extend(self.ignored_keyboards.iter().cloned());
+        out
+    }
+
     /// The effective config as TOML, for `xx-dock config`.
     pub fn to_toml(&self) -> String {
         let list = |v: &[String]| {
@@ -301,12 +322,13 @@ impl Config {
         let p = |v: &Path| toml_string(&v.to_string_lossy());
         format!(
             "internal_outputs = {}\nignored_outputs = {}\nignored_keyboards = {}\n\
-             debounce_ms = {}\nresync_s = {}\ncommand_timeout_ms = {}\n\
+             ignore_security_keys = {}\ndebounce_ms = {}\nresync_s = {}\ncommand_timeout_ms = {}\n\
              docked_phone_screen = {}\nprofiles_root = {}\ndesk_target = {}\n\
              watch_udev = {}\nhyprctl = {}\nsystemctl = {}\n\n[paths]\nsysfs = {}\nudev_data = {}\n",
             list(&self.outputs.internal),
             list(&self.outputs.ignored),
             list(&self.ignored_keyboards),
+            self.ignore_security_keys,
             self.debounce.as_millis(),
             self.resync.as_secs(),
             self.command_timeout.as_millis(),
@@ -382,6 +404,7 @@ mod tests {
             internal_outputs = ["DSI-1", "DSI-2"]
             ignored_outputs = []
             ignored_keyboards = ["1050:0407", "Yubico"]
+            ignore_security_keys = false
             debounce_ms = 250
             resync_s = 0
             command_timeout_ms = 2000
@@ -399,6 +422,8 @@ mod tests {
         assert_eq!(cfg.outputs.internal, ["DSI-1", "DSI-2"]);
         assert!(cfg.outputs.ignored.is_empty());
         assert_eq!(cfg.ignored_keyboards.len(), 2);
+        assert!(!cfg.ignore_security_keys);
+        assert_eq!(cfg.keyboard_ignore_list(), ["1050:0407", "Yubico"]);
         assert_eq!(cfg.debounce, Duration::from_millis(250));
         assert_eq!(cfg.resync, Duration::ZERO);
         assert_eq!(cfg.command_timeout, Duration::from_secs(2));
@@ -429,13 +454,14 @@ mod tests {
             hyprctl = "-x"
             colour = "blue"
             ignored_keyboards = ["ok", 3]
+            ignore_security_keys = "no"
             [paths]
             sysfs = 7
             other = "/x"
         "#;
         let (cfg, w) = Config::parse(text);
         assert_eq!(cfg, Config::default());
-        assert_eq!(w.len(), 13, "{w:#?}");
+        assert_eq!(w.len(), 14, "{w:#?}");
     }
 
     #[test]
@@ -446,6 +472,35 @@ mod tests {
         let (again, w) = Config::parse(&Config::default().to_toml());
         assert!(w.is_empty());
         assert_eq!(again, Config::default());
+    }
+
+    #[test]
+    fn resync_default_and_off() {
+        assert_eq!(Config::default().resync, Duration::from_secs(120));
+        let (cfg, w) = Config::parse("resync_s = 0");
+        assert!(w.is_empty());
+        assert_eq!(cfg.resync, Duration::ZERO);
+    }
+
+    #[test]
+    fn security_keys_on_by_default_and_added_to() {
+        let builtin = crate::keyboard::security_key_patterns();
+        assert!(Config::default().ignore_security_keys);
+        assert_eq!(Config::default().keyboard_ignore_list(), builtin);
+        // ignored_keyboards adds to the built-in list.
+        let (cfg, w) = Config::parse(r#"ignored_keyboards = ["046d:c31c", "Macro Pad"]"#);
+        assert!(w.is_empty());
+        let list = cfg.keyboard_ignore_list();
+        assert_eq!(list.len(), builtin.len() + 2);
+        assert!(list.starts_with(&builtin));
+        assert!(list.ends_with(&["046d:c31c".to_owned(), "Macro Pad".to_owned()]));
+        // One key turns the built-in list off; ignored_keyboards still holds.
+        let (cfg, w) =
+            Config::parse("ignore_security_keys = false\nignored_keyboards = [\"Macro Pad\"]");
+        assert!(w.is_empty());
+        assert_eq!(cfg.keyboard_ignore_list(), ["Macro Pad"]);
+        let (cfg, _) = Config::parse("ignore_security_keys = false");
+        assert!(cfg.keyboard_ignore_list().is_empty());
     }
 
     #[test]

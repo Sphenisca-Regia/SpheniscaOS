@@ -284,6 +284,8 @@ pub struct RealSystem {
     pub files: RealFiles,
     pub sysfs: PathBuf,
     pub udev_data: PathBuf,
+    /// [`Config::keyboard_ignore_list`]: built-in security keys plus
+    /// `ignored_keyboards`.
     pub ignored_keyboards: Vec<String>,
 }
 
@@ -308,7 +310,7 @@ impl RealSystem {
             files: RealFiles::new(config_home, &runtime),
             sysfs: cfg.sysfs.clone(),
             udev_data: cfg.udev_data.clone(),
-            ignored_keyboards: cfg.ignored_keyboards.clone(),
+            ignored_keyboards: cfg.keyboard_ignore_list(),
         }
     }
 }

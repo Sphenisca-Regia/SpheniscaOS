@@ -30,6 +30,57 @@ pub const BUS_VIRTUAL: u16 = 0x06;
 /// Names that never count, matched case-insensitively as substrings.
 pub const DENIED_NAMES: [&str; 3] = ["gpio-keys", "squeekboard", "xx-keyboard"];
 
+/// USB `vendor:product` ids of security keys (FIDO/U2F tokens, YubiKeys).
+/// Many of them have a HID keyboard interface with every letter key, to type
+/// one-time passwords, and would otherwise switch the phone to keyboard mode.
+/// On by default; `ignore_security_keys = false` turns this list and
+/// [`SECURITY_KEY_NAMES`] off.
+///
+/// Source: the USB ID database (`usb.ids`, hwdata 0.412, version 2026.06.26),
+/// one entry per line below with the name it gives. Only ids listed there are
+/// here; other keys are caught by name.
+pub const SECURITY_KEY_IDS: [(u16, u16); 25] = [
+    (0x1050, 0x0010), // Yubico: Yubikey (v1 or v2)
+    (0x1050, 0x0110), // Yubico: Yubikey NEO(-N) OTP
+    (0x1050, 0x0111), // Yubico: Yubikey NEO(-N) OTP+CCID
+    (0x1050, 0x0112), // Yubico: Yubikey NEO(-N) CCID
+    (0x1050, 0x0113), // Yubico: Yubikey NEO(-N) U2F
+    (0x1050, 0x0114), // Yubico: Yubikey NEO(-N) OTP+U2F
+    (0x1050, 0x0115), // Yubico: Yubikey NEO(-N) U2F+CCID
+    (0x1050, 0x0116), // Yubico: Yubikey NEO(-N) OTP+U2F+CCID
+    (0x1050, 0x0120), // Yubico: Yubikey Touch U2F Security Key
+    (0x1050, 0x0200), // Yubico: Gnubby U2F
+    (0x1050, 0x0211), // Yubico: Gnubby
+    (0x1050, 0x0401), // Yubico: Yubikey 4/5 OTP
+    (0x1050, 0x0402), // Yubico: Yubikey 4/5 U2F
+    (0x1050, 0x0403), // Yubico: Yubikey 4/5 OTP+U2F
+    (0x1050, 0x0404), // Yubico: Yubikey 4/5 CCID
+    (0x1050, 0x0405), // Yubico: Yubikey 4/5 OTP+CCID
+    (0x1050, 0x0406), // Yubico: Yubikey 4/5 U2F+CCID
+    (0x1050, 0x0407), // Yubico: Yubikey 4/5 OTP+U2F+CCID
+    (0x1050, 0x0410), // Yubico: Yubikey plus OTP+U2F
+    (0x20a0, 0x4287), // Clay Logic: Nitrokey FIDO U2F
+    (0x20a0, 0x42b1), // Clay Logic: Nitrokey FIDO2
+    (0x20a0, 0x42b2), // Clay Logic: Nitrokey 3A Mini/3A NFC/3C NFC
+    (0x096e, 0x085a), // Feitian: Multipass FIDO
+    (0x1209, 0x5070), // Generic: SoloHacker security key [SoloKey]
+    (0x1209, 0x50b0), // Generic: boot for security key [SoloKey]
+];
+
+/// Name parts of security keys, matched case-insensitively as substrings: the
+/// second net, for keys whose ids are not in [`SECURITY_KEY_IDS`].
+pub const SECURITY_KEY_NAMES: [&str; 4] = ["yubikey", "security key", "fido", "u2f"];
+
+/// The built-in ignore list as `ignored_keyboards` patterns: the ids as
+/// `vvvv:pppp`, then the names.
+pub fn security_key_patterns() -> Vec<String> {
+    SECURITY_KEY_IDS
+        .iter()
+        .map(|(v, p)| format!("{v:04x}:{p:04x}"))
+        .chain(SECURITY_KEY_NAMES.iter().map(|n| (*n).to_owned()))
+        .collect()
+}
+
 /// Linux key codes: KEY_Q..KEY_P, KEY_A..KEY_L, KEY_Z..KEY_M.
 pub const LETTER_KEYS: [u32; 26] = [
     16, 17, 18, 19, 20, 21, 22, 23, 24, 25, // Q W E R T Y U I O P
@@ -285,7 +336,7 @@ mod tests {
                 ("PRODUCT", "3/1/1/1"), ("NAME", "\"XX-Keyboard\""), ("KEY", FULL_KB),
                 ("ID_INPUT_KEYBOARD", "1"),
             ]), &none, Verdict::Denied),
-            ("yubikey counts by default", props(&[
+            ("yubikey counts with the built-in list off", props(&[
                 ("PRODUCT", "3/1050/407/110"), ("NAME", "\"Yubico YubiKey OTP+FIDO+CCID\""),
                 ("KEY", FULL_KB), ("ID_INPUT_KEYBOARD", "1"),
             ]), &none, Verdict::Keyboard),
@@ -313,6 +364,79 @@ mod tests {
         ];
         for (what, p, ign, want) in table {
             assert_eq!(classify_with(&p, ign, 64), want, "{what}");
+        }
+    }
+
+    fn kb(product: &str, name: &str) -> Props {
+        props(&[
+            ("PRODUCT", product),
+            ("NAME", name),
+            ("KEY", FULL_KB),
+            ("ID_INPUT_KEYBOARD", "1"),
+        ])
+    }
+
+    #[test]
+    fn security_keys_by_id() {
+        let builtin = security_key_patterns();
+        // A plain name, so only the id can match.
+        for (v, p) in SECURITY_KEY_IDS {
+            let d = kb(&format!("3/{v:x}/{p:x}/100"), "\"HID Device\"");
+            assert_eq!(
+                classify_with(&d, &builtin, 64),
+                Verdict::Denied,
+                "{v:04x}:{p:04x}"
+            );
+            assert_eq!(classify_with(&d, &[], 64), Verdict::Keyboard);
+        }
+        // Same vendor, product not on the list: still a keyboard.
+        let other = kb("3/1050/9999/100", "\"HID Device\"");
+        assert_eq!(classify_with(&other, &builtin, 64), Verdict::Keyboard);
+        // Over Bluetooth too (PRODUCT carries the ids whatever the bus).
+        let bt = kb("5/1050/407/100", "\"HID Device\"");
+        assert_eq!(classify_with(&bt, &builtin, 64), Verdict::Denied);
+    }
+
+    #[test]
+    fn security_keys_by_name() {
+        let builtin = security_key_patterns();
+        for name in [
+            "\"Yubico YubiKey OTP+FIDO+CCID\"",
+            "\"Google Titan Security Key\"",
+            "\"Token2 FIDO2 Keyboard\"",
+            "\"Generic U2F Token\"",
+            "\"SOME SECURITY KEY\"",
+            "\"yubikey\"",
+        ] {
+            // Ids nobody lists, so only the name can match.
+            let d = kb("3/abcd/1234/1", name);
+            assert_eq!(classify_with(&d, &builtin, 64), Verdict::Denied, "{name}");
+            assert_eq!(classify_with(&d, &[], 64), Verdict::Keyboard, "{name}");
+        }
+        for name in [
+            "\"Logitech USB Keyboard\"",
+            "\"Keyboard K380\"",
+            "\"Securitas Keyboard\"",
+        ] {
+            let d = kb("3/abcd/1234/1", name);
+            assert_eq!(classify_with(&d, &builtin, 64), Verdict::Keyboard, "{name}");
+        }
+    }
+
+    #[test]
+    fn security_key_list_is_well_formed() {
+        let ids: std::collections::BTreeSet<_> = SECURITY_KEY_IDS.iter().collect();
+        assert_eq!(ids.len(), SECURITY_KEY_IDS.len(), "duplicate id");
+        let pats = security_key_patterns();
+        assert_eq!(
+            pats.len(),
+            SECURITY_KEY_IDS.len() + SECURITY_KEY_NAMES.len()
+        );
+        assert!(pats.contains(&"1050:0407".to_owned()));
+        assert!(pats.contains(&"20a0:42b1".to_owned()));
+        for n in SECURITY_KEY_NAMES {
+            assert_eq!(n, n.to_lowercase());
+            assert!(!n.contains(':'), "a name must not parse as an id");
         }
     }
 

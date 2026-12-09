@@ -228,11 +228,16 @@ against a fake Hyprland and a fake systemd only; nothing has run on a device yet
   `v2` forms) and kernel uevents.
   A keyboard counts when it has `ID_INPUT_KEYBOARD=1`, carries letter keys, sits on
   the USB or Bluetooth bus, and is not a virtual device. This leaves out gpio-keys,
-  the touchscreen, xx-keyboard and squeekboard.
+  the touchscreen, xx-keyboard and squeekboard. Security keys (YubiKeys, FIDO/U2F
+  tokens, whose one-time-password interface looks like a full keyboard) never count
+  by default: a built-in list of USB ids from the USB ID database, and the names
+  "YubiKey", "Security Key", "FIDO" and "U2F" (owner, 2026-12-09).
+  `ignore_security_keys = false` turns that list off; `ignored_keyboards` adds to it.
 - **Reconciles; does not toggle.** One debounce after an event, and at its own start, it works
   out the mode from what is connected now and makes the session match. If it
   crashes, the session stays as it was, and systemd restarts it. Hot-plug is
-  debounced (1 s) so a flaky dock cannot flap the session.
+  debounced (1 s) so a flaky dock cannot flap the session. With no event it still
+  re-checks every 120 s (`resync_s`; 0 turns it off) to catch a missed one.
 - **Switching profile.** The Hyprland entry file `require`s `xx/active`. That is a
   link the daemon points at the handset or desk profile before it runs
   `hyprctl reload`. Windows survive a reload (*assumed*; M1 checks it, along with

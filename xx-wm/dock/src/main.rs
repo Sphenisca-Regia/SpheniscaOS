@@ -184,7 +184,7 @@ fn keyboards(env: &Env) -> Result<(), String> {
     let devices = inputs::scan(
         &env.cfg.sysfs,
         &env.cfg.udev_data,
-        &env.cfg.ignored_keyboards,
+        &env.cfg.keyboard_ignore_list(),
     )
     .map_err(|e| format!("{}: {e}", env.cfg.sysfs.display()))?;
     for d in devices {
