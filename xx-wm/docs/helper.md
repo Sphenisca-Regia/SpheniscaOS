@@ -144,7 +144,12 @@ pieces are:
   nothing and says so. The old `/etc/init.d/xx-wm` script, which ran the
   session from supervise-daemon with no PAM login, is retired (2026-12):
   install.sh takes an old install's copy out of the runlevel and deletes
-  it and `/etc/conf.d/xx-wm`.
+  it and `/etc/conf.d/xx-wm`. The rest of OpenRC support stays (owner
+  decision, 2026-12) because the fairphone-5 device tree targets
+  postmarketOS, which uses OpenRC by default: the helper's boot script
+  (`data/openrc/xx-wm-helper-boot`), install.sh's OpenRC branch
+  (elogind, polkit-elogind, tinydm/greetd) and the runtime init detection
+  in the helper and Settings.
 
 Verify on the device, from an ssh login while the shell runs:
 
