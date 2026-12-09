@@ -195,7 +195,12 @@ impl Config {
             ] {
                 let combo = format!("{prefix}+{key}");
                 let (m, k) = parse_combo(&combo).expect("workspace combo");
-                c.binds.push(Bind { mods: m, keysym: k, combo, action });
+                c.binds.push(Bind {
+                    mods: m,
+                    keysym: k,
+                    combo,
+                    action,
+                });
             }
         }
         c
@@ -226,14 +231,21 @@ impl Config {
             "set" => self.set(rest),
             "bind" => {
                 let (combo, action_text) = split_word(rest);
-                let (m, k) = parse_combo(combo).ok_or_else(|| format!("bad key combo {combo:?}"))?;
+                let (m, k) =
+                    parse_combo(combo).ok_or_else(|| format!("bad key combo {combo:?}"))?;
                 let action = parse_action(action_text)?;
                 self.binds.retain(|b| !(b.mods == m && b.keysym == k));
-                self.binds.push(Bind { mods: m, keysym: k, combo: combo.to_string(), action });
+                self.binds.push(Bind {
+                    mods: m,
+                    keysym: k,
+                    combo: combo.to_string(),
+                    action,
+                });
                 Ok(())
             }
             "unbind" => {
-                let (m, k) = parse_combo(rest.trim()).ok_or_else(|| format!("bad key combo {rest:?}"))?;
+                let (m, k) =
+                    parse_combo(rest.trim()).ok_or_else(|| format!("bad key combo {rest:?}"))?;
                 self.binds.retain(|b| !(b.mods == m && b.keysym == k));
                 Ok(())
             }
@@ -244,7 +256,11 @@ impl Config {
     fn set(&mut self, rest: &str) -> Result<(), String> {
         let (key, value) = split_word(rest);
         let value = value.trim();
-        let int = || value.parse::<i32>().map_err(|_| format!("{key}: not a number: {value:?}"));
+        let int = || {
+            value
+                .parse::<i32>()
+                .map_err(|_| format!("{key}: not a number: {value:?}"))
+        };
         match key {
             "gaps_in" => self.gaps_in = int()?.max(0),
             "gaps_out" => self.gaps_out = int()?.max(0),
@@ -253,7 +269,9 @@ impl Config {
             "border_inactive" => self.border_inactive = parse_rgb(value)?,
             "launcher" => self.launcher = value.to_string(),
             "resize_step" => {
-                let v = value.parse::<f32>().map_err(|_| format!("resize_step: {value:?}"))?;
+                let v = value
+                    .parse::<f32>()
+                    .map_err(|_| format!("resize_step: {value:?}"))?;
                 self.resize_step = v.clamp(0.01, 0.5);
             }
             "super_tap" => self.super_tap = parse_bool(value)?,
@@ -312,7 +330,9 @@ fn parse_dir(s: &str) -> Result<Dir, String> {
         "right" => Ok(Dir::Right),
         "up" => Ok(Dir::Up),
         "down" => Ok(Dir::Down),
-        other => Err(format!("direction must be left/right/up/down, not {other:?}")),
+        other => Err(format!(
+            "direction must be left/right/up/down, not {other:?}"
+        )),
     }
 }
 
@@ -326,7 +346,10 @@ fn parse_workspace(s: &str) -> Result<usize, String> {
 /// Shell verbs travel as one JSON string on the state stream; keep them
 /// to plain words so nothing needs escaping or can smuggle a second line.
 fn is_shell_verb(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-' || b == b'.')
+    !s.is_empty()
+        && s.len() <= 32
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b == b'-' || b == b'.')
 }
 
 pub fn parse_action(text: &str) -> Result<Action, String> {
@@ -345,7 +368,11 @@ pub fn parse_action(text: &str) -> Result<Action, String> {
         "toggle-split" => Action::ToggleSplit,
         "launcher" => Action::Launcher,
         "shell" if is_shell_verb(arg) => Action::Shell(arg.to_string()),
-        "shell" => return Err(format!("shell verb must be one lowercase word, not {arg:?}")),
+        "shell" => {
+            return Err(format!(
+                "shell verb must be one lowercase word, not {arg:?}"
+            ))
+        }
         other => return Err(format!("unknown action {other:?}")),
     })
 }
@@ -356,7 +383,10 @@ mod tests {
 
     fn find(c: &Config, combo: &str) -> Option<Action> {
         let (m, k) = parse_combo(combo).unwrap();
-        c.binds.iter().find(|b| b.mods == m && b.keysym == k).map(|b| b.action.clone())
+        c.binds
+            .iter()
+            .find(|b| b.mods == m && b.keysym == k)
+            .map(|b| b.action.clone())
     }
 
     #[test]
@@ -394,7 +424,11 @@ mod tests {
         let c = Config::defaults();
         for (i, a) in c.binds.iter().enumerate() {
             for b in &c.binds[i + 1..] {
-                assert!(!(a.mods == b.mods && a.keysym == b.keysym), "{} twice", a.combo);
+                assert!(
+                    !(a.mods == b.mods && a.keysym == b.keysym),
+                    "{} twice",
+                    a.combo
+                );
             }
         }
     }
@@ -414,7 +448,9 @@ mod tests {
     fn spawn_keeps_the_whole_command() {
         assert_eq!(
             parse_action("spawn waterfox || flatpak run net.waterfox.waterfox"),
-            Ok(Action::Spawn("waterfox || flatpak run net.waterfox.waterfox".into()))
+            Ok(Action::Spawn(
+                "waterfox || flatpak run net.waterfox.waterfox".into()
+            ))
         );
         assert!(parse_action("spawn").is_err());
         assert!(parse_action("workspace 11").is_err());
@@ -424,7 +460,12 @@ mod tests {
     fn describe_reads_back_for_every_default() {
         let c = Config::defaults();
         for b in &c.binds {
-            assert_eq!(parse_action(&b.action.describe()), Ok(b.action.clone()), "{}", b.combo);
+            assert_eq!(
+                parse_action(&b.action.describe()),
+                Ok(b.action.clone()),
+                "{}",
+                b.combo
+            );
         }
     }
 
@@ -432,8 +473,14 @@ mod tests {
     fn shell_verbs() {
         let c = Config::defaults();
         assert_eq!(find(&c, "Super+R"), Some(Action::Shell("bar".into())));
-        assert_eq!(find(&c, "Super+slash"), Some(Action::Shell("keybinds".into())));
-        assert_eq!(parse_action("shell launcher"), Ok(Action::Shell("launcher".into())));
+        assert_eq!(
+            find(&c, "Super+slash"),
+            Some(Action::Shell("keybinds".into()))
+        );
+        assert_eq!(
+            parse_action("shell launcher"),
+            Ok(Action::Shell("launcher".into()))
+        );
         assert!(parse_action("shell").is_err());
         assert!(parse_action("shell two words").is_err());
         assert!(parse_action("shell Bar").is_err());

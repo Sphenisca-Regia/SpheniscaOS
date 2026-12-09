@@ -70,7 +70,11 @@ pub fn socket_path() -> Option<PathBuf> {
     }
     let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
     let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
-    let display = display.rsplit('/').next().unwrap_or("wayland-0").to_string();
+    let display = display
+        .rsplit('/')
+        .next()
+        .unwrap_or("wayland-0")
+        .to_string();
     Some(Path::new(&dir).join(format!("xxwm-{display}.sock")))
 }
 
@@ -97,15 +101,22 @@ pub fn start(
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     }
-    std::thread::Builder::new().name("xxwm-ipc".into()).spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let _ = serve(stream, &queue, &subscribers, &wake);
-        }
-    })?;
+    std::thread::Builder::new()
+        .name("xxwm-ipc".into())
+        .spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let _ = serve(stream, &queue, &subscribers, &wake);
+            }
+        })?;
     Ok(())
 }
 
-fn serve(stream: UnixStream, queue: &Queue, subscribers: &Subscribers, wake: &impl Fn()) -> std::io::Result<()> {
+fn serve(
+    stream: UnixStream,
+    queue: &Queue,
+    subscribers: &Subscribers,
+    wake: &impl Fn(),
+) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     let mut line = String::new();
     BufReader::new(&stream).read_line(&mut line)?;
@@ -115,7 +126,11 @@ fn serve(stream: UnixStream, queue: &Queue, subscribers: &Subscribers, wake: &im
     }
     if line == "subscribe" || line == "subscribe state" {
         stream.set_nonblocking(true)?;
-        subscribers.lock().unwrap().push(Subscriber { stream, state: line != "subscribe", sent: String::new() });
+        subscribers.lock().unwrap().push(Subscriber {
+            stream,
+            state: line != "subscribe",
+            sent: String::new(),
+        });
         // A manage sequence sends the new subscriber the current list.
         wake();
         return Ok(());

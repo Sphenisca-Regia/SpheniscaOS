@@ -48,7 +48,7 @@ macro_rules! warn {
 pub fn verbose() -> bool {
     use std::sync::OnceLock;
     static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| std::env::var("XXWM_LOG").map_or(false, |v| v == "debug"))
+    *V.get_or_init(|| std::env::var("XXWM_LOG").is_ok_and(|v| v == "debug"))
 }
 
 pub struct Window {
@@ -158,6 +158,9 @@ pub struct State {
 pub type Waker = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 impl State {
+    // One argument per global bound at start-up; river is frozen (design
+    // §0), so this stays as it is rather than gaining a builder.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         wm: RiverWindowManagerV1,
         xkb: Option<RiverXkbBindingsV1>,
@@ -222,7 +225,10 @@ impl State {
     }
 
     fn output_mut(&mut self, id: &ObjectId) -> Option<&mut Output> {
-        self.outputs.iter_mut().find(|(i, _)| i == id).map(|(_, o)| o)
+        self.outputs
+            .iter_mut()
+            .find(|(i, _)| i == id)
+            .map(|(_, o)| o)
     }
 
     fn live_outputs(&self) -> impl Iterator<Item = &(ObjectId, Output)> {
@@ -230,11 +236,16 @@ impl State {
     }
 
     fn output_showing(&self, ws: usize) -> Option<ObjectId> {
-        self.live_outputs().find(|(_, o)| o.workspace == ws).map(|(i, _)| i.clone())
+        self.live_outputs()
+            .find(|(_, o)| o.workspace == ws)
+            .map(|(i, _)| i.clone())
     }
 
     fn focused_workspace(&self) -> Option<usize> {
-        self.focused_output.as_ref().and_then(|o| self.output(o)).map(|o| o.workspace)
+        self.focused_output
+            .as_ref()
+            .and_then(|o| self.output(o))
+            .map(|o| o.workspace)
     }
 
     /// The most recently focused live window on `ws`.
@@ -242,13 +253,21 @@ impl State {
         self.focus_stack
             .iter()
             .rev()
-            .find(|id| self.windows.get(*id).map_or(false, |w| w.workspace == ws && !w.closed))
+            .find(|id| {
+                self.windows
+                    .get(*id)
+                    .is_some_and(|w| w.workspace == ws && !w.closed)
+            })
             .cloned()
             .or_else(|| {
                 self.order
                     .iter()
                     .rev()
-                    .find(|id| self.windows.get(*id).map_or(false, |w| w.workspace == ws && !w.closed))
+                    .find(|id| {
+                        self.windows
+                            .get(*id)
+                            .is_some_and(|w| w.workspace == ws && !w.closed)
+                    })
                     .cloned()
             })
     }
@@ -258,7 +277,9 @@ impl State {
     }
 
     fn focus(&mut self, id: &ObjectId) {
-        let Some(ws) = self.windows.get(id).map(|w| w.workspace) else { return };
+        let Some(ws) = self.windows.get(id).map(|w| w.workspace) else {
+            return;
+        };
         self.focus_stack.retain(|i| i != id);
         self.focus_stack.push(id.clone());
         if let Some(out) = self.output_showing(ws) {
@@ -269,7 +290,11 @@ impl State {
     fn windows_on(&self, ws: usize) -> Vec<ObjectId> {
         self.order
             .iter()
-            .filter(|id| self.windows.get(*id).map_or(false, |w| w.workspace == ws && !w.closed))
+            .filter(|id| {
+                self.windows
+                    .get(*id)
+                    .is_some_and(|w| w.workspace == ws && !w.closed)
+            })
             .cloned()
             .collect()
     }
@@ -277,12 +302,18 @@ impl State {
     fn tiled_on(&self, ws: usize) -> Vec<ObjectId> {
         self.windows_on(ws)
             .into_iter()
-            .filter(|id| self.windows.get(id).map_or(false, |w| !w.floating && !w.fullscreen))
+            .filter(|id| {
+                self.windows
+                    .get(id)
+                    .is_some_and(|w| !w.floating && !w.fullscreen)
+            })
             .collect()
     }
 
     fn area_of(&self, out: &ObjectId) -> Rect {
-        self.output(out).map(|o| layout::usable_area(o.rect, o.area)).unwrap_or_default()
+        self.output(out)
+            .map(|o| layout::usable_area(o.rect, o.area))
+            .unwrap_or_default()
     }
 
     // ---------------------------------------------------------------- manage
@@ -314,9 +345,16 @@ impl State {
         let mut delivered = vec![false; events.len()];
         if !subs.is_empty() {
             let windows = self.window_list_json();
-            let state = subs.iter().any(|s| s.state).then(|| self.state_json(&windows));
+            let state = subs
+                .iter()
+                .any(|s| s.state)
+                .then(|| self.state_json(&windows));
             subs.retain_mut(|s| {
-                let snap = if s.state { state.as_deref().unwrap_or_default() } else { windows.as_str() };
+                let snap = if s.state {
+                    state.as_deref().unwrap_or_default()
+                } else {
+                    windows.as_str()
+                };
                 if s.sent != snap {
                     if !s.send(snap) {
                         return false;
@@ -337,14 +375,22 @@ impl State {
         drop(subs);
         // No shell listening: the launcher falls back to the configured
         // command, so Super still does something without XX-WM.
-        if events.iter().zip(&delivered).any(|(e, d)| !d && e == "launcher") {
+        if events
+            .iter()
+            .zip(&delivered)
+            .any(|(e, d)| !d && e == "launcher")
+        {
             let cmd = self.config.launcher.clone();
             self.spawn(&cmd);
         }
     }
 
     fn state_json(&self, windows: &str) -> String {
-        format!("{{\"outputs\":{},\"windows\":{}}}", self.outputs_json(), windows)
+        format!(
+            "{{\"outputs\":{},\"windows\":{}}}",
+            self.outputs_json(),
+            windows
+        )
     }
 
     fn outputs_json(&self) -> String {
@@ -378,10 +424,17 @@ impl State {
     fn binds_json(&self) -> String {
         let mut items: Vec<String> = Vec::new();
         if self.config.super_tap {
-            items.push(format!("{{\"combo\":\"Super\",\"action\":{}}}", json_str(&Action::Launcher.describe())));
+            items.push(format!(
+                "{{\"combo\":\"Super\",\"action\":{}}}",
+                json_str(&Action::Launcher.describe())
+            ));
         }
         items.extend(self.config.binds.iter().map(|b| {
-            format!("{{\"combo\":{},\"action\":{}}}", json_str(&b.combo), json_str(&b.action.describe()))
+            format!(
+                "{{\"combo\":{},\"action\":{}}}",
+                json_str(&b.combo),
+                json_str(&b.action.describe())
+            )
         }));
         format!("[{}]", items.join(","))
     }
@@ -410,8 +463,12 @@ impl State {
     }
 
     fn reap(&mut self) {
-        let closed: Vec<ObjectId> =
-            self.windows.iter().filter(|(_, w)| w.closed).map(|(i, _)| i.clone()).collect();
+        let closed: Vec<ObjectId> = self
+            .windows
+            .iter()
+            .filter(|(_, w)| w.closed)
+            .map(|(i, _)| i.clone())
+            .collect();
         for id in closed {
             if let Some(w) = self.windows.remove(&id) {
                 w.node.destroy();
@@ -424,7 +481,7 @@ impl State {
                 if s.hovered.as_ref() == Some(&id) {
                     s.hovered = None;
                 }
-                if s.op.as_ref().map_or(false, |o| o.window == id) {
+                if s.op.as_ref().is_some_and(|o| o.window == id) {
                     s.op = None;
                     s.proxy.op_end();
                 }
@@ -475,8 +532,12 @@ impl State {
             }
         }
 
-        let seats: Vec<ObjectId> =
-            self.seats.iter().filter(|(_, s)| s.removed).map(|(i, _)| i.clone()).collect();
+        let seats: Vec<ObjectId> = self
+            .seats
+            .iter()
+            .filter(|(_, s)| s.removed)
+            .map(|(i, _)| i.clone())
+            .collect();
         for id in seats {
             if let Some(s) = self.seats.remove(&id) {
                 for b in s.binds {
@@ -506,15 +567,23 @@ impl State {
 
     fn setup_outputs(&mut self) {
         // Handset-ness follows the output's shape (rotation changes it).
-        let rule: Vec<bool> = self.outputs.iter().map(|(_, o)| self.handset_rule(o.rect)).collect();
+        let rule: Vec<bool> = self
+            .outputs
+            .iter()
+            .map(|(_, o)| self.handset_rule(o.rect))
+            .collect();
         for ((_, o), h) in self.outputs.iter_mut().zip(rule) {
             o.handset = h;
         }
 
-        let new: Vec<ObjectId> =
-            self.outputs.iter().filter(|(_, o)| o.is_new && !o.removed).map(|(i, _)| i.clone()).collect();
+        let new: Vec<ObjectId> = self
+            .outputs
+            .iter()
+            .filter(|(_, o)| o.is_new && !o.removed)
+            .map(|(i, _)| i.clone())
+            .collect();
         for id in new {
-            let handset = self.output(&id).map_or(false, |o| o.handset);
+            let handset = self.output(&id).is_some_and(|o| o.handset);
             let shown: Vec<usize> = self
                 .live_outputs()
                 .filter(|(i, o)| *i != id && !o.is_new)
@@ -556,7 +625,11 @@ impl State {
             }
         }
 
-        if self.focused_output.as_ref().map_or(true, |f| self.output(f).map_or(true, |o| o.removed)) {
+        if self
+            .focused_output
+            .as_ref()
+            .is_none_or(|f| self.output(f).is_none_or(|o| o.removed))
+        {
             let pick = self
                 .live_outputs()
                 .find(|(_, o)| !o.handset)
@@ -585,7 +658,9 @@ impl State {
         let rebind = std::mem::take(&mut self.rebind);
         let ids: Vec<ObjectId> = self.seats.keys().cloned().collect();
         for id in ids {
-            let Some(seat) = self.seats.get_mut(&id) else { continue };
+            let Some(seat) = self.seats.get_mut(&id) else {
+                continue;
+            };
             if seat.ready && !rebind {
                 continue;
             }
@@ -635,11 +710,15 @@ impl State {
 
     fn place_new_windows(&mut self) {
         let ws = self.focused_workspace().unwrap_or(1);
-        let area = self.focused_output.clone().map(|o| self.area_of(&o)).unwrap_or_default();
+        let area = self
+            .focused_output
+            .clone()
+            .map(|o| self.area_of(&o))
+            .unwrap_or_default();
         let new: Vec<ObjectId> = self
             .order
             .iter()
-            .filter(|id| self.windows.get(*id).map_or(false, |w| w.is_new))
+            .filter(|id| self.windows.get(*id).is_some_and(|w| w.is_new))
             .cloned()
             .collect();
         for id in new {
@@ -653,7 +732,11 @@ impl State {
                     }
                 }
                 w.proxy.set_capabilities(Capabilities::Fullscreen);
-                log!("new window {:?} on workspace {ws}{}", w.app_id, if w.floating { " (floating)" } else { "" });
+                log!(
+                    "new window {:?} on workspace {ws}{}",
+                    w.app_id,
+                    if w.floating { " (floating)" } else { "" }
+                );
             }
             // A new window opens next to the focused one, and takes focus.
             if let Some(f) = self.focused() {
@@ -722,23 +805,37 @@ impl State {
             }
             Action::ToggleFloat => {
                 let Some(f) = self.focused() else { return };
-                let area = self.focused_output.clone().map(|o| self.area_of(&o)).unwrap_or_default();
+                let area = self
+                    .focused_output
+                    .clone()
+                    .map(|o| self.area_of(&o))
+                    .unwrap_or_default();
                 if let Some(w) = self.windows.get_mut(&f) {
                     w.floating = !w.floating;
                     if w.floating {
-                        let (dw, dh) = w.target.map(|r| (r.w, r.h)).or(w.dims).unwrap_or((area.w * 3 / 5, area.h * 3 / 5));
-                        w.float_rect = Some(centered(area, dw.min(area.w * 4 / 5), dh.min(area.h * 4 / 5)));
+                        let (dw, dh) = w
+                            .target
+                            .map(|r| (r.w, r.h))
+                            .or(w.dims)
+                            .unwrap_or((area.w * 3 / 5, area.h * 3 / 5));
+                        w.float_rect = Some(centered(
+                            area,
+                            dw.min(area.w * 4 / 5),
+                            dh.min(area.h * 4 / 5),
+                        ));
                     }
                 }
             }
             Action::ToggleFullscreen => {
                 let Some(f) = self.focused() else { return };
-                let on = !self.windows.get(&f).map_or(false, |w| w.fullscreen);
+                let on = !self.windows.get(&f).is_some_and(|w| w.fullscreen);
                 self.set_fullscreen(&f, on);
             }
             Action::ToggleSplit => {
                 let Some(f) = self.focused() else { return };
-                let Some(ws) = self.focused_workspace() else { return };
+                let Some(ws) = self.focused_workspace() else {
+                    return;
+                };
                 let tiled = self.tiled_on(ws);
                 if let Some(k) = tiled.iter().position(|i| *i == f) {
                     let splits = self.splits.entry(ws).or_default();
@@ -755,7 +852,9 @@ impl State {
     /// reached by moving focus to that output; otherwise the focused
     /// output switches to it.
     fn show_workspace(&mut self, n: usize) {
-        let Some(out) = self.focused_output.clone() else { return };
+        let Some(out) = self.focused_output.clone() else {
+            return;
+        };
         if let Some(other) = self.output_showing(n) {
             self.focused_output = Some(other);
             return;
@@ -766,9 +865,17 @@ impl State {
     }
 
     fn set_fullscreen(&mut self, id: &ObjectId, on: bool) {
-        let out = self.windows.get(id).and_then(|w| self.output_showing(w.workspace));
-        let out_proxy = out.as_ref().and_then(|o| self.output(o)).map(|o| o.proxy.clone());
-        let Some(w) = self.windows.get_mut(id) else { return };
+        let out = self
+            .windows
+            .get(id)
+            .and_then(|w| self.output_showing(w.workspace));
+        let out_proxy = out
+            .as_ref()
+            .and_then(|o| self.output(o))
+            .map(|o| o.proxy.clone());
+        let Some(w) = self.windows.get_mut(id) else {
+            return;
+        };
         if w.fullscreen == on {
             return;
         }
@@ -791,24 +898,44 @@ impl State {
     /// Rects of everything visible on the focused output, for directional
     /// focus/move: tiled windows by their tile, floating by their own rect.
     fn visible_rects(&self) -> Vec<(ObjectId, Rect)> {
-        let Some(ws) = self.focused_workspace() else { return Vec::new() };
+        let Some(ws) = self.focused_workspace() else {
+            return Vec::new();
+        };
         self.windows_on(ws)
             .into_iter()
-            .filter_map(|id| self.windows.get(&id).and_then(|w| w.target).map(|r| (id, r)))
+            .filter_map(|id| {
+                self.windows
+                    .get(&id)
+                    .and_then(|w| w.target)
+                    .map(|r| (id, r))
+            })
             .collect()
     }
 
     fn adjacent_output(&self, dir: Dir) -> Option<ObjectId> {
-        let cur = self.focused_output.as_ref().and_then(|o| self.output(o))?.rect;
-        let rects: Vec<(ObjectId, Rect)> = self.live_outputs().map(|(i, o)| (i.clone(), o.rect)).collect();
+        let cur = self
+            .focused_output
+            .as_ref()
+            .and_then(|o| self.output(o))?
+            .rect;
+        let rects: Vec<(ObjectId, Rect)> = self
+            .live_outputs()
+            .map(|(i, o)| (i.clone(), o.rect))
+            .collect();
         let from = rects.iter().position(|(_, r)| *r == cur)?;
         let only: Vec<Rect> = rects.iter().map(|(_, r)| *r).collect();
         neighbor(&only, from, dir).map(|i| rects[i].0.clone())
     }
 
     fn focus_dir(&mut self, dir: Dir) {
-        let handset = self.focused_output.as_ref().and_then(|o| self.output(o)).map_or(false, |o| o.handset);
-        let Some(ws) = self.focused_workspace() else { return };
+        let handset = self
+            .focused_output
+            .as_ref()
+            .and_then(|o| self.output(o))
+            .is_some_and(|o| o.handset);
+        let Some(ws) = self.focused_workspace() else {
+            return;
+        };
         if handset {
             // One app at a time: left/right step through the apps on this
             // workspace in order, like swiping between them.
@@ -817,15 +944,23 @@ impl State {
             }
             let all = self.windows_on(ws);
             let Some(f) = self.focused() else { return };
-            let Some(i) = all.iter().position(|x| *x == f) else { return };
-            let next = if dir == Dir::Right { (i + 1) % all.len() } else { (i + all.len() - 1) % all.len() };
+            let Some(i) = all.iter().position(|x| *x == f) else {
+                return;
+            };
+            let next = if dir == Dir::Right {
+                (i + 1) % all.len()
+            } else {
+                (i + all.len() - 1) % all.len()
+            };
             let id = all[next].clone();
             self.focus(&id);
             return;
         }
         let rects = self.visible_rects();
         let only: Vec<Rect> = rects.iter().map(|(_, r)| *r).collect();
-        let from = self.focused().and_then(|f| rects.iter().position(|(i, _)| *i == f));
+        let from = self
+            .focused()
+            .and_then(|f| rects.iter().position(|(i, _)| *i == f));
         match from.and_then(|i| neighbor(&only, i, dir)) {
             Some(n) => {
                 let id = rects[n].0.clone();
@@ -845,8 +980,10 @@ impl State {
 
     fn move_dir(&mut self, dir: Dir) {
         let Some(f) = self.focused() else { return };
-        let Some(ws) = self.focused_workspace() else { return };
-        if self.windows.get(&f).map_or(false, |w| w.floating) {
+        let Some(ws) = self.focused_workspace() else {
+            return;
+        };
+        if self.windows.get(&f).is_some_and(|w| w.floating) {
             let (dx, dy) = match dir {
                 Dir::Left => (-FLOAT_STEP, 0),
                 Dir::Right => (FLOAT_STEP, 0),
@@ -860,9 +997,18 @@ impl State {
             return;
         }
         let tiled = self.tiled_on(ws);
-        let rects: Vec<Rect> =
-            tiled.iter().map(|id| self.windows.get(id).and_then(|w| w.target).unwrap_or_default()).collect();
-        let Some(k) = tiled.iter().position(|i| *i == f) else { return };
+        let rects: Vec<Rect> = tiled
+            .iter()
+            .map(|id| {
+                self.windows
+                    .get(id)
+                    .and_then(|w| w.target)
+                    .unwrap_or_default()
+            })
+            .collect();
+        let Some(k) = tiled.iter().position(|i| *i == f) else {
+            return;
+        };
         match neighbor(&rects, k, dir) {
             Some(n) => {
                 let a = self.order.iter().position(|i| *i == tiled[k]);
@@ -887,9 +1033,11 @@ impl State {
 
     fn resize_dir(&mut self, dir: Dir) {
         let Some(f) = self.focused() else { return };
-        let Some(ws) = self.focused_workspace() else { return };
+        let Some(ws) = self.focused_workspace() else {
+            return;
+        };
         let grow = matches!(dir, Dir::Right | Dir::Down);
-        if self.windows.get(&f).map_or(false, |w| w.floating) {
+        if self.windows.get(&f).is_some_and(|w| w.floating) {
             if let Some(r) = self.windows.get_mut(&f).and_then(|w| w.float_rect.as_mut()) {
                 let d = if grow { FLOAT_STEP } else { -FLOAT_STEP };
                 if dir.horizontal() {
@@ -901,17 +1049,32 @@ impl State {
             return;
         }
         let tiled = self.tiled_on(ws);
-        let Some(k) = tiled.iter().position(|i| *i == f) else { return };
-        let Some(out) = self.output_showing(ws) else { return };
+        let Some(k) = tiled.iter().position(|i| *i == f) else {
+            return;
+        };
+        let Some(out) = self.output_showing(ws) else {
+            return;
+        };
         let inner = self.area_of(&out).shrink(self.config.gaps_out);
         let splits = self.splits.entry(ws).or_default();
         let t = dwindle(tiled.len(), inner, self.config.gaps_in, splits);
-        layout::resize(splits, &t.axes, k, dir.horizontal(), grow, self.config.resize_step);
+        layout::resize(
+            splits,
+            &t.axes,
+            k,
+            dir.horizontal(),
+            grow,
+            self.config.resize_step,
+        );
     }
 
     fn start_op(&mut self, seat_id: &ObjectId, resize: bool) {
-        let Some(win) = self.seats.get(seat_id).and_then(|s| s.hovered.clone()) else { return };
-        let Some(w) = self.windows.get_mut(&win) else { return };
+        let Some(win) = self.seats.get(seat_id).and_then(|s| s.hovered.clone()) else {
+            return;
+        };
+        let Some(w) = self.windows.get_mut(&win) else {
+            return;
+        };
         if w.fullscreen {
             return;
         }
@@ -920,10 +1083,19 @@ impl State {
             w.floating = true;
             w.float_rect = w.target;
         }
-        let Some(start) = w.float_rect.or(w.target) else { return };
-        let Some(seat) = self.seats.get_mut(seat_id) else { return };
+        let Some(start) = w.float_rect.or(w.target) else {
+            return;
+        };
+        let Some(seat) = self.seats.get_mut(seat_id) else {
+            return;
+        };
         seat.proxy.op_start_pointer();
-        seat.op = Some(Op { window: win.clone(), start, resize, delta: (0, 0) });
+        seat.op = Some(Op {
+            window: win.clone(),
+            start,
+            resize,
+            delta: (0, 0),
+        });
         seat.op_released = false;
         self.focus(&win);
     }
@@ -934,7 +1106,12 @@ impl State {
             if let Some(op) = &seat.op {
                 let (dx, dy) = op.delta;
                 let r = if op.resize {
-                    Rect::new(op.start.x, op.start.y, (op.start.w + dx).max(100), (op.start.h + dy).max(80))
+                    Rect::new(
+                        op.start.x,
+                        op.start.y,
+                        (op.start.w + dx).max(100),
+                        (op.start.h + dy).max(80),
+                    )
                 } else {
                     Rect::new(op.start.x + dx, op.start.y + dy, op.start.w, op.start.h)
                 };
@@ -957,7 +1134,14 @@ impl State {
         let focused = self.focused();
         let displayed: Vec<(ObjectId, usize, bool, Rect)> = self
             .live_outputs()
-            .map(|(i, o)| (i.clone(), o.workspace, o.handset, layout::usable_area(o.rect, o.area)))
+            .map(|(i, o)| {
+                (
+                    i.clone(),
+                    o.workspace,
+                    o.handset,
+                    layout::usable_area(o.rect, o.area),
+                )
+            })
             .collect();
 
         let mut targets: HashMap<ObjectId, Rect> = HashMap::new();
@@ -969,7 +1153,7 @@ impl State {
                 // One app at a time, filling the space the shell leaves.
                 if let Some(top) = self.top_of(*ws) {
                     targets.insert(top.clone(), *area);
-                    if !self.windows.get(&top).map_or(false, |w| w.fullscreen) {
+                    if !self.windows.get(&top).is_some_and(|w| w.fullscreen) {
                         proposals.insert(top, (area.w, area.h));
                     }
                 }
@@ -987,7 +1171,9 @@ impl State {
                 bordered.insert(id.clone(), focused.as_ref() == Some(id));
             }
             for id in self.windows_on(*ws) {
-                let Some(w) = self.windows.get(&id) else { continue };
+                let Some(w) = self.windows.get(&id) else {
+                    continue;
+                };
                 if w.fullscreen {
                     targets.insert(id.clone(), *area);
                 } else if w.floating {
@@ -1007,7 +1193,11 @@ impl State {
             }
         }
 
-        let (bw, active, inactive) = (self.config.border, self.config.border_active, self.config.border_inactive);
+        let (bw, active, inactive) = (
+            self.config.border,
+            self.config.border_active,
+            self.config.border_inactive,
+        );
         for (id, w) in self.windows.iter_mut() {
             if w.closed {
                 continue;
@@ -1053,7 +1243,7 @@ impl State {
             .as_ref()
             .and_then(|id| self.windows.get(id))
             .and_then(|w| w.refocus_at)
-            .map_or(false, |at| now >= at);
+            .is_some_and(|at| now >= at);
         let mut cleared = false;
         for seat in self.seats.values_mut() {
             match focus::decide(seat.layer_focus, &seat.sent_focus, &want, refocus) {
@@ -1090,7 +1280,9 @@ impl State {
         let mut tiled = Vec::new();
         let mut floating = Vec::new();
         for id in &self.order {
-            let Some(w) = self.windows.get_mut(id) else { continue };
+            let Some(w) = self.windows.get_mut(id) else {
+                continue;
+            };
             if w.closed {
                 continue;
             }
@@ -1172,7 +1364,10 @@ impl State {
     }
 
     fn find_by_identifier(&self, ident: &str) -> Option<ObjectId> {
-        self.windows.iter().find(|(_, w)| w.identifier == ident && !w.closed).map(|(i, _)| i.clone())
+        self.windows
+            .iter()
+            .find(|(_, w)| w.identifier == ident && !w.closed)
+            .map(|(i, _)| i.clone())
     }
 
     fn ipc_answer(&mut self, line: &str) -> String {
@@ -1236,7 +1431,10 @@ impl State {
                 Err(e) => format!("error: {e}"),
             },
             "reload" => {
-                let text = self.config_path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
+                let text = self
+                    .config_path
+                    .as_ref()
+                    .and_then(|p| std::fs::read_to_string(p).ok());
                 let (c, errors) = Config::load(text.as_deref());
                 self.config = c;
                 self.rebind = true;
@@ -1257,11 +1455,26 @@ impl State {
 // -------------------------------------------------------------------- dispatch
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
-    fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<RiverWindowManagerV1, ()> for State {
-    fn event(state: &mut Self, _: &RiverWindowManagerV1, event: river_window_manager_v1::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        _: &RiverWindowManagerV1,
+        event: river_window_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
         use river_window_manager_v1::Event as E;
         match event {
             E::Unavailable => {
@@ -1353,14 +1566,23 @@ impl Dispatch<RiverWindowManagerV1, ()> for State {
 }
 
 impl Dispatch<RiverWindowV1, ()> for State {
-    fn event(state: &mut Self, proxy: &RiverWindowV1, event: river_window_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        proxy: &RiverWindowV1,
+        event: river_window_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         use river_window_v1::Event as E;
         let id = proxy.id();
         match event {
             E::FullscreenRequested { .. } => state.pending.push(Pending::Fullscreen(id, true)),
             E::ExitFullscreenRequested => state.pending.push(Pending::Fullscreen(id, false)),
             E::Dimensions { width, height } => {
-                let Some(w) = state.windows.get_mut(&id) else { return };
+                let Some(w) = state.windows.get_mut(&id) else {
+                    return;
+                };
                 let first = w.dims.is_none();
                 w.dims = Some((width, height));
                 if first {
@@ -1369,15 +1591,25 @@ impl Dispatch<RiverWindowV1, ()> for State {
                 }
             }
             event => {
-                let Some(w) = state.windows.get_mut(&id) else { return };
+                let Some(w) = state.windows.get_mut(&id) else {
+                    return;
+                };
                 match event {
                     E::Closed => w.closed = true,
                     E::AppId { app_id } => w.app_id = app_id,
                     E::Title { title } => w.title = title,
                     E::Identifier { identifier } => w.identifier = identifier,
                     E::Parent { parent } => w.has_parent = parent.is_some(),
-                    E::DimensionsHint { min_width, min_height, max_width, max_height } => {
-                        w.fixed_size = max_width > 0 && min_width == max_width && max_height > 0 && min_height == max_height;
+                    E::DimensionsHint {
+                        min_width,
+                        min_height,
+                        max_width,
+                        max_height,
+                    } => {
+                        w.fixed_size = max_width > 0
+                            && min_width == max_width
+                            && max_height > 0
+                            && min_height == max_height;
                     }
                     _ => {}
                 }
@@ -1387,19 +1619,34 @@ impl Dispatch<RiverWindowV1, ()> for State {
 }
 
 impl Dispatch<RiverNodeV1, ()> for State {
-    fn event(_: &mut Self, _: &RiverNodeV1, _: <RiverNodeV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &RiverNodeV1,
+        _: <RiverNodeV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<RiverOutputV1, ()> for State {
-    fn event(state: &mut Self, proxy: &RiverOutputV1, event: river_output_v1::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        proxy: &RiverOutputV1,
+        event: river_output_v1::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
         use river_output_v1::Event as E;
         if let E::WlOutput { name } = event {
             // wl_output.name arrived in version 4; bind no higher than the
             // compositor advertises.
             let bound = state.registry.as_ref().and_then(|r| {
-                let version = r
-                    .data::<Globals>()
-                    .and_then(|g| g.with_list(|l| l.iter().find(|g| g.name == name).map(|g| g.version)))?;
+                let version = r.data::<Globals>().and_then(|g| {
+                    g.with_list(|l| l.iter().find(|g| g.name == name).map(|g| g.version))
+                })?;
                 (version >= 4).then(|| r.bind::<wl_output::WlOutput, _, _>(name, 4, qh, proxy.id()))
             });
             if let Some(o) = state.output_mut(&proxy.id()) {
@@ -1408,7 +1655,9 @@ impl Dispatch<RiverOutputV1, ()> for State {
             }
             return;
         }
-        let Some(o) = state.output_mut(&proxy.id()) else { return };
+        let Some(o) = state.output_mut(&proxy.id()) else {
+            return;
+        };
         match event {
             E::Removed => o.removed = true,
             E::Position { x, y } => {
@@ -1425,7 +1674,14 @@ impl Dispatch<RiverOutputV1, ()> for State {
 }
 
 impl Dispatch<wl_output::WlOutput, ObjectId> for State {
-    fn event(state: &mut Self, _: &wl_output::WlOutput, event: wl_output::Event, output: &ObjectId, _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        _: &wl_output::WlOutput,
+        event: wl_output::Event,
+        output: &ObjectId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let wl_output::Event::Name { name } = event {
             if let Some(o) = state.output_mut(output) {
                 o.name = Some(name);
@@ -1438,13 +1694,22 @@ impl Dispatch<wl_output::WlOutput, ObjectId> for State {
 }
 
 impl Dispatch<RiverSeatV1, ()> for State {
-    fn event(state: &mut Self, proxy: &RiverSeatV1, event: river_seat_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        proxy: &RiverSeatV1,
+        event: river_seat_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         use river_seat_v1::Event as E;
         let id = proxy.id();
         match event {
             E::WindowInteraction { window } => state.pending.push(Pending::Interact(window.id())),
             event => {
-                let Some(s) = state.seats.get_mut(&id) else { return };
+                let Some(s) = state.seats.get_mut(&id) else {
+                    return;
+                };
                 match event {
                     E::Removed => s.removed = true,
                     E::PointerEnter { window } => s.hovered = Some(window.id()),
@@ -1463,22 +1728,47 @@ impl Dispatch<RiverSeatV1, ()> for State {
 }
 
 impl Dispatch<RiverPointerBindingV1, (ObjectId, bool)> for State {
-    fn event(state: &mut Self, _: &RiverPointerBindingV1, event: river_pointer_binding_v1::Event, data: &(ObjectId, bool), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        _: &RiverPointerBindingV1,
+        event: river_pointer_binding_v1::Event,
+        data: &(ObjectId, bool),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let river_pointer_binding_v1::Event::Pressed = event {
             if let Some(s) = state.seats.get_mut(&data.0) {
                 s.super_used = true;
             }
-            state.pending.push(Pending::PointerOp { seat: data.0.clone(), resize: data.1 });
+            state.pending.push(Pending::PointerOp {
+                seat: data.0.clone(),
+                resize: data.1,
+            });
         }
     }
 }
 
 impl Dispatch<RiverXkbBindingsV1, ()> for State {
-    fn event(_: &mut Self, _: &RiverXkbBindingsV1, _: <RiverXkbBindingsV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &RiverXkbBindingsV1,
+        _: <RiverXkbBindingsV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<RiverXkbBindingV1, usize> for State {
-    fn event(state: &mut Self, _: &RiverXkbBindingV1, event: river_xkb_binding_v1::Event, index: &usize, _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        _: &RiverXkbBindingV1,
+        event: river_xkb_binding_v1::Event,
+        index: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let river_xkb_binding_v1::Event::Pressed = event {
             for s in state.seats.values_mut() {
                 if s.super_down {
@@ -1493,10 +1783,19 @@ impl Dispatch<RiverXkbBindingV1, usize> for State {
 }
 
 impl Dispatch<RiverXkbBindingsSeatV1, ObjectId> for State {
-    fn event(state: &mut Self, proxy: &RiverXkbBindingsSeatV1, event: river_xkb_bindings_seat_v1::Event, seat: &ObjectId, _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        proxy: &RiverXkbBindingsSeatV1,
+        event: river_xkb_bindings_seat_v1::Event,
+        seat: &ObjectId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         use river_xkb_bindings_seat_v1::Event as E;
         let tap = state.config.super_tap;
-        let Some(s) = state.seats.get_mut(seat) else { return };
+        let Some(s) = state.seats.get_mut(seat) else {
+            return;
+        };
         match event {
             E::ModifiersUpdate { old, new } => {
                 let bits = |m: WEnum<Modifiers>| match m {
@@ -1526,12 +1825,32 @@ impl Dispatch<RiverXkbBindingsSeatV1, ObjectId> for State {
 }
 
 impl Dispatch<RiverLayerShellV1, ()> for State {
-    fn event(_: &mut Self, _: &RiverLayerShellV1, _: <RiverLayerShellV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &RiverLayerShellV1,
+        _: <RiverLayerShellV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<RiverLayerShellOutputV1, ObjectId> for State {
-    fn event(state: &mut Self, _: &RiverLayerShellOutputV1, event: river_layer_shell_output_v1::Event, output: &ObjectId, _: &Connection, _: &QueueHandle<Self>) {
-        let river_layer_shell_output_v1::Event::NonExclusiveArea { x, y, width, height } = event;
+    fn event(
+        state: &mut Self,
+        _: &RiverLayerShellOutputV1,
+        event: river_layer_shell_output_v1::Event,
+        output: &ObjectId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let river_layer_shell_output_v1::Event::NonExclusiveArea {
+            x,
+            y,
+            width,
+            height,
+        } = event;
         if let Some(o) = state.output_mut(output) {
             o.area = Some(Rect::new(x, y, width, height));
         }
@@ -1539,9 +1858,18 @@ impl Dispatch<RiverLayerShellOutputV1, ObjectId> for State {
 }
 
 impl Dispatch<RiverLayerShellSeatV1, ObjectId> for State {
-    fn event(state: &mut Self, _: &RiverLayerShellSeatV1, event: river_layer_shell_seat_v1::Event, seat: &ObjectId, _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        state: &mut Self,
+        _: &RiverLayerShellSeatV1,
+        event: river_layer_shell_seat_v1::Event,
+        seat: &ObjectId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         use river_layer_shell_seat_v1::Event as E;
-        let Some(s) = state.seats.get_mut(seat) else { return };
+        let Some(s) = state.seats.get_mut(seat) else {
+            return;
+        };
         match event {
             E::FocusExclusive => s.layer_focus = LayerFocus::Exclusive,
             E::FocusNonExclusive => s.layer_focus = LayerFocus::NonExclusive,
@@ -1556,10 +1884,26 @@ impl Dispatch<RiverLayerShellSeatV1, ObjectId> for State {
 
 /// One entry of the `outputs` answer (and of `subscribe state`).
 fn output_json(o: &Output, focused: bool, title: &str) -> String {
-    output_fields(o.name.as_deref().unwrap_or(""), o.rect, o.handset, o.workspace, focused, title, o.global)
+    output_fields(
+        o.name.as_deref().unwrap_or(""),
+        o.rect,
+        o.handset,
+        o.workspace,
+        focused,
+        title,
+        o.global,
+    )
 }
 
-fn output_fields(name: &str, rect: Rect, handset: bool, workspace: usize, focused: bool, title: &str, global: Option<u32>) -> String {
+fn output_fields(
+    name: &str,
+    rect: Rect,
+    handset: bool,
+    workspace: usize,
+    focused: bool,
+    title: &str,
+    global: Option<u32>,
+) -> String {
     format!(
         "{{\"name\":{},\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"handset\":{},\"workspace\":{},\"focused\":{},\"title\":{},\"wl_output\":{}}}",
         json_str(name),
@@ -1585,6 +1929,9 @@ mod output_tests {
             output_fields("HDMI-A-1", Rect::new(360, 0, 1280, 720), false, 1, true, "kitty", Some(60)),
             "{\"name\":\"HDMI-A-1\",\"x\":360,\"y\":0,\"w\":1280,\"h\":720,\"handset\":false,\"workspace\":1,\"focused\":true,\"title\":\"kitty\",\"wl_output\":60}"
         );
-        assert!(output_fields("", Rect::new(0, 0, 360, 720), true, 2, false, "", None).ends_with("\"wl_output\":null}"));
+        assert!(
+            output_fields("", Rect::new(0, 0, 360, 720), true, 2, false, "", None)
+                .ends_with("\"wl_output\":null}")
+        );
     }
 }

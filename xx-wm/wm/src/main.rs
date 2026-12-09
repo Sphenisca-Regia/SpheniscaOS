@@ -66,7 +66,11 @@ fn msg(line: &str) -> i32 {
     let mut out = String::new();
     let _ = s.read_to_string(&mut out);
     print!("{out}");
-    if out.starts_with("error") { 1 } else { 0 }
+    if out.starts_with("error") {
+        1
+    } else {
+        0
+    }
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -74,9 +78,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (globals, mut queue) = registry_queue_init::<wm::State>(&conn)?;
     let qh = queue.handle();
 
-    let manager: RiverWindowManagerV1 = globals
-        .bind(&qh, 1..=6, ())
-        .map_err(|_| "this compositor does not offer river-window-management-v1 (run xxwm inside river)")?;
+    let manager: RiverWindowManagerV1 = globals.bind(&qh, 1..=6, ()).map_err(|_| {
+        "this compositor does not offer river-window-management-v1 (run xxwm inside river)"
+    })?;
     let xkb: Option<RiverXkbBindingsV1> = globals.bind(&qh, 1..=3, ()).ok();
     if xkb.is_none() {
         eprintln!("xxwm: river-xkb-bindings-v1 missing: no key bindings");
@@ -87,7 +91,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let text = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
     let (config, errors) = config::Config::load(text.as_deref());
     for e in errors {
-        eprintln!("xxwm: {}: {e}", path.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
+        eprintln!(
+            "xxwm: {}: {e}",
+            path.as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
+        );
     }
 
     let queue_ipc: ipc::Queue = Arc::new(Mutex::new(Vec::new()));
@@ -109,7 +118,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let mut state = wm::State::new(manager, xkb, layer, config, path, queue_ipc, subscribers, socket.clone());
+    let mut state = wm::State::new(
+        manager,
+        xkb,
+        layer,
+        config,
+        path,
+        queue_ipc,
+        subscribers,
+        socket.clone(),
+    );
     state.set_waker(waker);
     state.set_registry(globals.registry().clone());
     let code = loop {

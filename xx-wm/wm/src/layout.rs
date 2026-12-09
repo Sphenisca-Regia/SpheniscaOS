@@ -96,7 +96,10 @@ pub struct Split {
 
 impl Default for Split {
     fn default() -> Self {
-        Split { ratio: 0.5, flip: false }
+        Split {
+            ratio: 0.5,
+            flip: false,
+        }
     }
 }
 
@@ -127,7 +130,11 @@ pub fn dwindle(n: usize, area: Rect, gap: i32, splits: &[Split]) -> Tiling {
         let split = splits.get(i).copied().unwrap_or_default();
         let ratio = split.ratio.clamp(MIN_RATIO, MAX_RATIO);
         let wide = rest.w >= rest.h;
-        let axis = if wide != split.flip { Axis::Columns } else { Axis::Rows };
+        let axis = if wide != split.flip {
+            Axis::Columns
+        } else {
+            Axis::Rows
+        };
         axes.push(axis);
         match axis {
             Axis::Columns => {
@@ -161,10 +168,30 @@ pub fn neighbor(rects: &[Rect], from: usize, dir: Dir) -> Option<usize> {
         }
         let (ccx, ccy) = c.center();
         let (ahead, gap, overlap, drift) = match dir {
-            Dir::Left => (ccx < fcx, f.x - (c.x + c.w), overlaps(f.y, f.h, c.y, c.h), (ccy - fcy).abs()),
-            Dir::Right => (ccx > fcx, c.x - (f.x + f.w), overlaps(f.y, f.h, c.y, c.h), (ccy - fcy).abs()),
-            Dir::Up => (ccy < fcy, f.y - (c.y + c.h), overlaps(f.x, f.w, c.x, c.w), (ccx - fcx).abs()),
-            Dir::Down => (ccy > fcy, c.y - (f.y + f.h), overlaps(f.x, f.w, c.x, c.w), (ccx - fcx).abs()),
+            Dir::Left => (
+                ccx < fcx,
+                f.x - (c.x + c.w),
+                overlaps(f.y, f.h, c.y, c.h),
+                (ccy - fcy).abs(),
+            ),
+            Dir::Right => (
+                ccx > fcx,
+                c.x - (f.x + f.w),
+                overlaps(f.y, f.h, c.y, c.h),
+                (ccy - fcy).abs(),
+            ),
+            Dir::Up => (
+                ccy < fcy,
+                f.y - (c.y + c.h),
+                overlaps(f.x, f.w, c.x, c.w),
+                (ccx - fcx).abs(),
+            ),
+            Dir::Down => (
+                ccy > fcy,
+                c.y - (f.y + f.h),
+                overlaps(f.x, f.w, c.x, c.w),
+                (ccx - fcx).abs(),
+            ),
         };
         if !ahead {
             continue;
@@ -172,7 +199,7 @@ pub fn neighbor(rects: &[Rect], from: usize, dir: Dir) -> Option<usize> {
         let score = (if overlap { 0 } else { 1_000_000_000i64 })
             + (gap.max(0) as i64) * 1000
             + drift as i64;
-        if best.map_or(true, |(s, _)| score < s) {
+        if best.is_none_or(|(s, _)| score < s) {
             best = Some((score, i));
         }
     }
@@ -195,7 +222,11 @@ pub fn resize(
     grow: bool,
     step: f32,
 ) -> bool {
-    let want = if horizontal { Axis::Columns } else { Axis::Rows };
+    let want = if horizontal {
+        Axis::Columns
+    } else {
+        Axis::Rows
+    };
     if axes.is_empty() {
         return false;
     }
@@ -292,7 +323,15 @@ mod tests {
 
     #[test]
     fn flip_swaps_the_axis() {
-        let t = dwindle(2, AREA, 0, &[Split { ratio: 0.5, flip: true }]);
+        let t = dwindle(
+            2,
+            AREA,
+            0,
+            &[Split {
+                ratio: 0.5,
+                flip: true,
+            }],
+        );
         assert_eq!(t.axes, vec![Axis::Rows]);
     }
 
@@ -404,7 +443,10 @@ mod tests {
     #[test]
     fn an_area_off_the_output_falls_back_to_the_output() {
         // stale: reported before the output moved to the right
-        assert_eq!(usable_area(Rect::new(450, 0, 800, 600), Some(Rect::new(0, 0, 450, 900))), Rect::new(450, 0, 800, 600));
+        assert_eq!(
+            usable_area(Rect::new(450, 0, 800, 600), Some(Rect::new(0, 0, 450, 900))),
+            Rect::new(450, 0, 800, 600)
+        );
         // exclusive zones that eat the whole screen
         assert_eq!(usable_area(PHONE, Some(Rect::new(0, 28, 450, 0))), PHONE);
         assert_eq!(usable_area(PHONE, Some(Rect::new(0, 28, 450, -40))), PHONE);
@@ -414,12 +456,18 @@ mod tests {
     fn a_monitor_area_from_before_the_move_is_stale() {
         // the monitor came back at 0,0 and moved right of the phone
         let monitor = Rect::new(360, 0, 1280, 720);
-        assert_eq!(usable_area(monitor, Some(Rect::new(0, 0, 1280, 720))), monitor);
+        assert_eq!(
+            usable_area(monitor, Some(Rect::new(0, 0, 1280, 720))),
+            monitor
+        );
     }
 
     #[test]
     fn an_area_hanging_off_the_output_is_clipped_to_it() {
-        assert_eq!(usable_area(PHONE, Some(Rect::new(0, 28, 500, 1000))), Rect::new(0, 28, 450, 872));
+        assert_eq!(
+            usable_area(PHONE, Some(Rect::new(0, 28, 500, 1000))),
+            Rect::new(0, 28, 450, 872)
+        );
     }
 
     #[test]
@@ -433,7 +481,10 @@ mod tests {
             let covered: i64 = t.rects.iter().map(|r| r.w as i64 * r.h as i64).sum();
             assert!(covered <= inner.w as i64 * inner.h as i64);
             for r in &t.rects {
-                assert!(r.y >= 40 && r.y + r.h <= 400, "n={n} {r:?} crosses the bar or keyboard");
+                assert!(
+                    r.y >= 40 && r.y + r.h <= 400,
+                    "n={n} {r:?} crosses the bar or keyboard"
+                );
                 assert!(r.x >= 450 && r.x + r.w <= 1450, "n={n} {r:?}");
             }
         }
@@ -446,8 +497,14 @@ mod tests {
 
     #[test]
     fn intersect_of_disjoint_rects_is_none() {
-        assert_eq!(Rect::new(0, 0, 10, 10).intersect(Rect::new(10, 0, 10, 10)), None);
-        assert_eq!(Rect::new(0, 0, 10, 10).intersect(Rect::new(5, 5, 10, 10)), Some(Rect::new(5, 5, 5, 5)));
+        assert_eq!(
+            Rect::new(0, 0, 10, 10).intersect(Rect::new(10, 0, 10, 10)),
+            None
+        );
+        assert_eq!(
+            Rect::new(0, 0, 10, 10).intersect(Rect::new(5, 5, 10, 10)),
+            Some(Rect::new(5, 5, 5, 5))
+        );
     }
 
     #[test]

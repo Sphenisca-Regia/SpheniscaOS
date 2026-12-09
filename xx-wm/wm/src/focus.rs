@@ -50,7 +50,11 @@ pub fn decide<T: PartialEq + Clone>(
     if sent.as_ref() == Some(want) {
         // A layer surface with non-exclusive focus keeps it until the
         // wanted window changes or the window is interacted with.
-        return if refocus && want.is_some() && layer == LayerFocus::None { Cmd::Clear } else { Cmd::Keep };
+        return if refocus && want.is_some() && layer == LayerFocus::None {
+            Cmd::Clear
+        } else {
+            Cmd::Keep
+        };
     }
     match want {
         Some(w) => Cmd::Focus(w.clone()),
@@ -77,12 +81,18 @@ mod tests {
 
     #[test]
     fn a_new_window_takes_focus() {
-        assert_eq!(decide(L::None, &Some(Some(1)), &Some(2), false), Cmd::Focus(2));
+        assert_eq!(
+            decide(L::None, &Some(Some(1)), &Some(2), false),
+            Cmd::Focus(2)
+        );
     }
 
     #[test]
     fn exclusive_layer_focus_is_left_alone() {
-        assert_eq!(decide(L::Exclusive, &Some(Some(1)), &Some(2), false), Cmd::Keep);
+        assert_eq!(
+            decide(L::Exclusive, &Some(Some(1)), &Some(2), false),
+            Cmd::Keep
+        );
         assert_eq!(decide(L::Exclusive, &None, &Some(1), true), Cmd::Keep);
     }
 
@@ -90,12 +100,24 @@ mod tests {
     fn non_exclusive_layer_focus_is_not_stolen_back() {
         // the window we focused is still the one we want: the layer
         // surface the user tapped keeps the keyboard
-        assert_eq!(decide(L::NonExclusive, &Some(Some(1)), &Some(1), false), Cmd::Keep);
-        assert_eq!(decide(L::NonExclusive, &Some(Some(1)), &Some(1), true), Cmd::Keep);
+        assert_eq!(
+            decide(L::NonExclusive, &Some(Some(1)), &Some(1), false),
+            Cmd::Keep
+        );
+        assert_eq!(
+            decide(L::NonExclusive, &Some(Some(1)), &Some(1), true),
+            Cmd::Keep
+        );
         // a different window wants focus (opened, switched to): it gets it
-        assert_eq!(decide(L::NonExclusive, &Some(Some(1)), &Some(2), false), Cmd::Focus(2));
+        assert_eq!(
+            decide(L::NonExclusive, &Some(Some(1)), &Some(2), false),
+            Cmd::Focus(2)
+        );
         // a tap on the window resets the record, which hands focus back
-        assert_eq!(decide(L::NonExclusive, &None, &Some(1), false), Cmd::Focus(1));
+        assert_eq!(
+            decide(L::NonExclusive, &None, &Some(1), false),
+            Cmd::Focus(1)
+        );
     }
 
     #[test]
@@ -110,7 +132,10 @@ mod tests {
 
     #[test]
     fn refocus_of_a_window_being_focused_now_is_just_the_focus() {
-        assert_eq!(decide(L::None, &Some(Some(1)), &Some(7), true), Cmd::Focus(7));
+        assert_eq!(
+            decide(L::None, &Some(Some(1)), &Some(7), true),
+            Cmd::Focus(7)
+        );
         assert_eq!(decide(L::None, &None, &Some(7), true), Cmd::Focus(7));
     }
 
