@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# Run once by the entry file on Hyprland's first frame (`hyprland.start`):
+# the XX-WM shell. When the shell ends the session (power menu, or its
+# wrapper gives up after repeated crashes), Hyprland exits too, which hands
+# the seat back to the greeter. Hyprland keeps every window, and the session
+# lock if one is held, while the shell restarts.
+
+xx-wm
+hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1 || true
