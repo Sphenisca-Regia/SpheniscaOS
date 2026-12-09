@@ -131,13 +131,13 @@ impl<R: BufRead> Iterator for Events<R> {
     }
 }
 
-/// Connect to the event socket. `read_timeout` bounds each wait for a
-/// line (`None`: wait for ever).
+/// Connect to the event socket (within `request::CONNECT_TIMEOUT`).
+/// `read_timeout` bounds each wait for a line (`None`: wait for ever).
 pub fn connect(
     inst: &Instance,
     read_timeout: Option<Duration>,
 ) -> Result<Events<io::BufReader<UnixStream>>, Error> {
-    let stream = UnixStream::connect(inst.events())?;
+    let stream = crate::request::connect(&inst.events(), crate::request::CONNECT_TIMEOUT)?;
     stream.set_read_timeout(read_timeout)?;
     Ok(Events::new(io::BufReader::new(stream)))
 }

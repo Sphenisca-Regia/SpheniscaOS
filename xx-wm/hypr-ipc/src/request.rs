@@ -5,8 +5,11 @@
 //! read would block, treats what it got as one request, writes the answer
 //! and closes. So: one write, then read to end of file. Hyprland itself
 //! drops a request after 5 s and refuses one over 1 MiB.
-use std::io::{ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -20,6 +23,34 @@ pub const REQUEST_LIMIT: usize = 64 * 1024;
 /// The longest answer read; a window list is far smaller.
 pub const REPLY_LIMIT: usize = 16 * 1024 * 1024;
 
+/// How long a connect to either socket may take. A Unix stream connect
+/// blocks while the listener's backlog is full (a stalled Hyprland).
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Connect to a Unix stream socket within `timeout`. std has no connect
+/// timeout for Unix sockets, so the connect runs on a short-lived thread;
+/// if it is still blocked at the deadline that thread is left to finish on
+/// its own and its stream, if any, is dropped.
+pub fn connect(path: &Path, timeout: Duration) -> io::Result<UnixStream> {
+    let (tx, rx) = mpsc::channel();
+    let path = path.to_path_buf();
+    thread::Builder::new()
+        .name("xx-hypr-ipc-connect".into())
+        .spawn(move || {
+            let _ = tx.send(UnixStream::connect(path));
+        })?;
+    match rx.recv_timeout(timeout) {
+        Ok(result) => result,
+        Err(RecvTimeoutError::Timeout) => Err(io::Error::new(
+            ErrorKind::TimedOut,
+            format!("connect timed out after {timeout:?}"),
+        )),
+        Err(RecvTimeoutError::Disconnected) => {
+            Err(io::Error::other("connect thread ended without an answer"))
+        }
+    }
+}
+
 /// Send `command` and return Hyprland's whole answer.
 pub fn raw(inst: &Instance, command: &str, timeout: Duration) -> Result<String, Error> {
     if command.is_empty() || command.len() > REQUEST_LIMIT || command.contains('\0') {
@@ -29,8 +60,12 @@ pub fn raw(inst: &Instance, command: &str, timeout: Duration) -> Result<String, 
         )));
     }
     let deadline = Instant::now() + timeout;
-    let mut stream = UnixStream::connect(inst.requests())?;
-    stream.set_write_timeout(Some(timeout))?;
+    let mut stream = connect(&inst.requests(), timeout.min(CONNECT_TIMEOUT))?;
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(Error::Io(ErrorKind::TimedOut.into()));
+    }
+    stream.set_write_timeout(Some(left))?;
     stream.write_all(command.as_bytes())?;
     let mut reply = Vec::new();
     let mut buf = [0u8; 16 * 1024];
@@ -69,4 +104,55 @@ pub fn preview(text: &str) -> String {
         out.push('…');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+    use std::path::PathBuf;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("xx-hypr-ipc-req-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn connect_fails_fast_without_a_socket() {
+        let dir = temp_dir("missing");
+        let started = Instant::now();
+        let err = connect(&dir.join("nothing.sock"), Duration::from_secs(5)).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn connect_reaches_a_listener() {
+        let dir = temp_dir("listener");
+        let path = dir.join("s.sock");
+        let _listener = UnixListener::bind(&path).unwrap();
+        assert!(connect(&path, Duration::from_secs(5)).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hyprland_that_never_answers_times_out() {
+        // The listener exists but nothing accepts or answers: the connect
+        // lands in the backlog and the read must end at the deadline.
+        let dir = temp_dir("stalled");
+        let _listener = UnixListener::bind(dir.join(".socket.sock")).unwrap();
+        let inst = Instance::at(&dir);
+        let started = Instant::now();
+        let err = raw(&inst, "j/locked", Duration::from_millis(300)).unwrap_err();
+        assert!(matches!(err, Error::Io(ref e) if matches!(
+            e.kind(),
+            ErrorKind::TimedOut | ErrorKind::WouldBlock
+        )));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

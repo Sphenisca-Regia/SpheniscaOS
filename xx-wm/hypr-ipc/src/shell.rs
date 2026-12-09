@@ -24,7 +24,9 @@
 //!
 //! The window list follows Hyprland's events and is read again in full
 //! every `resync`; the lock state and the mode file are read every `poll`
-//! (Hyprland has no lock event). The helper ends when stdin closes.
+//! (Hyprland has no lock event). The helper ends when stdin closes; it then
+//! waits a bounded time for its threads (`JOIN_TIMEOUT`) and leaves any that
+//! are still blocked to end with the process.
 use std::io::{BufRead, ErrorKind, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,6 +45,8 @@ use crate::{Error, Instance};
 
 /// The longest request line read.
 pub const INPUT_LIMIT: usize = 64 * 1024;
+/// How long `run` waits for each of its threads once the link ends.
+pub const JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -85,45 +89,79 @@ where
 {
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
-    spawn_input(input, tx.clone())?;
-    spawn_events(inst.clone(), tx, Arc::clone(&stop), opts.tick)?;
+    let input_worker = spawn_input(input, tx.clone())?;
+    let events_worker = spawn_events(inst.clone(), tx, Arc::clone(&stop), opts.tick)?;
+    let join_timeout = JOIN_TIMEOUT.max(opts.tick * 2);
     let mut link = Link::new(inst, output, opts);
     let result = link.serve(&rx);
     stop.store(true, Ordering::Relaxed);
+    drop(rx);
+    // The event thread sees `stop` within one tick. The input thread has
+    // ended if stdin closed; if the link ended for another reason it may be
+    // blocked on stdin, which no timeout can interrupt, and ends with the
+    // process.
+    events_worker.join_within(join_timeout);
+    input_worker.join_within(join_timeout);
     result
 }
 
-fn spawn_input<R: BufRead + Send + 'static>(mut input: R, tx: Sender<Msg>) -> Result<(), Error> {
-    thread::Builder::new()
-        .name("xx-hypr-ipc-in".into())
-        .spawn(move || {
-            let mut buf = Vec::new();
-            loop {
-                buf.clear();
-                let limit = u64::try_from(INPUT_LIMIT).unwrap_or(u64::MAX);
-                match (&mut input).take(limit).read_until(b'\n', &mut buf) {
-                    Ok(0) => break,
-                    Ok(_) => {}
-                    Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-                    Err(_) => break,
-                }
-                let msg = if buf.last() == Some(&b'\n') {
-                    Msg::Line(String::from_utf8_lossy(&buf).into_owned())
-                } else if buf.len() >= INPUT_LIMIT {
-                    match skip_line(&mut input) {
-                        Ok(true) => Msg::Overlong,
-                        Ok(false) | Err(_) => break,
-                    }
-                } else {
-                    Msg::Line(String::from_utf8_lossy(&buf).into_owned())
-                };
-                if tx.send(msg).is_err() {
-                    return;
-                }
-            }
-            let _ = tx.send(Msg::InputClosed);
+/// A thread with a bounded join.
+struct Worker {
+    handle: thread::JoinHandle<()>,
+    /// Disconnected when the thread's closure has returned.
+    done: Receiver<()>,
+}
+
+impl Worker {
+    fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> Result<Self, Error> {
+        let (done_tx, done) = mpsc::channel::<()>();
+        let handle = thread::Builder::new().name(name.into()).spawn(move || {
+            let _done = done_tx;
+            f();
         })?;
-    Ok(())
+        Ok(Self { handle, done })
+    }
+
+    /// Join if the thread ends within `timeout`; true if it did.
+    fn join_within(self, timeout: Duration) -> bool {
+        match self.done.recv_timeout(timeout) {
+            Err(RecvTimeoutError::Disconnected) | Ok(()) => self.handle.join().is_ok(),
+            Err(RecvTimeoutError::Timeout) => false,
+        }
+    }
+}
+
+fn spawn_input<R: BufRead + Send + 'static>(
+    mut input: R,
+    tx: Sender<Msg>,
+) -> Result<Worker, Error> {
+    Worker::spawn("xx-hypr-ipc-in", move || {
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            let limit = u64::try_from(INPUT_LIMIT).unwrap_or(u64::MAX);
+            match (&mut input).take(limit).read_until(b'\n', &mut buf) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+            let msg = if buf.last() == Some(&b'\n') {
+                Msg::Line(String::from_utf8_lossy(&buf).into_owned())
+            } else if buf.len() >= INPUT_LIMIT {
+                match skip_line(&mut input) {
+                    Ok(true) => Msg::Overlong,
+                    Ok(false) | Err(_) => break,
+                }
+            } else {
+                Msg::Line(String::from_utf8_lossy(&buf).into_owned())
+            };
+            if tx.send(msg).is_err() {
+                return;
+            }
+        }
+        let _ = tx.send(Msg::InputClosed);
+    })
 }
 
 /// Read and drop the rest of a line, a bounded chunk at a time. False at
@@ -148,46 +186,43 @@ fn spawn_events(
     tx: Sender<Msg>,
     stop: Arc<AtomicBool>,
     tick: Duration,
-) -> Result<(), Error> {
-    thread::Builder::new()
-        .name("xx-hypr-ipc-events".into())
-        .spawn(move || {
-            let mut backoff = Duration::from_millis(100);
-            while !stop.load(Ordering::Relaxed) {
-                if let Ok(stream) = events::connect(&inst, Some(tick)) {
-                    backoff = Duration::from_millis(100);
-                    // Things may have changed while the stream was down.
-                    if tx.send(Msg::Refresh).is_err() {
+) -> Result<Worker, Error> {
+    Worker::spawn("xx-hypr-ipc-events", move || {
+        let mut backoff = Duration::from_millis(100);
+        while !stop.load(Ordering::Relaxed) {
+            if let Ok(stream) = events::connect(&inst, Some(tick)) {
+                backoff = Duration::from_millis(100);
+                // Things may have changed while the stream was down.
+                if tx.send(Msg::Refresh).is_err() {
+                    return;
+                }
+                for item in stream {
+                    if stop.load(Ordering::Relaxed) {
                         return;
                     }
-                    for item in stream {
-                        if stop.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        match item {
-                            Ok(event) if event.affects_windows() => {
-                                if tx.send(Msg::Refresh).is_err() {
-                                    return;
-                                }
+                    match item {
+                        Ok(event) if event.affects_windows() => {
+                            if tx.send(Msg::Refresh).is_err() {
+                                return;
                             }
-                            Ok(_) => {}
-                            Err(err)
-                                if matches!(
-                                    err.kind(),
-                                    ErrorKind::WouldBlock | ErrorKind::TimedOut
-                                ) => {}
-                            Err(_) => break,
                         }
+                        Ok(_) => {}
+                        Err(err)
+                            if matches!(
+                                err.kind(),
+                                ErrorKind::WouldBlock | ErrorKind::TimedOut
+                            ) => {}
+                        Err(_) => break,
                     }
                 }
-                let until = Instant::now() + backoff;
-                while Instant::now() < until && !stop.load(Ordering::Relaxed) {
-                    thread::sleep(tick.min(backoff));
-                }
-                backoff = (backoff * 2).min(Duration::from_secs(5));
             }
-        })?;
-    Ok(())
+            let until = Instant::now() + backoff;
+            while Instant::now() < until && !stop.load(Ordering::Relaxed) {
+                thread::sleep(tick.min(backoff));
+            }
+            backoff = (backoff * 2).min(Duration::from_secs(5));
+        }
+    })
 }
 
 struct Link<W> {
