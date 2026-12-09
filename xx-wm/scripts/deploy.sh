@@ -39,10 +39,10 @@ SYNC=/usr/local/libexec/xx-wm-deploy-sync
 RSYNC_FLAGS="-az --delete --exclude __pycache__"
 
 # Restart the running shell: SIGUSR1 the unique python child; the
-# /usr/bin/xx-wm supervisor respawns it with fresh FDs. (There is no
-# systemd user unit for the shell: every session starts it directly.) Gio.Application
-# maps TERM/INT/HUP to quit (wait 0 → wrapper exits → phoc -E dies),
-# so iterate never uses those.
+# /usr/bin/xx-wm supervisor respawns it with fresh FDs. There is no
+# systemd user unit for the shell: every session starts it directly.
+# Gio.Application maps TERM/INT/HUP to quit (wait 0 → wrapper exits →
+# phoc -E dies), so iterate never uses those.
 # The child is matched on comm=python3 so the SSH controller (bash) cannot
 # match. A pgrep '[p]ython3 /usr/share/xx-wm/main.py' pattern would also
 # dodge self-match, but pgrep is not guaranteed on the device.

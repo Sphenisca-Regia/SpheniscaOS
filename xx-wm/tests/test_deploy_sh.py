@@ -72,7 +72,8 @@ def test_restart_sigusr1s_unique_python_child(deploy_script):
     assert 'kill -15' not in deploy_script
     assert 'kill -HUP' not in deploy_script
     assert 'DBUS_SESSION_BUS_ADDRESS' in deploy_script
-    assert 'is-active' in deploy_script
+    # xx-wm.service is retired: no unit to restart, SIGUSR1 is the only path.
+    assert 'systemctl' not in deploy_script
 
 
 def test_sigusr1_not_term_hup(deploy_script):
