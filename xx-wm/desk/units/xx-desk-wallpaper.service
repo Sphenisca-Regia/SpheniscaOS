@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 [Unit]
-Description=Desk wallpaper (piercing-dots hyprpaper)
+Description=Desk wallpaper (hyprpaper)
 Documentation=file:///usr/share/xx-os/hypr/desk/README.md
 PartOf=xx-desk.target
 After=graphical-session.target

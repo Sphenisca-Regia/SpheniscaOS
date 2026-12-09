@@ -1,7 +1,8 @@
 # Desk profile (piercing-dots)
 
 The Hyprland profile for the docked desk mode: the owner's piercing-dots desktop
-from a pinned commit, plus a small phone overlay. The `xx-desk-piercing` package
+from a pinned commit, plus a small phone overlay and SpheniscaOS' own top bar and
+wallpaper. The `xx-desk-piercing` package
 (`packaging/xx-desk-piercing/`) installs it. The design is in
 `docs/pixel-9-pro-design.md` §4.2 and §4.3.
 
@@ -23,8 +24,9 @@ Installed tree:
   overlay.lua       what differs on the phone
   piercing-dots/    dots/hypr/hyprland/ from the pinned commit (hyprland/*.lua, hosts/, scripts/)
   scripts/          resources/.scripts/ from the pinned commit, minus the package and update scripts
-  waybar/           dots/waybar/ from the pinned commit
-  hyprpaper.conf    dots/hypr/hyprpaper.conf from the pinned commit
+  waybar/           the desk bar, from this directory: config.jsonc, style.css, power-menu.sh
+  hyprpaper.conf    from this directory; points at wallpaper.png
+  wallpaper.png     SpheniscaOS' own plain wallpaper (solid #121212, 1920x1080)
 /usr/lib/systemd/user/
   xx-desk-waybar.service, xx-desk-wallpaper.service, xx-desk-nm-applet.service
   xx-desk.target.wants/   links to the three units
@@ -86,5 +88,54 @@ On the phone, compared with piercing-dots:
 - **Power.** Power off and suspend go to logind over D-Bus, and the lock bind is
   `loginctl lock-session`.
 - **Top bar.** Super+R toggles the `xx-desk-waybar` unit.
+- **Lock.** `misc:allow_session_lock_restore` is on, as in the handset profile: a
+  reload re-reads it from the active profile, and a shell restarted while the session
+  is locked must be able to take the lock back.
 
 Everything else is piercing-dots as it is.
+
+## Top bar
+
+`waybar/` is the desk's own bar; piercing-dots' waybar is not shipped. It keeps
+piercing-dots' look and layout: monochrome, transparent, white text, the active
+workspace on a grey pill, workspaces and the window title on the left, the clock in
+the middle, status on the right. Only modules for what the phone has:
+
+| Module | Click |
+|---|---|
+| `hyprland/workspaces`, `hyprland/window` | switch workspace; scroll steps through them |
+| `clock` (calendar tooltip) | right click: month or year |
+| `tray` (nm-applet) | the applet's own menu |
+| `custom/xx-bar-status` | slot, see below |
+| `pulseaudio` | pavucontrol |
+| `bluetooth` | GNOME Settings, Bluetooth panel |
+| `battery` | — |
+| `custom/power` | `power-menu.sh`: lock, suspend, restart or power off, through logind |
+
+Left out on purpose: wlogout (power goes to logind), swaync (the shell owns
+notifications, C3), hyprlock (the XX-WM lock, C2), mpd, bluetuith (not in ALARM)
+and the Skippy desk module.
+
+Fonts: Fira Sans (Rubik, piercing-dots' lock font, is not in ALARM aarch64),
+JetBrainsMono Nerd Font for the clock, and Font Awesome 7 (`otf-font-awesome` 7.3.1
+in ALARM). Every glyph's codepoint was checked against that package's fonts; the
+list is at the top of `config.jsonc`.
+
+### Bar status slot
+
+`custom/xx-bar-status` is the place for the modem and call state (design doc §4.3).
+Its helper, `xx-bar-status` (Rust), is planned and not built. Until
+`/usr/libexec/xx-bar-status` exists, waybar's `exec-if` fails and the module is left
+out. The helper must:
+
+- run as `xx-bar-status --waybar` and stay running, printing one JSON line per change:
+  `{"text": ..., "tooltip": ..., "class": ...}` (waybar's `return-type: json`);
+- use the class `call` while a call is active (the style gives it the grey pill), and
+  `no-signal`, `searching` or `registered` for the modem;
+- exit only on error (waybar restarts it after 30 s).
+
+## Packages
+
+Programs the desk starts (binds, the bar, the units) are this package's `depends`,
+all from ALARM aarch64. They are not in `scripts/alarm/packages.tsv`, which is the
+handset image's list.

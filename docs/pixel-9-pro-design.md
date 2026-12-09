@@ -274,7 +274,7 @@ differ on the phone:
 | `rules.lua` | Window rules | Workspaces 1-5 are pinned to the LG monitors. Replaced: `xx-dock` puts workspaces on whatever monitor is connected. |
 | `execs.lua` | Session-wide services: keyring, polkit, clipboard, hypridle, environment export | Dropped on the phone: SynoDrive, the SteelSeries sink, docker-desktop, easyeffects and `hyprpm reload` (no plugins). Waybar and the launcher move to `xx-desk.target`. As built: not loaded at all; waybar, hyprpaper and nm-applet are `xx-desk.target` units, and fuzzel needs none |
 | `env.lua`, cursor | Everything | — |
-| waybar `config`, `modules.json`, `style.css` | Layout and style | Added modules: modem signal and call state, from a small Rust status helper (`xx-bar-status`, JSON output) |
+| waybar `config`, `modules.json`, `style.css` | The look and layout idea | **Not shipped (owner, 2026-12-09).** The desk has its own bar in `xx-wm/desk/waybar/`: the same monochrome look and layout, only modules for what the phone has, no wlogout, swaync, hyprlock, mpd or Skippy desk module; power goes to logind through a fuzzel picker; Font Awesome 7 glyphs checked against ALARM's package. A slot waits for the modem and call-state helper `xx-bar-status` (Rust, JSON lines, not built yet) |
 | `hyprlock.conf` | The look (black, Rubik Light, centred field) | Becomes the XX-WM lock's desk skin; hyprlock itself is not used (C2) |
 | `fuzzel.ini` | Launcher look | ulauncher (Python, heavy) is not installed on the phone. `wm-app-launcher.sh` already falls back to fuzzel |
 | kitty, nvim, yazi, tmux, starship, fastfetch | As-is | kitty needs desktop OpenGL; if llvmpipe or Panthor fall short, foot is the fallback (*assumed*; check in M-C1) |
@@ -330,13 +330,16 @@ download pages; not run on hardware):
 | opencode desktop (Super+Shift+V) | no (`opencode` CLI is) | yes per its site: deb, rpm, AppImage | opencode-desktop → kitty opencode |
 | Mission Center (Ctrl+Alt+Del) | yes (`mission-center`) | yes, Flathub aarch64 (1.2.0) | missioncenter → Flatpak → kitty htop |
 | kitty, yazi, neovim, nautilus, gimp, fuzzel, waybar, hyprpaper, nm-applet | yes | — | as-is (package dependencies) |
-| wlogout, bluetuith, ulauncher | no | — | not installed; waybar's wlogout click fails harmlessly until the waybar follow-up |
+| wlogout, bluetuith, ulauncher | no | — | not installed and not needed: the desk bar has no wlogout or bluetuith click |
 
 If no command in a chain is present, the bind shows a notification saying the app is
 not installed. Nothing on the phone installs apps at runtime.
 
+**Wallpaper.** SpheniscaOS' own plain file (`xx-wm/desk/wallpaper.png`, solid
+#121212), set by the package's `hyprpaper.conf`. Nothing third-party.
+
 **Theme continuity.** piercing-dots is monochrome: black, white and greys, with
-Rubik and Fira Sans. The handset keeps XX-WM's text-first themes. A matching XX-WM
+Rubik and Fira Sans (Rubik is not in ALARM aarch64; the desk bar uses Fira Sans). The handset keeps XX-WM's text-first themes. A matching XX-WM
 "piercing" theme, so that undocking does not flip the look, is a small follow-up.
 
 **Rust rule.** The piercing-dots shell scripts ship as they are: they are the owner's
