@@ -930,7 +930,16 @@ def _make_default_backend() -> object | None:
 
     Under river the xxwm window manager owns window switching, so its
     control socket wins over the Wayland protocol client when present.
+    Under Hyprland the xx-hypr-ipc helper does the same, checked first
+    because river never sets HYPRLAND_INSTANCE_SIGNATURE.
     """
+    try:
+        import hypr_backend
+        if hypr_backend.present():
+            log.info('toplevel manager: using Hyprland through xx-hypr-ipc')
+            return hypr_backend.HyprBackend()
+    except Exception as exc:  # noqa: BLE001 - fall back to the protocol client
+        log.warning('Hyprland backend unavailable: %s', exc)
     try:
         import xxwm_backend
         if xxwm_backend.present():

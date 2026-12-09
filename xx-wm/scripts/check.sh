@@ -86,13 +86,15 @@ if ! skipped pytest; then
     }
 fi
 
-echo "=== Running cargo test (wm) ==="
+echo "=== Running cargo test (wm, hypr-ipc) ==="
 if ! skipped cargo; then
     command -v cargo >/dev/null 2>&1 || missing cargo "Install Rust (e.g. pacman -S rust)"
-    (cd wm && cargo test --quiet) || {
-        echo "cargo test FAILED"
-        exit 1
-    }
+    for crate in wm hypr-ipc; do
+        (cd "$crate" && cargo test --quiet) || {
+            echo "cargo test FAILED in $crate"
+            exit 1
+        }
+    done
 fi
 
 echo "=== Running shellcheck ==="

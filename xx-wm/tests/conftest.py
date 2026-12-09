@@ -24,6 +24,9 @@ os.environ['XX_WM_SYSFS_CLASS'] = os.path.join(_TEST_CACHE, 'no-sysfs')
 os.environ['XX_WM_NO_POLKIT_AGENT'] = '1'
 # Nor the host's fprintd or proximity sensor (fprint_client.system_bus).
 os.environ['XX_WM_NO_SENSOR_BUS'] = '1'
+# Nor the host's Hyprland session (backend choice, xx-hypr-ipc).
+for _name in ('HYPRLAND_INSTANCE_SIGNATURE', 'XX_HYPR_IPC', 'XX_HYPR_SOCKET_DIR'):
+    os.environ.pop(_name, None)
 os.environ['ADW_DISABLE_PORTAL'] = '1'
 os.environ['GTK_USE_PORTAL'] = '0'
 if 'no-portals' not in os.environ.get('GDK_DEBUG', '').split(','):

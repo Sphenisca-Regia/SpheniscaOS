@@ -83,6 +83,7 @@ install_data(
     'src/home_launcher.py',
     'src/home_page.py',
     'src/hud.py',
+    'src/hypr_backend.py',
     'src/idle_inhibit.py',
     'src/ipc.py',
     'src/keybind_sheet.py',
