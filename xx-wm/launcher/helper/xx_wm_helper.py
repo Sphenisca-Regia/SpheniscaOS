@@ -277,7 +277,20 @@ PIN_SCRYPT_N = 2 ** 15
 PIN_SCRYPT_R = 8
 PIN_SCRYPT_P = 1
 PIN_PBKDF2_ITERATIONS = 600_000
-PIN_METHODS = ('HasPin', 'VerifyPin', 'SetPin', 'ClearPin')
+# Keyring keys (KeyringKey/KeyringKeyPair): a random 32-byte pepper per
+# uid, root-only, never sent anywhere. The caller gets
+# HMAC-SHA256(pepper, KEYRING_KEY_DOMAIN || pin) for a PIN the record
+# accepts, so xx-keyring's wrap cannot be opened from a copy of the file
+# alone (xx-wm/keyring/README.md). The pepper id names the pepper without
+# revealing it, so the wrap can tell "this device secret is gone" apart
+# from "wrong PIN".
+PEPPER_DIR_NAME = 'keyring-pepper'
+PEPPER_LEN = 32
+KEYRING_KEY_DOMAIN = b'xx-os keyring key v2\x00'
+KEYRING_ID_DOMAIN = b'xx-os keyring pepper id v2\x00'
+KEYRING_ID_HEX = 32
+PIN_METHODS = ('HasPin', 'VerifyPin', 'SetPin', 'ClearPin',
+               'KeyringKey', 'KeyringKeyPair')
 
 INTROSPECT_XML = """\
 <node>
@@ -367,6 +380,22 @@ INTROSPECT_XML = """\
       <arg name="old_pin" type="s" direction="in"/>
       <arg name="done" type="b" direction="out"/>
       <arg name="retry_after" type="u" direction="out"/>
+    </method>
+    <method name="KeyringKey">
+      <arg name="pin" type="s" direction="in"/>
+      <arg name="key" type="ay" direction="out"/>
+      <arg name="retry_after" type="u" direction="out"/>
+      <arg name="has_pin" type="b" direction="out"/>
+      <arg name="pepper_id" type="s" direction="out"/>
+    </method>
+    <method name="KeyringKeyPair">
+      <arg name="pin" type="s" direction="in"/>
+      <arg name="new_pin" type="s" direction="in"/>
+      <arg name="key" type="ay" direction="out"/>
+      <arg name="new_key" type="ay" direction="out"/>
+      <arg name="retry_after" type="u" direction="out"/>
+      <arg name="has_pin" type="b" direction="out"/>
+      <arg name="pepper_id" type="s" direction="out"/>
     </method>
   </interface>
 </node>
@@ -1984,6 +2013,176 @@ class PinStore:
         self._delete(uid)
         return True, 0
 
+    def keyring_keys(self, uid: int, peppers: 'PepperStore', pin: str,
+                     new_pin: str | None = None) -> tuple:
+        """(key, new_key, retry_after, has_pin, pepper_id) for the login
+        keyring's wrap (KeyringKey, KeyringKeyPair).
+
+        With a record, ``pin`` goes through the same check as VerifyPin
+        (a miss counts toward the lockout; a live lockout refuses without
+        the KDF) and a refusal releases nothing: empty keys, no pepper id.
+        An empty ``pin`` against a record is refused without counting.
+        A match releases the key for ``pin`` and, when asked, for
+        ``new_pin`` ('' = the no-PIN key, for a wrap that still holds a
+        no-PIN entry). Without a record the key is the no-PIN key whatever
+        ``pin`` says, and ``new_key`` stays empty: no key for a PIN nobody
+        verified. The pepper itself never leaves :class:`PepperStore`.
+        """
+        if new_pin is not None and new_pin != '' and not _valid_pin_text(
+                new_pin):
+            raise HelperError(ERROR_INVALID_ARGS, 'invalid PIN')
+        record = self._load(uid)
+        has = bool(record.get('hash'))
+        if has and pin == '':
+            # "Is there a no-PIN key?" (xx-keyring unlock --auto at daemon
+            # start): no, and that is not a guess, so it is not counted.
+            return b'', b'', self._retry_after(record), True, ''
+        if has:
+            matched, retry = self._check(uid, record, pin)
+            if not matched:
+                return b'', b'', retry, True, ''
+            key = peppers.derive(uid, pin)
+            new_key = (peppers.derive(uid, new_pin)
+                       if new_pin is not None else b'')
+        else:
+            key, new_key = peppers.derive(uid, ''), b''
+        return key, new_key, 0, has, peppers.pepper_id(uid)
+
+
+class PepperStore:
+    """The per-uid keyring pepper: 32 random bytes in
+    ``<root>/<uid>.key``, root-only (dir 0700, file 0600), made on first
+    use from the OS random source and never replaced. Only HMAC outputs
+    leave this class.
+
+    Python cannot promise to wipe memory: the pepper is read into a
+    bytearray that is overwritten after each HMAC, but the hmac module
+    and the derived ``bytes`` keep their own copies until the allocator
+    reuses them. The helper exits after a minute idle.
+    """
+
+    def __init__(self, *, root: str = os.path.join(STATE_DIR_DEFAULT,
+                                                   PEPPER_DIR_NAME),
+                 urandom=os.urandom) -> None:
+        self.root = root
+        self._urandom = urandom
+
+    def path(self, uid: int) -> str:
+        uid = int(uid)
+        if uid < 0:
+            raise HelperError(ERROR_INVALID_ARGS, 'bad uid')
+        return os.path.join(self.root, '%d.key' % uid)
+
+    def _read(self, uid: int) -> bytearray | None:
+        path = self.path(uid)
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+        except FileNotFoundError:
+            return None
+        except OSError as err:
+            raise _failed('cannot read the keyring device secret: %s'
+                          % (err.strerror or err)) from None
+        buf = bytearray(PEPPER_LEN + 1)
+        try:
+            import stat as _stat
+            if not _stat.S_ISREG(os.fstat(fd).st_mode):
+                raise _failed('the keyring device secret is not a file')
+            got = 0
+            view = memoryview(buf)
+            while got < len(buf):
+                n = os.readv(fd, [view[got:]])
+                if n == 0:
+                    break
+                got += n
+            view.release()
+        except OSError as err:
+            raise _failed('cannot read the keyring device secret: %s'
+                          % (err.strerror or err)) from None
+        finally:
+            os.close(fd)
+        if got != PEPPER_LEN:
+            _wipe(buf)
+            # Never replaced: a new pepper would silently orphan the wrap.
+            raise _failed('the keyring device secret is damaged')
+        del buf[PEPPER_LEN:]
+        return buf
+
+    def _create(self, uid: int) -> None:
+        path = self.path(uid)
+        tmp = '%s.%d.tmp' % (path, os.getpid())
+        fresh = bytearray(self._urandom(PEPPER_LEN))
+        if len(fresh) != PEPPER_LEN:
+            raise _failed('no random source')
+        try:
+            os.makedirs(self.root, mode=0o700, exist_ok=True)
+            os.chmod(self.root, 0o700)
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                         | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+                if os.write(fd, fresh) != PEPPER_LEN:
+                    raise OSError(0, 'short write')
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            try:
+                # link, not rename: an existing pepper is never replaced.
+                os.link(tmp, path)
+            except FileExistsError:
+                pass
+            finally:
+                os.unlink(tmp)
+            dfd = os.open(self.root, os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
+        except OSError as err:
+            raise _failed('cannot store the keyring device secret: %s'
+                          % (err.strerror or err)) from None
+        finally:
+            _wipe(fresh)
+
+    def _pepper(self, uid: int) -> bytearray:
+        pepper = self._read(uid)
+        if pepper is None:
+            self._create(uid)
+            pepper = self._read(uid)
+        if pepper is None:
+            raise _failed('cannot store the keyring device secret')
+        return pepper
+
+    def _mac(self, uid: int, message: bytes) -> bytes:
+        import hashlib
+        import hmac
+        pepper = self._pepper(uid)
+        try:
+            return hmac.new(pepper, message, hashlib.sha256).digest()
+        finally:
+            _wipe(pepper)
+
+    def derive(self, uid: int, pin: str) -> bytes:
+        """HMAC-SHA256(pepper, KEYRING_KEY_DOMAIN || pin)."""
+        message = bytearray(KEYRING_KEY_DOMAIN)
+        message += pin.encode('utf-8')
+        try:
+            return self._mac(uid, message)
+        finally:
+            _wipe(message)
+
+    def pepper_id(self, uid: int) -> str:
+        """Names the pepper (not secret): changes when it was lost."""
+        return self._mac(uid, KEYRING_ID_DOMAIN).hex()[:KEYRING_ID_HEX]
+
+
+def _wipe(buf: bytearray) -> None:
+    for i in range(len(buf)):
+        buf[i] = 0
+
 
 # ------------------------------------------------------- authorization (Gio)
 
@@ -2207,7 +2406,8 @@ class HelperService:
     """
 
     def __init__(self, connection=None, core=None, authorize=None,
-                 now=time.monotonic, pin_store=None, get_uid=None) -> None:
+                 now=time.monotonic, pin_store=None, get_uid=None,
+                 pepper_store=None) -> None:
         self.connection = connection
         self.core = core if core is not None else HelperCore()
         self._authorize = authorize or _polkit_authorize
@@ -2215,6 +2415,8 @@ class HelperService:
         # PIN methods need no polkit action: the caller's bus uid selects
         # the record, so every user can only touch their own PIN.
         self.pins = pin_store if pin_store is not None else PinStore()
+        self.peppers = (pepper_store if pepper_store is not None
+                        else PepperStore())
         self._get_uid = get_uid or get_connection_uid
         self._now = now
         self._last_activity = self._now()
@@ -2318,7 +2520,8 @@ class HelperService:
         """PIN methods: resolve the sender's uid, then run against that
         uid's record only. Argument shapes are checked before the bus
         round-trip; PIN text never reaches an error message or log."""
-        expected = {'HasPin': 0, 'VerifyPin': 1, 'SetPin': 2, 'ClearPin': 1}
+        expected = {'HasPin': 0, 'VerifyPin': 1, 'SetPin': 2, 'ClearPin': 1,
+                    'KeyringKey': 1, 'KeyringKeyPair': 2}
         if (conn is None or not isinstance(args, tuple)
                 or len(args) != expected[method]
                 or not all(isinstance(a, str) for a in args)):
@@ -2349,6 +2552,15 @@ class HelperService:
             elif method == 'SetPin':
                 done, retry = self.pins.set_pin(uid, args[0], args[1])
                 sig, out = '(bu)', (bool(done), int(retry))
+            elif method == 'KeyringKey':
+                key, _new, retry, has, pid = self.pins.keyring_keys(
+                    uid, self.peppers, args[0])
+                sig, out = '(ayubs)', (key, int(retry), bool(has), pid)
+            elif method == 'KeyringKeyPair':
+                key, new_key, retry, has, pid = self.pins.keyring_keys(
+                    uid, self.peppers, args[0], args[1])
+                sig, out = '(ayayubs)', (key, new_key, int(retry),
+                                         bool(has), pid)
             else:
                 done, retry = self.pins.clear_pin(uid, args[0])
                 sig, out = '(bu)', (bool(done), int(retry))

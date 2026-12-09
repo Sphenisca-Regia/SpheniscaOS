@@ -1939,7 +1939,7 @@ class TestUnifiedPolicy:
                        'SetInboundPreset', 'SetFirewallEnabled',
                        'GetFirewallState', 'SetWakeAlarm',
                        'ClearWakeAlarm', 'HasPin', 'VerifyPin', 'SetPin',
-                       'ClearPin'):
+                       'ClearPin', 'KeyringKey', 'KeyringKeyPair'):
             assert text.count('`%s' % method) >= 1, method
         for action in _policy_defaults():
             short = action.split('.')[-1]

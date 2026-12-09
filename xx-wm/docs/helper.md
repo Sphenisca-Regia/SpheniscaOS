@@ -5,8 +5,8 @@ network blocking (nftables + cgroupv2), cgroup freezing on devices
 without systemd's `FreezeUnit`, system cache cleanup (package
 caches, journal vacuum), system logs, package index refresh and
 upgrades, single-package removal, curated service control, rfkill
-radio blocks, inbound firewall presets, the lock-screen PIN hash, and
-the RTC wake alarm that lets alarms fire from suspend. The shell itself never
+radio blocks, inbound firewall presets, the lock-screen PIN hash, the
+login keyring's device secret (the pepper), and the RTC wake alarm that lets alarms fire from suspend. The shell itself never
 runs as root — those operations go through a small D-Bus system
 service, `io.piercingxx.XXWM.Helper1`, and the shell talks to it via
 `launcher/src/helper_client.py`.
@@ -32,8 +32,9 @@ Interface `io.piercingxx.XXWM.Helper1` at
 `SetInboundAllowed(as)`, `SetFirewallEnabled(b)`,
 `GetFirewallState() → a{sv}`, `SetWakeAlarm(t)`, `ClearWakeAlarm()`,
 `HasPin() → b`, `VerifyPin(s) → (b, u, b)`, `SetPin(s, s) → (b, u)`,
-`ClearPin(s) → (b, u)`, and the signal `JobFinished(s job_id, i rc,
-s tail)`.
+`ClearPin(s) → (b, u)`, `KeyringKey(s) → (ay, u, b, s)`,
+`KeyringKeyPair(s, s) → (ay, ay, u, b, s)`, and the signal
+`JobFinished(s job_id, i rc, s tail)`.
 The daemon exits after 60 s without a method call, but never while a
 polkit check (an open password dialog) or a package job is still
 running; the bus re-activates it on demand.
@@ -72,8 +73,9 @@ Denial (or an unresolvable sender) returns
 `io.piercingxx.XXWM.Helper1.Error.NotAuthorized`.
 `GetCapabilities` and `GetFirewallState` are intentionally
 unauthenticated — they only report state so the shell can render it.
-The PIN methods take no polkit action either: they resolve the caller's
-uid the same way and act only on that uid's own record (see PIN store
+The PIN methods (and `KeyringKey`, `KeyringKeyPair`) take no polkit
+action either: they resolve the caller's uid the same way and act only
+on that uid's own record and pepper (see PIN store and Keyring pepper
 below).
 
 `CheckAuthorization` is called with flags 0 (non-interactive) for the
@@ -115,7 +117,7 @@ the service refuses those with InvalidArgs without contacting polkit.
 | `SetFirewallEnabled` disable (`enabled` false) | `…firewall-open` | `allow_active=auth_admin_keep` |
 | `SetFirewallEnabled` enable (`enabled` true) | `…firewall-enable` | `allow_active=auth_admin_keep` |
 | `SetWakeAlarm`, `ClearWakeAlarm` | `…wake-alarm` | `allow_active=yes` |
-| `HasPin`, `VerifyPin`, `SetPin`, `ClearPin` | none (caller's own uid) | — |
+| `HasPin`, `VerifyPin`, `SetPin`, `ClearPin`, `KeyringKey`, `KeyringKeyPair` | none (caller's own uid; PIN lockout) | — |
 | `GetCapabilities`, `GetFirewallState` | none (no auth) | — |
 
 ## Sessions and polkit
@@ -203,6 +205,12 @@ inactive, and the same `pkcheck` then exits 1.
   the other). Persisted blocked paths are validated again there, for
   the uid their own slice names; tampered or stale entries are dropped,
   never handed to nft.
+- `KeyringKey`/`KeyringKeyPair` release a key only for the caller's own
+  uid (from the bus, never an argument) and only after the same PIN check
+  and lockout as `VerifyPin`; the pepper itself never leaves the helper,
+  and neither keys nor PINs reach a log or a D-Bus error. A pepper is
+  created once, atomically, and never replaced or rotated ("Keyring
+  pepper" below).
 - `CleanSystem` accepts only its fixed allowlist (`apk-cache`,
   `paccache-keep`, `paccache-uninstalled`, `apt-clean`,
   `journal-vacuum`) as argv lists — never a package removal, never a
@@ -360,6 +368,60 @@ read the hash and brute-force it offline:
   instance reports the marker until the PIN is removed: a hot reload
   that drops it, sets it to `null` or swaps in a local hash changes
   nothing.
+
+## Keyring pepper
+
+`KeyringKey` and `KeyringKeyPair` bind the login keyring's wrap
+(`xx-wm/keyring`) to state only root can read, so a copy of the user's
+files is not enough to try PINs offline:
+
+- One pepper per uid at `/var/lib/xx-wm-helper/keyring-pepper/<uid>.key`:
+  32 bytes from `os.urandom`, dir 0700, file 0600, root-owned. Made on
+  first use (tmp + fsync + `link`, so it is atomic and an existing pepper
+  is never replaced) and never rotated. A pepper of the wrong length is
+  "damaged" and fails the call; it is never replaced either, because a
+  new pepper would orphan the wrap without a word.
+- `KeyringKey(pin) → (key, retry_after, has_pin, pepper_id)`. With a PIN
+  on record, `pin` goes through exactly the check `VerifyPin` does: same
+  record, same counter, same lockout (a miss counts; a live lockout
+  answers before the KDF). A match returns
+  `key = HMAC-SHA256(pepper, "xx-os keyring key v2\0" || pin)`; a refusal
+  returns an empty key and an empty pepper id. An empty `pin` against a
+  record is refused without counting (that is `xx-keyring unlock --auto`
+  asking "is there a no-PIN key?" at daemon start). With no PIN on record
+  the key is the no-PIN key (the HMAC of the empty PIN) whatever `pin`
+  says.
+- `KeyringKeyPair(pin, new_pin) → (key, new_key, retry_after, has_pin,
+  pepper_id)`: one check of `pin`, then the keys for both. `xx-keyring
+  add` asks for it before `SetPin`, so the new PIN's entry exists before
+  the helper accepts the new PIN (see the keyring README, "PIN change").
+  `new_pin` may be empty for the no-PIN key. Without a record `new_key`
+  is empty: no key for a PIN nobody verified.
+- `pepper_id` is the first 32 hex digits of
+  `HMAC-SHA256(pepper, "xx-os keyring pepper id v2\0")`: not secret, it
+  only names the pepper so `xx-keyring` can tell "the device secret is
+  gone" (the wrap names a different id) from "wrong PIN".
+- The pepper never leaves the helper; only HMAC outputs do. Keys travel
+  only in the method reply on the system bus to the caller's own
+  connection, never in a log or error text. Python cannot promise to
+  wipe memory: the pepper is read into a bytearray that is zeroed after
+  each HMAC, but the `hmac` module and the reply keep their own copies
+  until the allocator reuses them (the helper exits after a minute
+  idle).
+- Losing `/var/lib/xx-wm-helper/` (a reflash, a wipe of the state dir)
+  loses the pepper: the keyring sealed under it can never be opened
+  again. `xx-keyring` then exits 9 and Settings → Screen lock shows
+  "Saved passwords: from before the reset can't be opened", with a way
+  to start a fresh keyring (the old files are moved aside, not deleted).
+
+Why this stays in Python: the helper is the one root process that
+already owns the PIN record and its lockout, and the pepper must be
+checked against that same record in the same call; a separate root
+binary would need its own D-Bus service, policy and activation, and a
+second copy of the lockout. The code is an HMAC over a file read
+(`hmac`, `os`), with nothing to parse. The Argon2id and the
+XChaCha20-Poly1305 wrap, where memory handling matters more, are in
+Rust (`xx-keyring`, which zeroizes its copies).
 
 ## Shell client
 

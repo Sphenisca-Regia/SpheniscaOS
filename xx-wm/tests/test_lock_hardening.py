@@ -193,7 +193,7 @@ class FakeInvocation:
         self.error = (name, message)
 
 
-def _service(store, uid=UID, seen=None):
+def _service(store, uid=UID, seen=None, peppers=None):
     def get_uid(conn, sender, callback):
         if seen is not None:
             seen.append(sender)
@@ -204,7 +204,9 @@ def _service(store, uid=UID, seen=None):
 
     return helper.HelperService(connection=object(), core=object(),
                                 authorize=no_polkit, pin_store=store,
-                                get_uid=get_uid)
+                                get_uid=get_uid,
+                                pepper_store=peppers or helper.PepperStore(
+                                    root=store.root + '-pepper'))
 
 
 def _call(service, method, args):
@@ -260,6 +262,241 @@ class TestPinDbus:
         root = ET.fromstring(helper.INTROSPECT_XML)
         names = {m.get('name') for m in root.iter('method')}
         assert set(helper.PIN_METHODS) <= names
+
+
+# ------------------------------------------------- keyring pepper and keys
+
+@pytest.fixture()
+def peppers(tmp_path):
+    return helper.PepperStore(root=str(tmp_path / 'pepper'))
+
+
+def _expected_key(peppers, uid, pin):
+    import hashlib
+    import hmac
+    pepper = Path(peppers.path(uid)).read_bytes()
+    return hmac.new(pepper, helper.KEYRING_KEY_DOMAIN + pin.encode(),
+                    hashlib.sha256).digest()
+
+
+class TestPepperStore:
+    def test_created_once_root_private_and_random(self, peppers):
+        calls = []
+
+        def urandom(n):
+            calls.append(n)
+            return bytes(range(n))
+
+        store = helper.PepperStore(root=peppers.root, urandom=urandom)
+        first = store.derive(UID, '1234')
+        assert calls == [helper.PEPPER_LEN]
+        path = Path(store.path(UID))
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(Path(store.root).stat().st_mode) == 0o700
+        assert path.read_bytes() == bytes(range(32))
+        # Reused, never re-rolled; no temp file left behind.
+        assert store.derive(UID, '1234') == first
+        assert calls == [helper.PEPPER_LEN]
+        assert sorted(os.listdir(store.root)) == ['%d.key' % UID]
+
+    def test_key_is_hmac_of_domain_and_pin(self, peppers):
+        key = peppers.derive(UID, '1234')
+        assert len(key) == 32
+        assert key == _expected_key(peppers, UID, '1234')
+        assert key != peppers.derive(UID, '1235')
+        assert peppers.derive(UID, '') == _expected_key(peppers, UID, '')
+
+    def test_per_uid_peppers(self, peppers):
+        assert peppers.derive(UID, '1234') != peppers.derive(UID + 1, '1234')
+        assert peppers.pepper_id(UID) != peppers.pepper_id(UID + 1)
+
+    def test_pepper_id_names_without_revealing(self, peppers):
+        pid = peppers.pepper_id(UID)
+        assert len(pid) == helper.KEYRING_ID_HEX
+        assert int(pid, 16) >= 0
+        pepper = Path(peppers.path(UID)).read_bytes()
+        assert pepper.hex()[:8] not in pid
+        assert peppers.pepper_id(UID) == pid
+
+    def test_lost_pepper_gives_new_id_and_keys(self, peppers):
+        pid, key = peppers.pepper_id(UID), peppers.derive(UID, '1234')
+        os.unlink(peppers.path(UID))
+        assert peppers.pepper_id(UID) != pid
+        assert peppers.derive(UID, '1234') != key
+
+    def test_damaged_pepper_is_refused_never_replaced(self, peppers):
+        peppers.derive(UID, '1234')
+        path = Path(peppers.path(UID))
+        path.write_bytes(b'short')
+        with pytest.raises(helper.HelperError) as err:
+            peppers.derive(UID, '1234')
+        assert 'damaged' in str(err.value)
+        assert path.read_bytes() == b'short'
+        path.write_bytes(b'x' * 33)
+        with pytest.raises(helper.HelperError):
+            peppers.pepper_id(UID)
+
+    def test_symlinked_pepper_is_refused(self, peppers, tmp_path):
+        os.makedirs(peppers.root, mode=0o700)
+        target = tmp_path / 'elsewhere'
+        target.write_bytes(b'k' * 32)
+        os.symlink(target, peppers.path(UID))
+        with pytest.raises(helper.HelperError):
+            peppers.derive(UID, '1234')
+
+    def test_concurrent_creation_keeps_the_first(self, peppers):
+        # A pepper that appears between the read and the link wins: the
+        # link refuses to replace it.
+        os.makedirs(peppers.root, mode=0o700)
+        winner = b'w' * 32
+        real_link = os.link
+
+        def racing_link(src, dst):
+            Path(dst).write_bytes(winner)
+            return real_link(src, dst)
+
+        import unittest.mock as mock
+        with mock.patch.object(helper.os, 'link', racing_link):
+            peppers.derive(UID, '1')
+        assert Path(peppers.path(UID)).read_bytes() == winner
+        assert os.listdir(peppers.root) == ['%d.key' % UID]
+
+    def test_no_random_source_fails(self, tmp_path):
+        store = helper.PepperStore(root=str(tmp_path / 'p'),
+                                   urandom=lambda n: b'')
+        with pytest.raises(helper.HelperError):
+            store.derive(UID, '1')
+        assert not os.path.exists(store.path(UID))
+
+    def test_wipe(self):
+        buf = bytearray(b'secret')
+        helper._wipe(buf)
+        assert buf == bytearray(6)
+
+
+class TestKeyringKeys:
+    def test_no_pin_gives_the_no_pin_key(self, store, peppers):
+        key, new_key, retry, has, pid = store.keyring_keys(
+            UID, peppers, 'anything')
+        assert key == peppers.derive(UID, '')
+        assert (new_key, retry, has) == (b'', 0, False)
+        assert pid == peppers.pepper_id(UID)
+        # No key for an unverified PIN, even when one is asked for.
+        assert store.keyring_keys(UID, peppers, '', '4321')[1] == b''
+
+    def test_right_pin_releases_its_key(self, store, peppers):
+        store.set_pin(UID, '', '123456')
+        key, new_key, retry, has, pid = store.keyring_keys(
+            UID, peppers, '123456')
+        assert key == peppers.derive(UID, '123456')
+        assert (new_key, retry, has) == (b'', 0, True)
+        assert pid == peppers.pepper_id(UID)
+
+    def test_pair_releases_both(self, store, peppers):
+        store.set_pin(UID, '', '123456')
+        out = store.keyring_keys(UID, peppers, '123456', '654321')
+        assert out[0] == peppers.derive(UID, '123456')
+        assert out[1] == peppers.derive(UID, '654321')
+        # '' asks for the no-PIN key (healing a no-PIN entry).
+        out = store.keyring_keys(UID, peppers, '123456', '')
+        assert out[1] == peppers.derive(UID, '')
+
+    def test_pair_rejects_bad_new_pin_before_counting(self, store, peppers):
+        store.set_pin(UID, '', '123456')
+        with pytest.raises(helper.HelperError):
+            store.keyring_keys(UID, peppers, '000000', 'x' * 1000)
+        assert 'fails' not in store._load(UID)
+
+    def test_wrong_pin_releases_nothing_and_counts(self, store, peppers):
+        store.set_pin(UID, '', '123456')
+        out = store.keyring_keys(UID, peppers, '000000', '111111')
+        assert out[:2] == (b'', b'') and out[3] is True and out[4] == ''
+        assert store._load(UID)['fails'] == 1
+        # Refusals never even create a pepper.
+        assert not os.path.exists(peppers.path(UID))
+
+    def test_empty_pin_with_a_record_is_refused_uncounted(self, store,
+                                                          peppers):
+        store.set_pin(UID, '', '123456')
+        for _ in range(helper.PIN_FAIL_THRESHOLD + 2):
+            out = store.keyring_keys(UID, peppers, '')
+            assert out == (b'', b'', 0, True, '')
+        assert 'fails' not in store._load(UID)
+
+    def test_lockout_shared_with_verify_pin(self, store, peppers, clock):
+        store.set_pin(UID, '', '123456')
+        for _ in range(helper.PIN_FAIL_THRESHOLD - 1):
+            assert store.keyring_keys(UID, peppers, '000000')[2] == 0
+        # The fifth miss comes from VerifyPin: one counter for both.
+        matched, retry, _ = store.verify_pin(UID, '000000')
+        assert not matched and retry == helper.PIN_LOCKOUT_STEP
+        # While locked out even the right PIN releases nothing.
+        out = store.keyring_keys(UID, peppers, '123456')
+        assert out[0] == b'' and 0 < out[2] <= helper.PIN_LOCKOUT_STEP
+        clock.now += helper.PIN_LOCKOUT_STEP + 1
+        out = store.keyring_keys(UID, peppers, '000000')
+        assert out[0] == b'' and out[2] == 2 * helper.PIN_LOCKOUT_STEP
+        assert store.verify_pin(UID, '123456')[1] > 0
+        clock.now += 2 * helper.PIN_LOCKOUT_STEP + 1
+        assert store.keyring_keys(UID, peppers, '123456')[0] == (
+            peppers.derive(UID, '123456'))
+        assert 'fails' not in store._load(UID)
+
+
+class TestKeyringDbus:
+    def test_keyring_key_round_trip(self, store, peppers):
+        service = _service(store, peppers=peppers)
+        inv = _call(service, 'KeyringKey', ('',))
+        key, retry, has, pid = inv.value.unpack()
+        assert bytes(key) == peppers.derive(UID, '')
+        assert (retry, has, pid) == (0, False, peppers.pepper_id(UID))
+        assert inv.value.get_type_string() == '(ayubs)'
+        _call(service, 'SetPin', ('', '123456'))
+        key, retry, has, _pid = _call(service, 'KeyringKey',
+                                      ('123456',)).value.unpack()
+        assert bytes(key) == peppers.derive(UID, '123456') and has
+
+    def test_keyring_key_pair_round_trip(self, store, peppers):
+        service = _service(store, peppers=peppers)
+        _call(service, 'SetPin', ('', '123456'))
+        inv = _call(service, 'KeyringKeyPair', ('123456', '24680'))
+        assert inv.value.get_type_string() == '(ayayubs)'
+        key, new_key, retry, has, pid = inv.value.unpack()
+        assert bytes(key) == peppers.derive(UID, '123456')
+        assert bytes(new_key) == peppers.derive(UID, '24680')
+        inv = _call(service, 'KeyringKeyPair', ('000000', '24680'))
+        key, new_key, retry, has, pid = inv.value.unpack()
+        assert (bytes(key), bytes(new_key), pid) == (b'', b'', '')
+
+    def test_scoped_to_bus_uid(self, store, peppers):
+        mine = _call(_service(store, peppers=peppers), 'KeyringKey', ('',))
+        other = _call(_service(store, uid=UID + 3, peppers=peppers),
+                      'KeyringKey', ('',))
+        assert mine.value.unpack()[0] != other.value.unpack()[0]
+        assert sorted(os.listdir(peppers.root)) == [
+            '%d.key' % UID, '%d.key' % (UID + 3)]
+
+    def test_pepper_never_in_replies_or_errors(self, store, peppers):
+        service = _service(store, peppers=peppers)
+        _call(service, 'SetPin', ('', '123456'))
+        replies = [_call(service, 'KeyringKey', ('123456',)),
+                   _call(service, 'KeyringKeyPair', ('123456', '1')),
+                   _call(service, 'KeyringKey', ('000000',))]
+        pepper = Path(peppers.path(UID)).read_bytes()
+        for inv in replies:
+            for part in inv.value.unpack():
+                blob = part if isinstance(part, bytes) else str(part).encode()
+                assert pepper not in blob and pepper.hex().encode() not in blob
+        Path(peppers.path(UID)).write_bytes(b'bad')
+        inv = _call(service, 'KeyringKey', ('123456',))
+        assert inv.error is not None and '123456' not in inv.error[1]
+
+    def test_bad_args(self, store, peppers):
+        service = _service(store, peppers=peppers)
+        for method, args in (('KeyringKey', ()), ('KeyringKey', (1,)),
+                             ('KeyringKeyPair', ('1',))):
+            inv = _call(service, method, args)
+            assert inv.error[0] == helper.ERROR_INVALID_ARGS
 
 
 # --------------------------------------------- client: migration/fallback
