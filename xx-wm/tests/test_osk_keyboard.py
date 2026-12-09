@@ -251,15 +251,12 @@ _OSK_XML = '''
 @pytest.fixture()
 def private_bus(real_gi):
     import shutil
-    import subprocess
     if shutil.which('dbus-daemon') is None:
         pytest.skip('needs dbus-daemon')
     from gi.repository import Gio
-    proc = subprocess.Popen(
-        ['dbus-daemon', '--session', '--nofork', '--print-address=1'],
-        stdout=subprocess.PIPE, text=True)
+    import private_dbus
+    proc, address = private_dbus.start()
     try:
-        address = proc.stdout.readline().strip()
         flags = (Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
                  | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION)
         conns = [Gio.DBusConnection.new_for_address_sync(
@@ -268,8 +265,7 @@ def private_bus(real_gi):
         for conn in conns:
             conn.close_sync(None)
     finally:
-        proc.terminate()
-        proc.wait(timeout=5)
+        private_dbus.stop(proc)
 
 
 def _spin(until, seconds=3.0):

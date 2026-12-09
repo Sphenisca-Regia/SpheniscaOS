@@ -139,15 +139,12 @@ def marker_bus(tmp_path):
     run.mkdir()
     conf = tmp_path / 'bus.conf'
     conf.write_text(_BUS_CONF.format(run=run, services=services))
-    proc = subprocess.Popen(
-        ['dbus-daemon', f'--config-file={conf}', '--nofork',
-         '--print-address=1'], stdout=subprocess.PIPE, text=True)
+    import private_dbus
+    proc, address = private_dbus.start([f'--config-file={conf}'])
     try:
-        address = proc.stdout.readline().strip()
         yield address, marker
     finally:
-        proc.terminate()
-        proc.wait(timeout=5)
+        private_dbus.stop(proc)
 
 
 def _activated(marker: Path) -> list[str]:

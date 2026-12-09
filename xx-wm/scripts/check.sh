@@ -27,6 +27,13 @@ missing() {
     exit 1
 }
 
+# Every test command runs under timeout(1): a hung test or helper fails the
+# gate instead of holding it. The suite's own per-test deadline
+# (tests/conftest.py) normally fires first.
+PYTEST_TIMEOUT="${XX_CHECK_PYTEST_TIMEOUT:-1800}"
+CARGO_TIMEOUT="${XX_CHECK_CARGO_TIMEOUT:-1800}"
+command -v timeout >/dev/null 2>&1 || missing timeout "Install coreutils"
+
 PY_FILES=$(find launcher/src launcher/helper scripts tools -name '*.py' -not -path '*/reference/*')
 PY_SCRIPTS="tools/xxdb"
 
@@ -80,7 +87,7 @@ echo "=== Running pytest ==="
 if ! skipped pytest; then
     "$PYTHON" -m pytest --version >/dev/null 2>&1 \
         || missing pytest "Install with: .venv/bin/pip install pytest"
-    "$PYTHON" -m pytest tests/ -q || {
+    timeout -k 30 "$PYTEST_TIMEOUT" "$PYTHON" -m pytest tests/ -q || {
         echo "pytest FAILED"
         exit 1
     }
@@ -90,7 +97,7 @@ echo "=== Running cargo test (wm, hypr-ipc) ==="
 if ! skipped cargo; then
     command -v cargo >/dev/null 2>&1 || missing cargo "Install Rust (e.g. pacman -S rust)"
     for crate in wm hypr-ipc; do
-        (cd "$crate" && cargo test --quiet) || {
+        (cd "$crate" && timeout -k 30 "$CARGO_TIMEOUT" cargo test --quiet) || {
             echo "cargo test FAILED in $crate"
             exit 1
         }

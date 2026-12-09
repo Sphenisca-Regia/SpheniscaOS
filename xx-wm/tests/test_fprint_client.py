@@ -26,10 +26,12 @@ def _need_bus():
 def bus(monkeypatch):
     _need_bus()
     from gi.repository import Gio
+
+    import private_dbus
     monkeypatch.delenv('DBUS_SESSION_BUS_ADDRESS', raising=False)
-    test_bus = Gio.TestDBus.new(Gio.TestDBusFlags.NONE)
-    test_bus.up()
-    address = test_bus.get_bus_address()
+    # A plain dbus-daemon, not Gio.TestDBus: its forked watcher child can
+    # deadlock and outlive pytest (see private_dbus).
+    daemon, address = private_dbus.start()
     conns = []
 
     def connect():
@@ -47,7 +49,7 @@ def bus(monkeypatch):
         for c in conns:
             if not c.is_closed():
                 c.close_sync(None)
-        test_bus.down()
+        private_dbus.stop(daemon)
 
 
 def spin(cond, timeout=3.0):

@@ -19,7 +19,8 @@ LUA = shutil.which('lua5.5') or shutil.which('lua')
 def _lua_is_55() -> bool:
     if not LUA:
         return False
-    out = subprocess.run([LUA, '-v'], check=False, capture_output=True, text=True)
+    out = subprocess.run([LUA, '-v'], check=False, capture_output=True,
+                         text=True, timeout=10)
     return 'Lua 5.5' in (out.stdout + out.stderr)
 
 
