@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: MPL-2.0
+[package]
+name = "xx-keyring"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MPL-2.0"
+description = "xx-os keyring helper: opens the oo7 login keyring with a secret that the phone's PIN unwraps, and re-wraps it when the PIN changes"
+publish = false
+
+[lib]
+name = "xx_keyring"
+path = "src/lib.rs"
+
+[[bin]]
+name = "xx-keyring"
+path = "src/main.rs"
+
+[dependencies]
+# Key derivation from the PIN (Argon2id, RFC 9106).
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
+# Wraps the keyring secret under the derived key (XChaCha20-Poly1305: random
+# 24-byte nonces are safe).
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+# Salts, nonces and the keyring secret.
+getrandom = "0.3"
+# getuid for the socket path, flock on the wrap file, no core dumps.
+rustix = { version = "1", default-features = false, features = ["std", "fs", "process"] }
+# Wipes the PIN, keys and secrets from memory when done.
+zeroize = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
