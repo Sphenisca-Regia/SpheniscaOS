@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=XX-WM (Hyprland)
+Comment=XX-WM on the Hyprland compositor, handset profile
+Exec=/usr/local/libexec/xx-wm-hyprland-session
+Type=Application
+DesktopNames=XX-WM;Hyprland

@@ -24,6 +24,11 @@ os.environ['XX_WM_SYSFS_CLASS'] = os.path.join(_TEST_CACHE, 'no-sysfs')
 os.environ['XX_WM_NO_POLKIT_AGENT'] = '1'
 # Nor the host's fprintd or proximity sensor (fprint_client.system_bus).
 os.environ['XX_WM_NO_SENSOR_BUS'] = '1'
+# Nor the host's Hyprland session (backend choice, xx-hypr-ipc).
+# WAYLAND_DISPLAY goes too: a test that wants a display starts its own.
+for _name in ('HYPRLAND_INSTANCE_SIGNATURE', 'WAYLAND_DISPLAY', 'XX_HYPR_IPC',
+              'XX_HYPR_SOCKET_DIR'):
+    os.environ.pop(_name, None)
 os.environ['ADW_DISABLE_PORTAL'] = '1'
 os.environ['GTK_USE_PORTAL'] = '0'
 if 'no-portals' not in os.environ.get('GDK_DEBUG', '').split(','):
@@ -35,7 +40,51 @@ sys.path.insert(0, str(Path(__file__).parent.parent / 'launcher' / 'src'))
 # importable too (installed as xx_ui on the phone; repo path in tests).
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / 'common'))
 
+import faulthandler
+import signal
+
 import pytest
+
+# Every test has a deadline: setup, call and teardown together. When it
+# passes, SIGALRM fails the test with a traceback; if the test is stuck in C
+# code that never returns to Python, faulthandler dumps every thread and
+# exits the run GRACE seconds later, so a stuck test can never keep pytest
+# alive. XX_WM_TEST_TIMEOUT overrides the default; @pytest.mark.timeout(s)
+# sets one test's.
+TEST_TIMEOUT = float(os.environ.get('XX_WM_TEST_TIMEOUT', '180'))
+TIMEOUT_GRACE = 30.0
+
+
+class DeadlinePassed(Exception):
+    """A test ran past its deadline."""
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        'markers', 'timeout(seconds): this test\'s deadline (conftest.py)')
+
+
+def _on_alarm(signum, frame):
+    raise DeadlinePassed('test ran past its deadline (conftest.py)')
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    mark = item.get_closest_marker('timeout')
+    seconds = float(mark.args[0]) if mark and mark.args else TEST_TIMEOUT
+    if seconds <= 0:
+        yield
+        return
+    old = signal.signal(signal.SIGALRM, _on_alarm)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    faulthandler.dump_traceback_later(seconds + TIMEOUT_GRACE, exit=True)
+    try:
+        yield
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)
+
 
 try:
     import gi

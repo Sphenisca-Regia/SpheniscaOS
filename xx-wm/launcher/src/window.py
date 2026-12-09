@@ -886,6 +886,9 @@ class ShellWindow(Adw.ApplicationWindow):
         # its shield; logind lock-session requests show the lock too.
         GLib.idle_add(self._startup_lock_gate)
         self._lock_before_first_frame()
+        # On Hyprland a session the old shell left locked stays locked:
+        # take the lock back whatever the PIN state.
+        self._retake_hypr_lock()
 
     def _warm_toplevel_manager(self) -> bool:
         self._ensure_toplevel_manager()
@@ -1717,6 +1720,48 @@ class ShellWindow(Adw.ApplicationWindow):
         except Exception as exc:
             from shell_log import get_logger
             get_logger('window').error('early lock failed: %s', exc)
+
+    def _retake_hypr_lock(self, start=None) -> None:
+        """Hyprland keeps the session locked when the shell dies while the
+        lock is up (design 4.4). A restarted shell asks Hyprland, through
+        ``xx-hypr-ipc locked`` on a worker thread, and when it reports the
+        session locked shows the lock again whether or not a PIN is set:
+        with a PIN the PIN unlocks it, without one the normal swipe does.
+        The profiles set ``misc:allow_session_lock_restore`` so Hyprland
+        accepts the new lock. Outside Hyprland, or without the helper,
+        nothing happens. ``start`` is a test seam (runs the worker)."""
+        try:
+            import hypr_backend
+            if not hypr_backend.present():
+                return
+        except Exception:
+            log_exc('window._retake_hypr_lock')
+            return
+
+        def _work() -> None:
+            if hypr_backend.locked() is True:
+                GLib.idle_add(self._retake_lock_now)
+
+        if start is None:
+            import threading
+            threading.Thread(target=_work, daemon=True,
+                             name='xx-wm-hypr-lock').start()
+        else:
+            start(_work)
+
+    def _retake_lock_now(self) -> bool:
+        """Main loop: Hyprland reported the session locked at startup."""
+        if not self.is_locked():
+            from shell_log import get_logger
+            get_logger('window').info(
+                'Hyprland reports the session locked: taking the lock back')
+            try:
+                self._show_lock_screen()
+            except Exception as exc:
+                # Hyprland keeps the session locked (lockdead screen); never
+                # fall open.
+                get_logger('window').error('lock retake failed: %s', exc)
+        return False
 
     def _show_lock_screen(self) -> None:
         self._disarm_search_keyboard()

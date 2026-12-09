@@ -44,13 +44,14 @@ re-checked here. Every ALARM version below was re-checked against the lock of sn
 |---|---|---|
 | Mesa ≥ 26.3: Mali-G715 under Panthor | 25.0.7 (26.1.6) | mesa 1:26.3.1-3, vulkan-panfrost 1:26.3.1-3 |
 | Mali CSF firmware `arm/mali/arch11.8/mali_csffw.bin` | no (yes, firmware 20260916) | linux-firmware-other 20261124-1 has it (299008 bytes, *verified*) |
-| river 0.5 (XX-WM's compositor) | not in Debian | river 0.5.0-1 |
-| zig 0.16 (to build our patched river) | not in Debian | zig 0.16.0-1 |
+| river 0.5 (XX-WM's compositor until 2026-12-08; frozen until M1) | not in Debian | river 0.5.0-1 |
+| zig 0.16 (to build our patched river; frozen with it) | not in Debian | zig 0.16.0-1 |
 | wlroots 0.20 | 0.18 | wlroots0.20 0.20.2-1 |
 | GTK4 / libadwaita / gtk4-layer-shell | 4.18.6 / 1.7.6 / 1.0.4 | 1:4.24.2-1 / 1:1.10.0-1 / 1.3.0-1 |
 | python-gobject | 3.50.0 | 3.58.1-1 |
 | Rust | 1.85.1 (1.98.1) | 1:1.100.1-1.1 |
 | systemd | (not compared) | 262.2-1 |
+| Hyprland 0.57 (the compositor from 2026-12-08; added 2026-12-09, not in that lock) | 0.55.2 in trixie-backports | hyprland 0.57.2-3 in ALARM `extra` on 2026-12-09 (section 2.1.1) |
 
 Other facts:
 
@@ -80,7 +81,7 @@ Other facts:
 | c | **Documentation:** this page, plus the design-doc edits. | This page is done. The design-doc edits are proposed in section 9. |
 | d | **A rolling base.** Regular rebuilds, and a small upstream team. | Mitigated by staged snapshots and rollback (section 7). Keep the Debian scripts until Boot 2 passes on ALARM. |
 | e | **No package scriptlets without qemu-user on the build host.** Not in the survey. | The build skips them and covers each one, either on the host or at first boot (section 4). The owner can install qemu-user binfmt to close the gap. |
-| f | **Packages missing from ALARM:** lisgd, ofono, a pinned zig (section 2.2). | lisgd and ofono are open. |
+| f | **Packages missing from ALARM:** lisgd, ofono (section 2.2). The pinned zig only mattered for river, which is frozen. | lisgd and ofono are open. |
 
 ## 2. Package set
 
@@ -89,20 +90,24 @@ name, the Debian package it replaces, and why it is there. There are four sets:
 
 | Set | Rows | Use |
 |---|---|---|
-| `image` | 86 | installed in the phone root |
+| `image` | 84 | installed in the phone root |
 | `later` | 3 | locked now, installed once the hardware is up (modem) |
-| `build` | 23 | to build our river, xxwm and xx-keyboard; not in the image |
+| `build` | 26 | to build our Hyprland rebuild, `hypr-ipc`, xxwm and xx-keyboard; not in the image |
 | `initramfs` | 4 | unpacked into the busybox initramfs |
 
-The snapshot locks every set together with its full aarch64 dependency closure:
+The snapshot locks every set together with its full aarch64 dependency closure.
+For the set of snapshot 2026-12-05 (86 image and 23 build rows, with river):
 
 - 591 packages and 792 MiB;
 - the image alone installs 531 of them.
 
+The set changed on 2026-12-09 (section 2.1.1) is not locked yet.
+
 ### 2.1 Versions in snapshot 2026-12-05
 
-Generated from `packages.tsv` and `scripts/alarm/locks/2026-12-05.lock`. Every row
-resolves in the lock.
+Generated from `packages.tsv` as it was at that snapshot, and
+`scripts/alarm/locks/2026-12-05.lock`. Every row resolves in the lock. This table
+is the record of that snapshot; the rows changed since are in section 2.1.1.
 
 | Set | ALARM | Locked version | Debian (trixie) | Why |
 |---|---|---|---|---|
@@ -223,6 +228,61 @@ resolves in the lock.
 | initramfs | libdrm | 2.4.134-1 | libdrm2 libdrm-common libdrm-tests | modetest |
 | initramfs | evtest | 1.36-1 | evtest | input probe |
 
+### 2.1.1 River to Hyprland (2026-12-09, not locked yet)
+
+The owner moved the compositor from river to Hyprland on 2026-12-08 (design doc
+§0, §4.1). Names and versions below are from ALARM's aarch64 `core`, `extra` and
+`alarm` databases, downloaded on 2026-12-09 07:09Z from the snapshot's mirror
+(*verified*; nothing installed). They are in no lock yet.
+
+| Change | Set | ALARM | Version 2026-12-09 | Debian | Why |
+|---|---|---|---|---|---|
+| added | image | hyprland | 0.57.2-3 (built 2026-12-06) | 0.55.2 in trixie-backports | the compositor. **Stands in for our rebuild** of Omamobile's patched build (below) |
+| added | image | xdg-desktop-portal-hyprland | 1.5.0-3 | 1.4.1 in trixie-backports | screenshot and screencast portal on Hyprland. **Kept (owner, 2026-12-09)** for its window picker: it adds 12 packages and about 94 MiB installed (`qt6-base` 73 MiB, `qt6-translations` 16 MiB; ALARM aarch64 databases, 2026-12-09). The wlr portal is 0.4 MiB but shares only whole outputs, with no window picker. `xx-wm-portals.conf` keeps `wlr` second for phoc |
+| added | build | cmake | 4.5.1-1 | cmake | builds Hyprland |
+| added | build | glaze | 9.1.0-1 | source in trixie-backports | builds Hyprland |
+| added | build | hyprland-protocols | 0.8.0-1 | trixie-backports | builds Hyprland |
+| added | build | hyprwayland-scanner | 0.4.6-1 | trixie-backports | builds Hyprland |
+| added | build | xorgproto | 2026.1-1 | x11proto-dev | builds Hyprland |
+| removed | image | river | 0.5.0-1 | — | frozen until M1 (section 2.2) |
+| removed | image | wlroots0.20 | 0.20.2-1 | — | river's wlroots |
+| removed | image | wlr-randr | 0.5.0-1 | — | river session only; Hyprland sets scale through its monitor rules |
+| removed | image | xdg-desktop-portal-wlr | 0.8.4-1 | — | replaced by the Hyprland portal |
+| removed | build | zig | 0.16.0-1 | — | river only |
+| removed | build | libevdev | 1.14.0-1 | — | was listed for river; still in the image closure through libinput and python-libevdev |
+
+Not added, on purpose: `hyprlock` 0.9.7-5 (the XX-WM lock stays, C2), `swaync`
+0.12.7-1 (the shell keeps notifications, C3), `hyprpm` (no plugins). `hypridle`,
+`hyprpaper`, `hyprsunset`, `waybar` and `fuzzel` are the desk profile's to add (its
+lane); the handset profile needs none of them.
+
+Hyprland's libraries in that database, with the sonames `hyprland` 0.57.2-3 links:
+aquamarine 0.16.0-1 (`libaquamarine.so=15`), hyprutils 0.14.4-1 (`=13`),
+hyprgraphics 0.8.0-1 (`=7`), hyprlang 0.6.8-5 (`=2`), hyprcursor 0.1.14-1 (`=0`),
+hyprwire 0.3.1-3 (`=3`), hyprtoolkit 0.8.0-1 (`=8`, through hyprland-guiutils
+0.2.2-8), and lua 5.5.1-1, already in the 2026-12-05 lock.
+
+**Our rebuild.** Omamobile's build is 0.57.0-3.5 and needs `libhyprgraphics.so=6`;
+ALARM now ships `=7`, so that binary no longer resolves against ALARM. Our package
+rebuilds its three phone patches (DPMS retry, rotation hold, lock surface follows
+a turn) on the version we pin, against the same snapshot's libraries, and is
+published in our repository with a release that sorts above ALARM's. Until it
+exists, the snapshot locks ALARM's `hyprland`: `snapshot.sh` resolves from ALARM's
+repositories only, so the lock can only hold ALARM's build.
+
+**Closure** (computed from the databases with a small resolver, not pacman, so
+*approximate*; the next snapshot gives the exact numbers): against the 2026-12-05
+lock, 37 packages are added (about 92 MiB; `hyprland` itself is 48 MiB and `qt6-base`
+15 MiB) and 11 dropped (113 MiB, mostly zig's LLVM 21). The image grows by about
+24 packages and 67 MiB.
+
+**The lock is not regenerated in this change.** A new lock comes only from
+`snapshot.sh` on valkyrie (the repository's DEV key is there), and is promoted only
+under the section 6 policy: `hyprland` 0.57.2-3 was built on 2026-12-06, so its
+7-day hold ends 2026-12-13 at the earliest, and the test-pixel gate needs a phone.
+`make-rootfs.sh` reads the snapshot's own copy of `packages.tsv`, so images built
+from snapshot 2026-12-05 are unchanged (river) until a new snapshot is taken.
+
 ### 2.2 Name differences and gaps
 
 - **Different names:**
@@ -240,15 +300,21 @@ resolves in the lock.
     plugin, presented as ModemManager. ALARM has `modemmanager`, `libqmi` and `libmbim`;
     these are locked in `later`. Either we package oFono plus its binder plugin, or the
     design changes to use ModemManager directly. That is an owner question.
-  - `zig0.16` (AUR only). ALARM's `zig` is 0.16.0 today, which is what river 0.5.0
-    needs. River 0.5.2 needs zig 0.17, so pin zig through the lock and build river
-    against it. If ALARM moves zig ahead of our river, keep the older snapshot's zig.
+- **Frozen until M1** (2026-12-09): river 0.5.0-1, wlroots0.20 0.20.2-1, zig
+  0.16.0-1, wlr-randr 0.5.0-1 and xdg-desktop-portal-wlr 0.8.4-1. They are out of
+  `packages.tsv`, so the next snapshot no longer locks them; snapshot 2026-12-05 keeps
+  them, and `xx-wm/wm/river` keeps building against that snapshot's zig if Hyprland
+  fails M1 and river comes back. River is removed for good once M1 passes on
+  Hyprland. (The note on zig: River 0.5.2 needs zig 0.17; ALARM's `zig0.16` is AUR
+  only.)
 - **In ALARM, but deliberately not in the image:**
-  - `phoc` 0.59.0-1 and `squeekboard` 1.43.1-6. XX-WM uses river and our xx-keyboard.
+  - `phoc` 0.59.0-1 and `squeekboard` 1.43.1-6. XX-WM uses Hyprland and our xx-keyboard.
+  - `hyprlock` 0.9.7-5 and `swaync` 0.12.7-1 (C2, C3).
 - **Ours, not packaged yet:**
-  - our patched river, `xxwm`, XX-WM and `xx-keyboard`. The image carries ALARM's river
-    0.5.0, with its runtime closure, and the session files. Until our packages exist
-    in the repository, the session needs them installed on the phone.
+  - our Hyprland rebuild, `hypr-ipc`, XX-WM, `xx-keyboard` (and, frozen, our patched
+    river and `xxwm`). The image carries ALARM's `hyprland` and the session files.
+    Until our packages exist in the repository, the session needs them installed on
+    the phone.
 
 ## 3. Snapshot, lock and signing (`scripts/alarm/snapshot.sh`)
 
@@ -402,7 +468,10 @@ The configuration follows the Debian plan in `pixel-9-bringup.md`:
   input and audio, with sudo for wheel. The password is locked unless
   `ROOTFS_PASSWORD_HASH` is given.
 - **Session.** The XX-WM river session files are installed. greetd's
-  `initial_session` starts XX-WM, and `agreety` takes over after logout.
+  `initial_session` starts XX-WM, and `agreety` takes over after logout. (To do with
+  the first Hyprland snapshot: install the Hyprland session and
+  `/usr/share/xx-os/hypr/` instead; `make-rootfs.sh` still installs the river
+  session, which only snapshot 2026-12-05 can run.)
 - **Services.** Enabled: NetworkManager, bluetooth and timesyncd. sshd is installed,
   not enabled.
 - **pacman on the phone.** It points at our signed repository only, through a
@@ -516,8 +585,9 @@ directory. Delay alone is not the safety. The gate is.
 - Each refresh adds a new directory, about 0.8 GiB today. The 2026-12-05 run took
   about 2.5 minutes on valkyrie, from start to `DONE`.
 - **Review.** Copy the new lock into `scripts/alarm/locks/` and read the diff.
-  - Look for: Mesa, the kernel-facing packages (firmware, systemd), and the river and
-    wlroots ABI.
+  - Look for: Mesa, the kernel-facing packages (firmware, systemd), and Hyprland with
+    the sonames of its libraries (aquamarine, hyprutils, hyprgraphics, hyprlang,
+    hyprwire): a soname bump there broke Omamobile's build once.
   - Look for any change to the keyring or the signer column.
   - A new build-key fingerprint always stops the job (section 3.2).
 - `packages.tsv` changes go through review like code. The snapshot keeps its own copy
@@ -538,7 +608,7 @@ follow from that. The rules marked *proposed* are not scripted yet.
   - **candidate:** a new snapshot, the lock diff reviewed;
   - **built:** `make-rootfs.sh` reports nothing as "NOT COVERED";
   - **booted:** Boot 2 of `pixel-9-bringup.md` passes on a test phone (systemd, the
-    river session on the panel, touch);
+    Hyprland session on the panel, touch);
   - **promoted:** the stable channel's pointer (a `current` link served at the
     repository URL) is moved to the snapshot.
 

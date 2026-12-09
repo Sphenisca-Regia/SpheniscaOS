@@ -1,0 +1,23 @@
+[package]
+name = "xx-hypr-ipc"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MPL-2.0"
+description = "XX-WM's link to Hyprland: window list, activation, workspaces, screen power, lock state and the xx-dock mode, over Hyprland's sockets"
+publish = false
+
+[lib]
+name = "hypr_ipc"
+path = "src/lib.rs"
+
+[[bin]]
+name = "xx-hypr-ipc"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1

@@ -885,6 +885,104 @@ class TestLockBeforeFirstFrame:
         assert self._run(monkeypatch, 'helper$', 'layer-shell') == []
 
 
+@pytest.mark.usefixtures('_no_window_leak')
+class TestHyprLockRetake:
+    """A restarted shell on Hyprland takes the lock back when Hyprland
+    reports the session locked, PIN or not (design 4.4)."""
+
+    def _shell(self, window, pin_hash, visible=False):
+        shown = []
+        shell = SimpleNamespace(
+            config=SimpleNamespace(pin_hash=pin_hash),
+            is_locked=lambda: visible,
+            _show_lock_screen=lambda: shown.append(1))
+        shell._retake_lock_now = (
+            lambda: window.ShellWindow._retake_lock_now(shell))
+        return shell, shown
+
+    def _run(self, monkeypatch, *, present, locked, pin_hash=None,
+             visible=False):
+        try:
+            import window
+        except Exception as exc:  # pragma: no cover - env without GTK/Adw
+            pytest.skip('window not importable: %s' % exc)
+        import hypr_backend
+        monkeypatch.setattr(hypr_backend, 'present', lambda: present)
+        monkeypatch.setattr(hypr_backend, 'locked', lambda: locked)
+        # Other tests may leave a GLib stub without idle_add in window.
+        monkeypatch.setattr(window.GLib, 'idle_add',
+                            lambda fn, *a: fn(*a), raising=False)
+        shell, shown = self._shell(window, pin_hash, visible)
+        ran = []
+
+        def start(work):
+            ran.append(1)
+            work()
+
+        window.ShellWindow._retake_hypr_lock(shell, start=start)
+        return shown, ran
+
+    def test_locked_without_a_pin_is_taken_back(self, monkeypatch):
+        shown, _ = self._run(monkeypatch, present=True, locked=True)
+        assert shown == [1]
+
+    def test_locked_with_a_pin_is_taken_back(self, monkeypatch):
+        shown, _ = self._run(monkeypatch, present=True, locked=True,
+                             pin_hash='helper$')
+        assert shown == [1]
+
+    def test_already_showing_the_lock_is_left_alone(self, monkeypatch):
+        shown, _ = self._run(monkeypatch, present=True, locked=True,
+                             pin_hash='helper$', visible=True)
+        assert shown == []
+
+    @pytest.mark.parametrize('locked', [False, None])
+    def test_unlocked_or_unknown_shows_nothing(self, monkeypatch, locked):
+        shown, ran = self._run(monkeypatch, present=True, locked=locked)
+        assert (shown, ran) == ([], [1])
+
+    def test_outside_hyprland_nothing_runs(self, monkeypatch):
+        shown, ran = self._run(monkeypatch, present=False, locked=True)
+        assert (shown, ran) == ([], [])
+
+    def test_the_question_goes_to_a_worker_thread(self, monkeypatch):
+        """Without the test seam the helper runs on a thread, never on the
+        main loop (it can take up to hypr_backend._LOCKED_TIMEOUT)."""
+        try:
+            import window
+        except Exception as exc:  # pragma: no cover
+            pytest.skip('window not importable: %s' % exc)
+        import threading
+
+        import hypr_backend
+        main = threading.current_thread()
+        seen = []
+        done = threading.Event()
+
+        def fake_locked():
+            seen.append(threading.current_thread() is main)
+            done.set()
+            return False
+
+        monkeypatch.setattr(hypr_backend, 'present', lambda: True)
+        monkeypatch.setattr(hypr_backend, 'locked', fake_locked)
+        shell, _ = self._shell(window, None)
+        window.ShellWindow._retake_hypr_lock(shell)
+        assert done.wait(5)
+        assert seen == [False]
+
+    def test_no_pin_lock_unlocks_with_the_swipe(self):
+        """The retaken lock with no PIN is the normal swipe lock: the
+        swipe up unlocks with no keypad."""
+        import types
+        import lock_screen
+        unlocked = []
+        lock = types.SimpleNamespace(
+            _config=types.SimpleNamespace(pin_hash=None),
+            _unlock=lambda: unlocked.append(True))
+        lock_screen.LockScreen._swipe_up(lock)
+        assert unlocked == [True]
+
 def test_lock_message_lines_wrap_inside_the_screen():
     """The wrong-PIN line ("Incorrect PIN — 4 attempts before lockout")
     is wider than a 360 px screen in the lock font. A session-lock surface

@@ -310,6 +310,14 @@ ALLOW = {
         'font import worker (settings_launcher._install_font via _run_bg).',
     ('dialer.py', 'place_emergency_call'):
         'lock-screen emg-call thread: radio-up retry pause.',
+    ('hypr_backend.py', '_stop'):
+        'HyprBackend worker thread (_follow) only: reaps the helper.',
+    ('hypr_backend.py', '_kill_if_running'):
+        'HyprBackend worker thread (_stop) or its shutdown threading.Timer; '
+        'wait capped at _STOP_GRACE.',
+    ('hypr_backend.py', 'locked'):
+        'lock-retake worker thread (window._retake_hypr_lock); capped at '
+        '_LOCKED_TIMEOUT.',
     ('ipc.py', '_read_conn'):
         'non-blocking socket (setblocking(False)): recv never waits.',
     ('settings_updates.py', 'run_xx_apps_check'):

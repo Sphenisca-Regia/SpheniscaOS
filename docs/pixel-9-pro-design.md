@@ -320,11 +320,23 @@ new in this section is Rust.
 
 | Piece | Change |
 |---|---|
-| Compositor backend layer | Add `hyprland` (`hyprctl` and the event socket): list, activate and close windows, lock, output power, mode events from `xx-dock`. `river` is frozen and removed once M1 passes. `phoc` stays for the FLX1s and Librem 5 while that is open (section 11) |
-| Handset rules | A handset Hyprland profile modelled on Omamobile's `hypr/phone.lua`: maximise between the bar and the keyboard, dialogs float centred, picture-in-picture pinned, workspace switches fade |
-| Lock | Standard session-lock on Hyprland (the compositor holds the lock if the shell dies). Must survive a profile reload (M1) |
+| Compositor backend layer | **Code (2026-12-09):** `xx-wm/hypr-ipc/`, a Rust crate whose `xx-hypr-ipc` helper uses Hyprland's two sockets. It lists, activates and closes windows, switches workspaces, sets output power, and reads the lock state and the `xx-dock` mode file. `launcher/src/hypr_backend.py` feeds the window list from it when `HYPRLAND_INSTANCE_SIGNATURE` is set. `river` is frozen and removed once M1 passes. `phoc` stays for the FLX1s and Librem 5 while that is open (section 11) |
+| Handset rules | **Code (2026-12-09):** `xx-wm/hypr/handset/` (Hyprland 0.57 Lua), entry file `xx-wm/hypr/hyprland.lua`, session `xx-wm/hypr/session/`. Modelled on Omamobile's `hypr/phone.lua`: maximise between the bar and the keyboard, dialogs float centred, picture-in-picture pinned, workspace switches fade. Keyboard mode (C1) loads the desk profile's binds |
+| Lock | Standard session-lock on Hyprland. No shell change: `session_lock.choose_backend()` already picks ext-session-lock there. Checked in Hyprland v0.57.2's source: a reload leaves the lock alone. If the shell dies, the session stays locked, and the handset profile (and the desk profile, on its own branch) turns on `allow_session_lock_restore` so a restarted shell can take the lock over. **Code (2026-12-09):** a restarted shell asks `xx-hypr-ipc locked` (Hyprland's `j/locked`, polled because Hyprland has no lock event) on a worker thread, and when the session is locked shows the lock again, with or without a PIN (`window._retake_hypr_lock`). With a PIN the PIN unlocks it; without one the normal swipe does. Tested against a fake Hyprland socket. Hardware check in M1 |
 | Dock controller | Moves out of the shell into `xx-dock` (Rust). The shell only reacts to mode changes, for example by handing calls and notifications to the bar |
 | Settings | Docked behaviour (trackpad / second screen / off), keyboard-mode behaviour (C1), keybind sheet (piercing-dots' `keybinds.html`) |
+
+What the shell takes from river or wlroots today, and what it uses on Hyprland
+(protocols checked against the list Hyprland v0.57.2 registers):
+
+| Today | On Hyprland |
+|---|---|
+| Window list, activate and close through the xxwm socket | `xx-hypr-ipc` (code). Without the helper, the shell's foreign-toplevel client also works |
+| ext-session-lock, wlr output power, layer shell, virtual pointer (trackpad, gesture strip), screencopy, gamma control, idle inhibit and idle notify | All offered, so these clients run unchanged |
+| Screenshot and screencast portal (wlr) | `xdg-desktop-portal-hyprland` first, wlr second (code). **Decided 2026-12-09 (owner): keep the Hyprland portal** for its window picker, at 12 more packages and about 94 MiB installed (`qt6-base` 73 MiB, `qt6-translations` 16 MiB; ALARM aarch64 databases, 2026-12-09). The wlr portal is 0.4 MiB but shares only whole outputs. `wlr` stays second in `xx-wm-portals.conf` for phoc (`docs/alarm-base.md`) |
+| Output scale through `wlr-randr` | Monitor rules in the handset profile, from `phoc.ini` (code) |
+| Dock controller, desk bar, launcher and keybind verbs (xxwm state stream) | Stay gated on xxwm, so they are off on Hyprland. They move to `xx-dock` and the desk profile |
+| Edge gestures | Stay in the shell's own layer surfaces (Hyprland 0.57's gestures are for touchpads) |
 
 ### 4.5 The 2026-11-12 comparison (record)
 
@@ -487,6 +499,10 @@ Each has an exit test. M3 and M5 are gates: failing one changes the product.
 things: a USB display adapter (DisplayLink-class, which needs a proprietary
 userspace, so it is not a default), or carrying the DP driver from Google's 6.1 tree
 forward to mainline ourselves.
+
+**M1 status (2026-12-09):** the handset half is code and is tested against
+fakes: the profile, the session, `xx-hypr-ipc` and the shell adapter (4.4). The
+checklist itself has not run on hardware yet.
 
 M0–M2 need no Pixel and start now. M3 needs the bring-up phone, a serial debug adapter
 and a DisplayPort dock. M3 and M5 can run in parallel once there is a shell.

@@ -663,11 +663,9 @@ def private_bus():
     if shutil.which('dbus-daemon') is None:
         pytest.skip('needs dbus-daemon')
     Gio = pytest.importorskip('gi.repository.Gio')
-    proc = subprocess.Popen(
-        ['dbus-daemon', '--session', '--nofork', '--print-address=1'],
-        stdout=subprocess.PIPE, text=True)
+    import private_dbus
+    proc, address = private_dbus.start()
     try:
-        address = proc.stdout.readline().strip()
         flags = (Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
                  | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION)
         conns = [Gio.DBusConnection.new_for_address_sync(
@@ -676,8 +674,7 @@ def private_bus():
         for conn in conns:
             conn.close_sync(None)
     finally:
-        proc.terminate()
-        proc.wait(timeout=5)
+        private_dbus.stop(proc)
 
 
 def test_job_over_a_real_bus(private_bus, monkeypatch, apk):
