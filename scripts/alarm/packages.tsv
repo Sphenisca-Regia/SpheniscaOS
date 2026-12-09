@@ -34,6 +34,7 @@ image	libdrm	libdrm2 libdrm-tests	modetest
 image	hyprland	hyprland (trixie-backports)	compositor (design 4.1); ALARM's build stands in for OUR REBUILD of Omamobile's patched build (DPMS retry, lock surface follows a turn) until that is in our repository
 image	greetd	greetd	login manager; [initial_session] starts XX-WM
 image	wl-clipboard	wl-clipboard	clipboard tools used by XX-WM
+image	cliphist	cliphist	clipboard history in every mode (owner, 2026-12-09); started by the Hyprland session target
 image	grim	grim	screenshots
 image	wtype	wtype	text injection used by XX-WM
 image	wlsunset	wlsunset	night light
