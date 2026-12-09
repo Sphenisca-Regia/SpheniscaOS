@@ -96,7 +96,15 @@ stop_services() {
         as_root systemctl disable --now xx-wm-helper-boot.service \
             2>/dev/null || true
     elif has_openrc; then
+        # The retired OpenRC session script, from an install before
+        # 2026-12 (a newer meson install no longer owns it). Only ours.
         as_root rc-update del xx-wm default 2>/dev/null || true
+        if [ -f "$ROOT/etc/init.d/xx-wm" ] && grep -q \
+            '^# XX-WM shell session started straight from OpenRC' \
+            "$ROOT/etc/init.d/xx-wm"; then
+            as_root rm -f -- "$ROOT/etc/init.d/xx-wm" || \
+                warn "could not remove $ROOT/etc/init.d/xx-wm"
+        fi
         as_root rc-update del xx-wm-helper-boot boot 2>/dev/null || true
         if command -v tinydm-set-session >/dev/null 2>&1; then
             echo "note: tinydm still starts XX-WM; point it at another session with tinydm-set-session -f -s /usr/share/wayland-sessions/<session>.desktop"

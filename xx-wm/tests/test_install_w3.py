@@ -79,17 +79,18 @@ def test_configure_file_outputs_unique(meson_text):
     assert outputs.count('xx-wm') == 1
 
 
-def test_openrc_build_output_distinct_and_renamed(meson_text):
-    assert "output: 'xx-wm.openrc'" in meson_text
-    assert "rename: 'xx-wm'" in meson_text
-    assert "'init.d'" in meson_text
+def test_openrc_session_script_is_retired(meson_text):
+    # The OpenRC session script (once built as xx-wm.openrc and installed
+    # as init.d/xx-wm) is retired; only the helper's boot script remains.
+    assert 'xx-wm.openrc' not in meson_text
+    assert "input: 'data/openrc/xx-wm'," not in meson_text
 
 
 @pytest.mark.skipif(
     not (shutil.which('meson') and shutil.which('ninja')),
     reason='needs meson and ninja',
 )
-def test_staged_install_wrapper_and_openrc(tmp_path):
+def test_staged_install_wrapper_without_openrc_session(tmp_path):
     build_dir = tmp_path / 'build'
     destdir = tmp_path / 'destdir'
     # launcher/meson.build requires importable xx_ui (the shell themes
@@ -110,8 +111,7 @@ def test_staged_install_wrapper_and_openrc(tmp_path):
     wrapper_text = wrapper.read_text()
     assert wrapper_text.startswith('#!/bin/sh'), wrapper_text.splitlines()[0]
     assert 'main.py' in wrapper_text
-    init_text = init.read_text()
-    assert init_text.startswith('#!/sbin/openrc-run'), init_text.splitlines()[0]
+    assert not init.exists()
     assert (destdir / 'usr' / 'share' / 'xx-wm' / 'phoc' / 'qemu.ini').is_file()
 
 
@@ -165,7 +165,7 @@ def test_openrc_needs_binary_and_no_systemd(install_script):
     assert 'is_systemd' in body
     enable_body = _function_body(install_script, 'enable_service')
     assert 'has_openrc' in enable_body
-    assert 'rc-update add xx-wm default' in enable_body
+    assert 'rc-update add xx-wm default' not in enable_body
 
 
 def test_is_systemd_probes_live_marker(tmp_path):
@@ -197,10 +197,17 @@ def test_enable_service_openrc_branch(tmp_path):
     env = {'PATH': '%s:%s' % (bindir, os.environ['PATH']),
            'SUDO': '',
            'XX_WM_SYSTEMD_RUN_DIR': str(tmp_path / 'no-systemd-here')}
-    proc = _run_funcs(['is_systemd', 'has_openrc', 'enable_service'],
-                      'enable_service', tmp_path, env)
-    assert proc.returncode == 0
-    assert 'rc-update add xx-wm default' in log.read_text()
+    # No greeter on this host, whatever the machine running the test has.
+    proc = _run_funcs(['is_systemd', 'has_openrc', 'retire_openrc_script',
+                       'enable_service'],
+                      'greetd_detected() { return 1; }; enable_service',
+                      tmp_path, env)
+    calls = log.read_text()
+    assert 'rc-update add xx-wm-helper-boot boot' in calls
+    # No greeter: the retired session script is not a fallback any more.
+    assert 'rc-update add xx-wm default' not in calls
+    assert proc.returncode != 0
+    assert 'Install greetd' in proc.stderr
 
 
 def test_enable_service_systemd_branch(tmp_path):

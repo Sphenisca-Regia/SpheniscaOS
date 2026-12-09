@@ -140,17 +140,17 @@ pieces are:
 - **A session starter that goes through PAM**: tinydm (postmarketOS's
   autologin, through `autologin` and its PAM service) or greetd.
   install.sh points tinydm at `xx-wm.desktop` with `tinydm-set-session`,
-  or enables greetd and offers autologin, and drops the
-  `/etc/init.d/xx-wm` service from the default runlevel. That service
-  runs the session from supervise-daemon with no PAM login; install.sh
-  only enables it when neither starter exists, with a warning, and
-  the script warns at every start.
+  or enables greetd and offers autologin. With neither it enables
+  nothing and says so. The old `/etc/init.d/xx-wm` script, which ran the
+  session from supervise-daemon with no PAM login, is retired (2026-12):
+  install.sh takes an old install's copy out of the runlevel and deletes
+  it and `/etc/conf.d/xx-wm`.
 
 Verify on the device, from an ssh login while the shell runs:
 
 ```sh
 apk info -e polkit-elogind elogind          # both installed
-rc-status default | grep -E 'elogind|tinydm|greetd|xx-wm'
+rc-status default | grep -E 'elogind|tinydm|greetd'
 loginctl list-sessions                      # a row for the user on seat0 with a TTY
 sid=$(loginctl list-sessions --no-legend | awk -v u="$USER" '$3 == u && $4 == "seat0" {print $1; exit}')
 loginctl show-session "$sid" -p Active -p State -p Seat -p VTNr -p Type -p Class

@@ -6,7 +6,7 @@ The real launcher/data/xx-wm.in runs under `sh` with a fake shell
 wrapper: the stderr log stays capped while the shell and the apps it
 started keep writing, SIGHUP tears the session down, and a shell that
 crash-loops at startup ends the session with a failure status that
-systemd's Restart=on-failure and OpenRC's respawn can see.
+the session's starter can see.
 """
 import os
 import re
@@ -22,7 +22,6 @@ import pytest
 REPO = Path(__file__).parent.parent
 DATA = REPO / 'launcher' / 'data'
 WRAPPER_IN = DATA / 'xx-wm.in'
-OPENRC = DATA / 'openrc' / 'xx-wm'
 INSTALL_SH = REPO / 'scripts' / 'install.sh'
 
 FAKE_MAIN = r'''
@@ -253,33 +252,6 @@ class TestCrashLoop:
     def test_default_limit_is_finite(self):
         text = WRAPPER_IN.read_text(encoding='utf-8')
         assert '${XX_WM_MAX_FAST_CRASHES:-6}' in text
-
-
-class TestServiceRestartPolicy:
-    def test_openrc_respawn_is_bounded(self):
-        text = OPENRC.read_text(encoding='utf-8')
-        assert 'respawn_max=0' not in text
-        assert re.search(r'^respawn_max=[1-9]', text, re.M)
-        assert re.search(r'^respawn_period=\d+', text, re.M)
-
-    def test_openrc_refuses_a_missing_user(self, tmp_path):
-        text = OPENRC.read_text(encoding='utf-8')
-        body = re.search(r'^start_pre\(\) \{(.*?)^\}', text,
-                         re.M | re.S).group(1)
-        harness = tmp_path / 'pre.sh'
-        harness.write_text(
-            'checkpath() { echo "checkpath $*" >> "%s/calls"; }\n'
-            'eerror() { echo "$*" >&2; }\n'
-            'mkdir() { echo "mkdir $*" >> "%s/calls"; }\n'
-            'chown() { :; }\nchmod() { :; }\n'
-            'XX_WM_USER=no-such-user-xxwm\n'
-            'start_pre() {%s}\nstart_pre\n' % (tmp_path, tmp_path, body))
-        proc = subprocess.run(['sh', str(harness)], capture_output=True,
-                              text=True, timeout=30, check=False)
-        assert proc.returncode != 0
-        assert 'no-such-user-xxwm' in proc.stderr
-        assert not (tmp_path / 'calls').exists(), \
-            'start_pre went on with a fallback uid'
 
 
 def _extract(names):

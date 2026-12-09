@@ -422,24 +422,6 @@ if glib_compile_schemas.found()
   )
 endif
 
-# OpenRC init script (for OpenRC-based images; postmarketOS default images
-# are OpenRC). configure_file so command= uses the meson libexecdir (Arch
-# often ships /usr/lib, not /usr/libexec). The build output must NOT be
-# plain 'xx-wm': the launcher wrapper above already produces build/xx-wm and
-# the later file would win, shipping the init script as /usr/bin/xx-wm.
-# Configure to xx-wm.openrc, then install it renamed to init.d/xx-wm.
-openrc_cfg = configure_file(
-  input: 'data/openrc/xx-wm',
-  output: 'xx-wm.openrc',
-  configuration: session_conf,
-)
-install_data(
-  openrc_cfg,
-  rename: 'xx-wm',
-  install_dir: join_paths(get_option('sysconfdir'), 'init.d'),
-  install_mode: 'rwxr-xr-x',
-)
-
 # logind drop-in: let the shell own the power key instead of instant-poweroff
 install_data(
   'data/logind/10-xx-wm-power.conf',

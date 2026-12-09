@@ -3,7 +3,7 @@
 
 3: the shell's own launcher must not appear in the drawer (NoDisplay +
     filtered id), and the wrapper must not start a second session.
-9: OpenRC must run as the installing user with a runtime dir.
+9: (retired 2026-12 with the OpenRC session script.)
 10: the wrapper must not respawn the shell after phoc died (incl. 137 backoff).
 13: the persisted charge limit / nft blocks must be re-applied at boot.
 L2: empty gesture-generator output must not exec lisgd with an empty binding.
@@ -32,7 +32,6 @@ def _isolate_modules():
 DATA = REPO / 'launcher' / 'data'
 DESKTOP_IN = DATA / 'io.piercingxx.XXWM.desktop.in'
 WRAPPER_IN = DATA / 'xx-wm.in'
-OPENRC = DATA / 'openrc' / 'xx-wm'
 INSTALL_SH = REPO / 'scripts' / 'install.sh'
 DEPLOY_SH = REPO / 'scripts' / 'deploy.sh'
 
@@ -64,17 +63,6 @@ class TestOwnLauncherHidden:
 
     def test_wrapper_bails_when_socket_live(self) -> None:
         assert 'xx-wm.sock' in WRAPPER_IN.read_text()
-
-
-class TestOpenRCUser:
-    def test_installer_records_installing_user(self) -> None:
-        script = INSTALL_SH.read_text()
-        assert '/etc/conf.d/xx-wm' in script
-        assert 'XX_WM_USER' in script
-
-    def test_start_pre_creates_runtime_dir(self) -> None:
-        text = OPENRC.read_text()
-        assert 'XDG_RUNTIME_DIR' in text
 
 
 class TestWrapperRespawn:

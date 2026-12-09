@@ -1094,12 +1094,27 @@ has_openrc() {
         command -v openrc-run >/dev/null 2>&1; }
 }
 
-write_openrc_conf() {
-    # The OpenRC service runs as $XX_WM_USER: record the installing user
-    # so the session starts as them instead of the literal default 'user'.
-    printf 'XX_WM_USER=%s\n' "$(id -un)" | \
-        $SUDO tee /etc/conf.d/xx-wm >/dev/null || \
-        echo "warn: could not write /etc/conf.d/xx-wm" >&2
+# Installs before 2026-12 shipped an OpenRC script, /etc/init.d/xx-wm,
+# that started the session without a PAM login (so polkit refused every
+# helper call), and enabled it on hosts without tinydm or greetd. It is
+# retired: take it out of the runlevel and delete it and its conf.d file,
+# which a new meson install no longer owns. Only our own script is
+# deleted (it names itself on its second line).
+retire_openrc_script() {
+    _ro_dir=${XX_WM_INITD:-/etc/init.d}
+    _ro_conf=${XX_WM_CONFD:-/etc/conf.d}/xx-wm
+    $SUDO rc-update del xx-wm default 2>/dev/null || true
+    if [ -f "$_ro_dir/xx-wm" ] && \
+        grep -q '^# XX-WM shell session started straight from OpenRC' "$_ro_dir/xx-wm"; then
+        if $SUDO rm -f "$_ro_dir/xx-wm"; then
+            echo "removed the retired OpenRC script $_ro_dir/xx-wm (the greeter starts the session)."
+        else
+            echo "warn: could not remove $_ro_dir/xx-wm; remove it by hand" >&2
+        fi
+    fi
+    if [ -f "$_ro_conf" ]; then
+        $SUDO rm -f "$_ro_conf" || echo "warn: could not remove $_ro_conf" >&2
+    fi
 }
 
 # The shell has no systemd user unit any more: every session starts it
@@ -1136,14 +1151,13 @@ enable_service() {
         # actions only to a caller in an active logind session, and only
         # a PAM login creates one (Alpine's base-session runs
         # pam_elogind): start the session through tinydm (autologin) or
-        # greetd. The xx-wm init script starts it without PAM and stays
-        # a last resort.
+        # greetd.
+        retire_openrc_script
         if [ -e "${XX_WM_INITD:-/etc/init.d}/elogind" ]; then
             $SUDO rc-update add elogind default 2>/dev/null || \
                 echo "warn: rc-update add elogind default failed" >&2
         fi
         if command -v tinydm-set-session >/dev/null 2>&1; then
-            $SUDO rc-update del xx-wm default 2>/dev/null || true
             $SUDO tinydm-set-session -f -s /usr/share/wayland-sessions/xx-wm.desktop || {
                 echo "warn: tinydm-set-session failed" >&2
                 _es_status=1
@@ -1153,18 +1167,13 @@ enable_service() {
                 _es_status=1
             }
         elif greetd_detected; then
-            $SUDO rc-update del xx-wm default 2>/dev/null || true
             $SUDO rc-update add greetd default 2>/dev/null || {
                 echo "warn: rc-update add greetd default failed" >&2
                 _es_status=1
             }
         else
-            echo "warn: no tinydm or greetd: the xx-wm service starts the session without a login session, so polkit refuses the privileged Settings actions. Install greetd and run the installer again." >&2
-            write_openrc_conf
-            $SUDO rc-update add xx-wm default 2>/dev/null || {
-                echo "warn: rc-update add xx-wm default failed" >&2
-                _es_status=1
-            }
+            echo "warn: no tinydm or greetd: nothing starts the XX-WM session. Install greetd (or tinydm) and run the installer again." >&2
+            _es_status=1
         fi
         $SUDO rc-update add xx-wm-helper-boot boot 2>/dev/null || {
             echo "warn: rc-update add xx-wm-helper-boot boot failed" >&2
