@@ -159,7 +159,9 @@ os.environ['HOME'] = home
 os.environ['XDG_CONFIG_HOME'] = os.path.join(home, '.config')
 os.environ['XDG_CACHE_HOME'] = os.path.join(home, '.cache')
 os.environ['XDG_DATA_HOME'] = os.path.join(home, '.local', 'share')
-os.environ['XDG_DATA_DIRS'] = data_dir
+# The fake theme first; the system dirs after it, as GTK needs its own
+# data there (without them GTK 4.18 crashes presenting a window).
+os.environ['XDG_DATA_DIRS'] = data_dir + ':/usr/local/share:/usr/share'
 os.environ['XDG_RUNTIME_DIR'] = run_dir
 _common = src_dir
 while _common != os.path.dirname(_common) and not os.path.isdir(
@@ -186,6 +188,7 @@ try:
         time.sleep(0.05)
     sys.path.insert(0, src_dir)
     import gi
+    gi.require_version('Gdk', '4.0')
     gi.require_version('Gtk', '4.0')
     from gi.repository import Gdk, GLib, Gtk
     Gtk.init()
