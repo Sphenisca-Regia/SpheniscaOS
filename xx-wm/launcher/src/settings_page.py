@@ -277,10 +277,15 @@ class SystemSection(_Section):
         self._reboot = ui.row('Restart to finish', '')
         self._log = ui.nav_row('Last update log', '',
                                lambda r: self._show_log(win, r))
+        import settings_device
+        import update_checker
+
+        now_sub, term_sub = update_checker.update_row_subtitles(
+            settings_device.is_sphenisca())
         self._rows = [
-            ui.nav_row('Update now', 'System and Flatpak updates',
+            ui.nav_row('Update now', now_sub,
                        lambda r: win._on_update_now(r)),
-            ui.nav_row('Open in terminal', 'Run the update script',
+            ui.nav_row('Open in terminal', term_sub,
                        lambda r: win._on_update_clicked(r)),
         ]
         built = ui.group(self.title)

@@ -210,6 +210,16 @@ def update_notice(count: int, sphenisca: bool) -> tuple[str, str, str]:
             f'{count} update{plural} available — see notifications.')
 
 
+def update_row_subtitles(sphenisca: bool) -> tuple[str, str]:
+    """Subtitles of Settings' 'Update now' and 'Open in terminal' rows.
+    On SpheniscaOS both run pacman against our own repository in a
+    terminal (no Flatpaks, no update script)."""
+    if sphenisca:
+        return ('Tested system update from SpheniscaOS',
+                'Run pacman in a terminal')
+    return ('System and Flatpak updates', 'Run the update script')
+
+
 def run_terminal_command(cmd: str) -> tuple[bool, str]:
     """Open `cmd` in the first available terminal emulator (fire-and-
     forget, never waited on)."""

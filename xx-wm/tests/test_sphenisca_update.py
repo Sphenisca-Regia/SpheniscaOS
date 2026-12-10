@@ -114,6 +114,61 @@ class TestNotice:
         assert update_checker.update_notice(1, False)[:2] == (
             'Updates available', '1 package can be updated.')
 
+
+# --- the Settings rows ---------------------------------------------------------------
+
+class TestUpdateRows:
+    """Settings > Software update: 'Update now' and 'Open in terminal'
+    say what they run. On SpheniscaOS that is pacman against our own
+    repository, never Flatpaks or the update script."""
+
+    def test_texts(self):
+        import update_checker
+        assert update_checker.update_row_subtitles(True) == (
+            'Tested system update from SpheniscaOS', 'Run pacman in a terminal')
+        assert update_checker.update_row_subtitles(False) == (
+            'System and Flatpak updates', 'Run the update script')
+
+    def test_sphenisca_says_nothing_of_flatpaks_or_the_script(self):
+        import update_checker
+        text = ' '.join(update_checker.update_row_subtitles(True)).lower()
+        assert 'flatpak' not in text and 'script' not in text
+
+    def _built_rows(self, monkeypatch):
+        import settings_page
+        rows: dict = {}
+
+        class _Row:
+            def __init__(self, title, subtitle):
+                self.title, self.subtitle = title, subtitle
+                self.subtitle_label = object()
+
+        def nav_row(title, subtitle='', on_activate=None):
+            rows[title] = subtitle
+            return _Row(title, subtitle)
+
+        ui = types.SimpleNamespace(
+            nav_row=nav_row,
+            row=lambda title, subtitle='', *a, **k: _Row(title, subtitle),
+            action_row=lambda title, label, cb, subtitle='': _Row(title, subtitle),
+            group=lambda caption, *a, **k: [caption, object()])
+        monkeypatch.setattr(settings_page, 'ui', ui)
+        monkeypatch.setattr(settings_page.SystemSection, 'refresh', lambda self, win: None)
+        settings_page.SystemSection().build(types.SimpleNamespace())
+        return rows
+
+    def test_sphenisca_rows(self, monkeypatch, os_is):
+        os_is(True)
+        rows = self._built_rows(monkeypatch)
+        assert rows['Update now'] == 'Tested system update from SpheniscaOS'
+        assert rows['Open in terminal'] == 'Run pacman in a terminal'
+
+    def test_other_systems_unchanged(self, monkeypatch, os_is):
+        os_is(False)
+        rows = self._built_rows(monkeypatch)
+        assert rows['Update now'] == 'System and Flatpak updates'
+        assert rows['Open in terminal'] == 'Run the update script'
+
     def test_sphenisca_posts_system_update_ready(self, os_is):
         import settings_page
         os_is(True)
