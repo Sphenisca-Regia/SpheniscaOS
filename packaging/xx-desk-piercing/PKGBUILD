@@ -66,6 +66,8 @@ _excluded=(
     PiercingXX-Settings-Menu/update-piercingXX.sh
     PiercingXX-Settings-Menu/update-mirrors.sh
     PiercingXX-Settings-Menu/clean-system.sh
+    # Session repair: can install greetd with sudo and enable services.
+    Control-Scripts/start-session.sh
 )
 
 # The desk's programs. The *-notify units run piercing-dots' notify daemons

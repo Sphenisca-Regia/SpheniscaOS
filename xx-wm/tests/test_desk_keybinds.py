@@ -228,7 +228,7 @@ class TestPackage:
             (menu / f).write_text('#!/bin/sh\n')
         control = pd / 'resources/.scripts/Control-Scripts'
         control.mkdir(parents=True)
-        for f in NOTIFY_SCRIPTS + ('update-notify.sh', 'touch-gestures.sh'):
+        for f in NOTIFY_SCRIPTS + ('update-notify.sh', 'touch-gestures.sh', 'start-session.sh'):
             (control / f).write_text('#!/bin/bash\n')
         (src / 'SpheniscaOS').symlink_to(XXWM.parent)
         pkg = tmp_path / 'pkg'

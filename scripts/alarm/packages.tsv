@@ -16,6 +16,8 @@
 image	base	(debootstrap minbase) systemd-sysv	filesystem, glibc, bash, coreutils, systemd, pacman
 image	archlinuxarm-keyring	debian-archive-keyring	ALARM package signing keys for pacman on the phone
 image	sudo	sudo	admin access for the user
+image	pacman-contrib	pacman-contrib	checkupdates for the shell's daily "System update ready" notice (our repository only)
+image	fakeroot	fakeroot	checkupdates syncs its own temporary package database through fakeroot
 image	openssh	openssh-server	ssh over USB NCM during bring-up (not enabled by default)
 image	ca-certificates	ca-certificates	TLS trust store
 image	linux-firmware-other	firmware-misc-nonfree	carries arm/mali/arch11.8/mali_csffw.bin (Panthor)
