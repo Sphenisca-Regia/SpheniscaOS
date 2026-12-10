@@ -70,14 +70,6 @@ def parse_os_release(text: str) -> str:
     return os_release_value(text, 'PRETTY_NAME') or 'Unknown'
 
 
-def os_summary(path: str = '/etc/os-release') -> str:
-    try:
-        with open(path, 'r', encoding='utf-8', errors='replace') as handle:
-            return parse_os_release(handle.read())
-    except OSError:
-        return 'Unknown'
-
-
 # os-release(5): /etc/os-release, else /usr/lib/os-release.
 OS_RELEASE_PATHS = ('/etc/os-release', '/usr/lib/os-release')
 SPHENISCA_ID = 'sphenisca'
@@ -93,6 +85,13 @@ def _os_release_text(paths: tuple[str, ...]) -> str | None:
         except OSError:
             continue
     return None
+
+
+def os_summary(paths: str | tuple[str, ...] = OS_RELEASE_PATHS) -> str:
+    """PRETTY_NAME from the first readable os-release file (the same one
+    os_id and os_logo read), 'Unknown' when none is readable."""
+    text = _os_release_text((paths,) if isinstance(paths, str) else paths)
+    return parse_os_release(text) if text is not None else 'Unknown'
 
 
 def os_id(paths: tuple[str, ...] = OS_RELEASE_PATHS) -> str:

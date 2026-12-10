@@ -135,6 +135,14 @@ class TestShellReadsIt:
         etc, _usr = self._image(tmp_path)
         assert settings_device.os_summary(etc) == 'SpheniscaOS'
 
+    def test_about_name_from_usr_lib_alone(self, tmp_path):
+        """The name under the logo reads the same file as LOGO and ID."""
+        import settings_device
+        _etc, usr = self._image(tmp_path)
+        paths = (str(tmp_path / 'missing'), usr)
+        assert settings_device.os_summary(paths) == 'SpheniscaOS'
+        assert settings_device.os_summary((str(tmp_path / 'missing'),)) == 'Unknown'
+
     def test_the_shell_constant_matches(self):
         import settings_device
         assert parse(OS_RELEASE.read_text())['ID'] == settings_device.SPHENISCA_ID

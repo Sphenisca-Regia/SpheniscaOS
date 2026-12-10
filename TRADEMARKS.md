@@ -20,8 +20,8 @@ This page says how you may use them.
 - **A modified distribution shipped as a product must use another name.** If you change SpheniscaOS or XX-WM and
   ship it to others (an image, a fork, a preinstalled phone), give it a name of your own that does not contain
   "Sphenisca" or "XX-WM". You may say truthfully that it is "based on SpheniscaOS".
-- **No implied endorsement.** Do not use the names or the wordmark in a way that suggests Sphenisca Regia LLC
-  sponsors, certifies or endorses you, your product or your company, unless it has agreed in writing.
+- **No implied endorsement.** Do not use the names, the wordmark or the logo in a way that suggests Sphenisca Regia
+  LLC sponsors, certifies or endorses you, your product or your company, unless it has agreed in writing.
 - **No confusing names.** Do not use "Sphenisca" or a confusingly similar name for your own OS, app, company,
   domain or account.
 - **Do not alter the wordmark or the logo** beyond scaling them.
