@@ -188,6 +188,28 @@ def run_owner_headless(script_path: str, on_line, on_done,
     return thread
 
 
+# SpheniscaOS (ID=sphenisca). Its /etc/pacman.conf (scripts/alarm/
+# make-rootfs.sh) lists only our signed snapshot repository, whose updates
+# are held a week and test-gated before they are promoted, so anything the
+# count finds there is a tested update. It updates with pacman against that
+# file and nothing else: never the owner's update-system.sh (not shipped
+# there; it reaches live mirrors and the AUR), never xx-apps-update.
+SPHENISCA_UPDATE_CMD = 'sudo pacman --config /etc/pacman.conf -Syu'
+
+
+def update_notice(count: int, sphenisca: bool) -> tuple[str, str, str]:
+    """(title, body, status line) for the updates-available notice."""
+    plural = 's' if count != 1 else ''
+    if sphenisca:
+        return ('System update ready',
+                f'A tested system update is ready to install '
+                f'({count} package{plural}).',
+                'System update ready — see notifications.')
+    return ('Updates available',
+            f'{count} package{plural} can be updated.',
+            f'{count} update{plural} available — see notifications.')
+
+
 def run_terminal_command(cmd: str) -> tuple[bool, str]:
     """Open `cmd` in the first available terminal emulator (fire-and-
     forget, never waited on)."""

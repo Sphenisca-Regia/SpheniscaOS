@@ -57,12 +57,17 @@ def read_device_name(dt_model: str = _DT_MODEL_DEFAULT,
     return '%s %s' % (platform.system(), platform.release())
 
 
+def os_release_value(text: str, key: str) -> str | None:
+    """`key`'s value from os-release text, unquoted; None when absent."""
+    for line in (text or '').splitlines():
+        if line.startswith(key + '='):
+            return line.split('=', 1)[1].strip().strip('"').strip("'")
+    return None
+
+
 def parse_os_release(text: str) -> str:
     """PRETTY_NAME from os-release text, 'Unknown' when absent."""
-    for line in (text or '').splitlines():
-        if line.startswith('PRETTY_NAME='):
-            return line.split('=', 1)[1].strip().strip('"').strip("'")
-    return 'Unknown'
+    return os_release_value(text, 'PRETTY_NAME') or 'Unknown'
 
 
 def os_summary(path: str = '/etc/os-release') -> str:
@@ -71,6 +76,30 @@ def os_summary(path: str = '/etc/os-release') -> str:
             return parse_os_release(handle.read())
     except OSError:
         return 'Unknown'
+
+
+# os-release(5): /etc/os-release, else /usr/lib/os-release.
+OS_RELEASE_PATHS = ('/etc/os-release', '/usr/lib/os-release')
+SPHENISCA_ID = 'sphenisca'
+
+
+def os_id(paths: tuple[str, ...] = OS_RELEASE_PATHS) -> str:
+    """The os-release ID (lower case), '' when no file is readable or it
+    has none. The first readable file decides, as os-release(5) says."""
+    for path in paths:
+        try:
+            with open(path, 'r', encoding='utf-8', errors='replace') as handle:
+                text = handle.read()
+        except OSError:
+            continue
+        return (os_release_value(text, 'ID') or '').lower()
+    return ''
+
+
+def is_sphenisca(paths: tuple[str, ...] = OS_RELEASE_PATHS) -> bool:
+    """True on SpheniscaOS (ID=sphenisca), which updates only from its
+    own signed repository."""
+    return os_id(paths) == SPHENISCA_ID
 
 
 def format_cpu(cores: int | None, arch: str) -> str:

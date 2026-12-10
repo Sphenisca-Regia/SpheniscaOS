@@ -177,12 +177,11 @@ All four loop until stopped, so they are `Type=simple` with `Restart=on-failure`
 another copy already runs. The notifications go to the shell (C3) through
 `notify-send`.
 
-`update-notify.sh` is not started. It counts pending packages with
-`checkupdates` or `pacman -Qu` (through `update-count.sh`) and says "Updates
-available". SpheniscaOS updates itself and holds packages back on purpose, so
-the count would announce updates the system is not meant to take yet, and the
-only ways to act on it are pacman or piercing-dots' `update-system.sh`, which
-this package does not ship. The script stays in `scripts/` unused.
+`update-notify.sh` is not started, for two reasons. The shell already posts the
+system update notice, in every mode, so the desk would show the same news
+twice. And the script's only ways to act on it are pacman or piercing-dots'
+`update-system.sh`; the shell's "Update now" runs SpheniscaOS' own update
+instead. The script stays in `scripts/` unused.
 
 ## Packages
 

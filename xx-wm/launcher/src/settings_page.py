@@ -2253,9 +2253,14 @@ class SettingsPage:
 
     def _on_update_clicked(self, _btn=None) -> None:
         """Terminal update path: the configured update script, or the
-        native in-shell flow when the script is missing."""
+        native in-shell flow when the script is missing. SpheniscaOS
+        runs pacman against its own repository instead."""
+        import settings_device
         from update_checker import run_update_script
 
+        if settings_device.is_sphenisca():
+            self._execute_sphenisca_update()
+            return
         win = self._win
         script = win.config.update_script
         from pathlib import Path as _Path
@@ -2349,8 +2354,14 @@ class SettingsPage:
         if repo is None and flatpak is None:
             self._update_status_text(text)
         elif total > 0:
+            import settings_device
+
             self._update_status_text(text)
-            win._on_updates_available(total)
+            # SpheniscaOS's notice is the tested system update: its own
+            # repository's count, never Flatpaks.
+            notice = (repo or 0) if settings_device.is_sphenisca() else total
+            if notice > 0:
+                win._on_updates_available(notice)
         else:
             self._update_status_text(text)
 
@@ -2368,28 +2379,37 @@ class SettingsPage:
             self._update_status_text('System is up to date.')
 
     def _on_updates_available(self, count: int) -> None:
+        import settings_device
+        import update_checker
+
         win = self._win
-        plural = 's' if count != 1 else ''
+        title, body, status = update_checker.update_notice(
+            count, settings_device.is_sphenisca())
         win._ensure_shade().add_notification(
             _UPDATE_NOTIF_ID,
             'System',
-            'Updates available',
-            f'{count} package{plural} can be updated.',
+            title,
+            body,
             actions=[
                 ('Update now', win._on_update_now),
                 ('Snooze 1 week', win._snooze_updates),
             ],
         )
-        self._update_status_text(
-            f'{count} update{plural} available — see notifications.')
+        self._update_status_text(status)
 
     def _on_update_now(self, anchor=None) -> None:
         """'Update now': the owner's update-system.sh when installed (it
         is THE update path); otherwise the native path on apk (in-shell
-        upgrade + Flatpak), the terminal script on pacman."""
+        upgrade + Flatpak), the terminal script on pacman. SpheniscaOS
+        never runs the owner script: pacman in a terminal, through
+        _on_update_clicked."""
+        import settings_device
         import settings_updates
 
         win = self._win
+        if settings_device.is_sphenisca():
+            self._confirm_terminal_update(anchor)
+            return
         try:
             present = settings_updates.owner_script_path(
                 win.config.update_script)
@@ -2631,6 +2651,33 @@ class SettingsPage:
             anchor, 'Open the system update in a terminal?',
             [('Open terminal', lambda: win._on_update_clicked(None)),
              ('Cancel', lambda: None)])
+
+    def _execute_sphenisca_update(self) -> None:
+        """SpheniscaOS: ``sudo pacman -Syu`` against the system
+        pacman.conf (our signed repository only) in an update terminal.
+        sudo asks for the user's password there; pacman asks before it
+        installs anything."""
+        import subprocess
+
+        import system_settings
+        import update_checker
+
+        ok, reason = system_settings.power_for_update()
+        if not ok:
+            self._update_status_text('Update cancelled: %s' % reason)
+            return
+        found = update_checker.update_terminal_argv(
+            update_checker.SPHENISCA_UPDATE_CMD)
+        if found is None:
+            self._update_status_text(
+                'No terminal to run the system update in (foot, kgx).')
+            return
+        try:
+            subprocess.Popen(found[1], close_fds=True)
+        except OSError:
+            self._update_status_text('Could not open a terminal.')
+            return
+        self._update_status_text('System update running in terminal.')
 
     def _execute_native_update(self) -> None:
         import system_settings
