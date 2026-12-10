@@ -18,6 +18,10 @@ from test_hypr_profile import HYPR, LUA, STUB, _calls, _env, _link_active, _writ
 XXWM = HYPR.parent
 DESK = XXWM / 'desk'
 PKGBUILD = XXWM.parent / 'packaging' / 'xx-desk-piercing' / 'PKGBUILD'
+# piercing-dots' notify daemons (resources/.scripts/Control-Scripts/) that
+# start with the desk, one unit each.
+NOTIFY_SCRIPTS = ('battery-notify.sh', 'bluetooth-notify.sh', 'network-notify.sh',
+                  'workspace-notify.sh')
 
 # The shape of piercing-dots' keybinds.lua: locals for the modifiers, the
 # binds the phone changes, one it drops in keyboard mode, gestures.
@@ -189,21 +193,65 @@ class TestDeskMode:
 
 @pytest.mark.skipif(shutil.which('bash') is None, reason='needs bash')
 class TestPackage:
-    def test_prepare_ships_keybinds(self, tmp_path):
+    @staticmethod
+    def _run(tmp_path, steps):
+        """Fake sources under tmp_path/src, then the PKGBUILD's steps."""
         src = tmp_path / 'src'
         pd = src / 'piercing-dots'
         (pd / 'dots/hypr/hyprland').mkdir(parents=True)
         (pd / 'dots/hypr/hyprland/keybinds.lua').write_text(PIERCING_BINDS)
+        (pd / 'LICENSE').write_text('MIT\n')
         menu = pd / 'resources/.scripts/PiercingXX-Settings-Menu'
         menu.mkdir(parents=True)
         for f in ('update-system.sh', 'terminal-software-manager.sh', 'update-piercingXX.sh',
                   'update-mirrors.sh', 'clean-system.sh', 'settings-menu.sh'):
             (menu / f).write_text('#!/bin/sh\n')
+        control = pd / 'resources/.scripts/Control-Scripts'
+        control.mkdir(parents=True)
+        for f in NOTIFY_SCRIPTS + ('update-notify.sh',):
+            (control / f).write_text('#!/bin/bash\n')
         (src / 'SpheniscaOS').symlink_to(XXWM.parent)
-        script = f'set -e; source "{PKGBUILD}"; srcdir="{src}"; prepare'
+        pkg = tmp_path / 'pkg'
+        script = f'set -e; source "{PKGBUILD}"; srcdir="{src}"; pkgdir="{pkg}"; {steps}'
         out = subprocess.run(['bash', '-c', script], check=False, capture_output=True,
                              text=True, timeout=60, env={'PATH': os.environ['PATH']})
         assert out.returncode == 0, out.stderr
+        return src, pkg
+
+    def test_package_ships_every_desk_unit(self, tmp_path):
+        _, pkg = self._run(tmp_path, 'prepare; package')
+        unitdir = pkg / 'usr/lib/systemd/user'
+        units = sorted(p.name for p in (DESK / 'units').glob('*.service'))
+        assert sorted(p.name for p in unitdir.glob('*.service')) == units
+        wants = unitdir / 'xx-desk.target.wants'
+        assert sorted(p.name for p in wants.iterdir()) == units
+        for name in units:
+            assert os.readlink(wants / name) == f'../{name}'
+            text = (unitdir / name).read_text()
+            assert 'PartOf=xx-desk.target' in text, name
+            assert 'WantedBy=xx-desk.target' in text, name
+            assert 'StartLimitBurst=' in text and 'Restart=on-failure' in text, name
+            # A script the unit runs from the package is in the package.
+            for arg in re.findall(r'^ExecStart=(.*)$', text, re.M)[0].split():
+                if arg.startswith('/usr/share/xx-os/'):
+                    assert (pkg / arg.lstrip('/')).is_file(), (name, arg)
+
+    def test_notify_scripts_start_with_the_desk(self, tmp_path):
+        # Owner, 2026-12-09: piercing-dots' notify daemons run as desk units,
+        # except update-notify.sh (see the desk README).
+        started = {}
+        for unit in (DESK / 'units').glob('*.service'):
+            m = re.search(r'^ExecStart=/usr/bin/bash /usr/share/xx-os/hypr/desk/scripts/'
+                          r'Control-Scripts/(\S+)$', unit.read_text(), re.M)
+            if m:
+                started[m.group(1)] = unit.name
+        assert sorted(started) == sorted(NOTIFY_SCRIPTS)
+        assert all(u == f'xx-desk-{s[:-3]}.service' for s, u in started.items())
+        for unit in (DESK / 'units').glob('*.service'):
+            assert 'update-notify' not in unit.read_text()
+
+    def test_prepare_ships_keybinds(self, tmp_path):
+        src, _ = self._run(tmp_path, 'prepare')
         desk = src / 'desk'
         assert (desk / 'keybinds.lua').read_bytes() == (DESK / 'keybinds.lua').read_bytes()
         # The path rewrite reached the copied piercing-dots binds.

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Desk Bluetooth notifications (piercing-dots bluetooth-notify.sh)
+Documentation=file:///usr/share/xx-os/hypr/desk/README.md
+PartOf=xx-desk.target
+After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+# Runs until stopped (bluez D-Bus signals); exits 1 without bluetoothctl.
+Type=simple
+ExecStart=/usr/bin/bash /usr/share/xx-os/hypr/desk/scripts/Control-Scripts/bluetooth-notify.sh
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=xx-desk.target

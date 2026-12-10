@@ -75,7 +75,8 @@ phone session does about each service that file starts:
 | Clipboard history | **Runs in every mode: handset, keyboard and desk** (owner, 2026-12-09). The distro's `cliphist.service` (ALARM `cliphist` 1:0.7.0-2: `wl-paste --watch cliphist store`, `PartOf=graphical-session.target`, `Restart=on-failure`), started once by the session target by name. It is not part of `xx-desk.target`, so a mode switch neither stops nor restarts it, and what was copied in handset mode is in the history at the desk. The desk binds' Super+Shift+Y menu reads it. cliphist comes with `xx-desk-piercing`; without it the target skips the unit. |
 | User folders | The distro's `xdg-user-dirs.service` (a oneshot), started by the target by name |
 | Waybar, wallpaper, nm-applet | `xx-desk.target` units, desk mode only (`../desk/units/`) |
-| hyprsunset, the notify scripts, `hyprctl setcursor` | Not started. The cursor comes from piercing-dots' `env.lua` in the desk profile |
+| piercing-dots' battery, network, Bluetooth and workspace notify scripts | `xx-desk.target` units, desk mode only (owner, 2026-12-09); `update-notify.sh` is not started (`../desk/README.md`, Notify scripts) |
+| hyprsunset, `hyprctl setcursor` | Not started. The cursor comes from piercing-dots' `env.lua` in the desk profile |
 
 The services are started **by name**, with `Wants=` in the target, not
 through `[Install]` sections. So each one is the same unit whether or not the

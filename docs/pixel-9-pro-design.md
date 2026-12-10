@@ -295,7 +295,7 @@ differ on the phone:
 | `keybinds.lua` | All binds, gestures, workspaces | Commands for apps with no aarch64 build (list below). The shutdown binds go through logind. As built: `xx-wm/desk/keybinds.lua` records piercing-dots' binds, swaps in the phone's, and binds each key once. The desk profile and keyboard mode (C1) both load it. |
 | `general.lua` | Input, gaps, borders, dwindle, misc, curves, animations | **Monitor and device lines.** The `DSI-1 transform = 3` and goodix touchscreen rules would rotate the Pixel's DSI panel, and the LG monitor lines name the owner's desk. Replaced by a generic rule for external monitors and the phone panel's rule from the device package. **Blur (3 passes, xray) and inactive opacity are off until Panthor works (M6)**, because llvmpipe can't afford them. |
 | `rules.lua` | Window rules | Workspaces 1-5 are pinned to the LG monitors. Replaced: `xx-dock` puts workspaces on whatever monitor is connected. |
-| `execs.lua` | Session-wide services: keyring, polkit, clipboard, hypridle, environment export | Dropped on the phone: SynoDrive, the SteelSeries sink, docker-desktop, easyeffects and `hyprpm reload` (no plugins). Waybar and the launcher move to `xx-desk.target`. As built: not loaded at all; waybar, hyprpaper and nm-applet are `xx-desk.target` units, and fuzzel needs none |
+| `execs.lua` | Session-wide services: keyring, polkit, clipboard, hypridle, environment export | Dropped on the phone: SynoDrive, the SteelSeries sink, docker-desktop, easyeffects and `hyprpm reload` (no plugins). Waybar and the launcher move to `xx-desk.target`. As built: not loaded at all; waybar, hyprpaper, nm-applet and the battery, network, Bluetooth and workspace notify scripts are `xx-desk.target` units (update-notify.sh is not started), and fuzzel needs none |
 | `env.lua`, cursor | Everything | — |
 | waybar `config`, `modules.json`, `style.css` | The look and layout idea | **Not shipped (owner, 2026-12-09).** The desk has its own bar in `xx-wm/desk/waybar/`: the same monochrome look and layout, only modules for what the phone has, no wlogout, swaync, hyprlock, mpd or Skippy desk module; power goes to logind through a fuzzel picker; Font Awesome 7 glyphs checked against ALARM's package. A slot waits for the modem and call-state helper `xx-bar-status` (Rust, JSON lines, not built yet) |
 | `hyprlock.conf` | The look (black, light-weight text, centred field) | Becomes the XX-WM lock's desk skin, in Fira Sans (`ttf-fira-sans`, ALARM aarch64 1:4.301) instead of hyprlock's Rubik (owner, 2026-12-09); hyprlock itself is not used (C2). Spec only: the skin has no code yet |
@@ -346,7 +346,9 @@ into the handset profile. There it leaves out Super+R (no desk bar) and the
 three-finger swipe (the handset profile already has it).
 
 `execs.lua` is not loaded by the desk profile at all. Session-wide services belong to
-the session, and waybar, hyprpaper and nm-applet are `xx-desk.target` user units.
+the session, and waybar, hyprpaper, nm-applet and piercing-dots' battery, network,
+Bluetooth and workspace notify scripts are `xx-desk.target` user units (owner,
+2026-12-09; `update-notify.sh` is not started, see `xx-wm/desk/README.md`).
 fuzzel starts per keypress, so it has no unit.
 
 **Apps on aarch64** (checked 2026-12-09 against the ALARM aarch64 repos and upstream

@@ -31,7 +31,9 @@ Installed tree:
   wallpaper.png     SpheniscaOS' own plain wallpaper (solid #121212, 1920x1080)
 /usr/lib/systemd/user/
   xx-desk-waybar.service, xx-desk-wallpaper.service, xx-desk-nm-applet.service
-  xx-desk.target.wants/   links to the three units
+  xx-desk-battery-notify.service, xx-desk-network-notify.service,
+  xx-desk-bluetooth-notify.service, xx-desk-workspace-notify.service
+  xx-desk.target.wants/   links to the seven units
 ```
 
 The package rewrites `~/.scripts/` and `~/.config/waybar/` in the copied files to the
@@ -58,7 +60,8 @@ have put there.
 ## What the profile guarantees
 
 - It starts no programs when it loads and registers no `hyprland.start` handler.
-  piercing-dots' `execs.lua` is not loaded.
+  piercing-dots' `execs.lua` is not loaded; the programs it would start that the
+  desk keeps are units under `xx-desk.target` (see [Notify scripts](#notify-scripts)).
 - It restores `package.path` after loading the piercing-dots files.
 - It writes no files, and never runs piercing-dots' `install.sh`.
 - Each key is bound once: `keybinds.lua` records piercing-dots' binds, replaces the
@@ -154,6 +157,32 @@ out. The helper must:
 - use the class `call` while a call is active (the style gives it the grey pill), and
   `no-signal`, `searching` or `registered` for the modem;
 - exit only on error (waybar restarts it after 30 s).
+
+## Notify scripts
+
+piercing-dots' `execs.lua` starts its notify daemons with the desktop. On the
+phone they are desk units instead (owner, 2026-12-09), so they run in desk mode
+only and stop when xx-dock stops `xx-desk.target`. Each runs the packaged copy,
+`scripts/Control-Scripts/<name>.sh`, with bash:
+
+| Unit | Script | Notifies | Needs |
+|---|---|---|---|
+| `xx-desk-battery-notify` | `battery-notify.sh` | 40, 30, 20 and 10% while discharging; plug and unplug | upower or udevadm (else it polls sysfs); a battery at `/sys/class/power_supply/` `BAT0`, `BAT1`, `BATT` or `battery`, else it exits 0 and stays stopped |
+| `xx-desk-network-notify` | `network-notify.sh` | connection state, Wi-Fi network, wired link | `nmcli` (NetworkManager); exits 1 without it |
+| `xx-desk-bluetooth-notify` | `bluetooth-notify.sh` | adapter on or off, devices connected | `bluetoothctl` (bluez-utils), `dbus-monitor` (else it polls every 5 s); exits 1 without bluetoothctl |
+| `xx-desk-workspace-notify` | `workspace-notify.sh` | the workspace you switch to, with the occupied ones | `hyprctl`, `jq`, `HYPRLAND_INSTANCE_SIGNATURE` in the user manager; reads Hyprland's event socket with socat, nc or python3; exits 0 when the socket closes |
+
+All four loop until stopped, so they are `Type=simple` with `Restart=on-failure`
+(at most 5 starts a minute). Each takes a lock in `$XDG_RUNTIME_DIR` and exits 0 if
+another copy already runs. The notifications go to the shell (C3) through
+`notify-send`.
+
+`update-notify.sh` is not started. It counts pending packages with
+`checkupdates` or `pacman -Qu` (through `update-count.sh`) and says "Updates
+available". SpheniscaOS updates itself and holds packages back on purpose, so
+the count would announce updates the system is not meant to take yet, and the
+only ways to act on it are pacman or piercing-dots' `update-system.sh`, which
+this package does not ship. The script stays in `scripts/` unused.
 
 ## Packages
 

@@ -67,7 +67,11 @@ _excluded=(
     PiercingXX-Settings-Menu/clean-system.sh
 )
 
-_units=(xx-desk-waybar.service xx-desk-wallpaper.service xx-desk-nm-applet.service)
+# The desk's programs. The *-notify units run piercing-dots' notify daemons
+# from scripts/Control-Scripts/; update-notify.sh is left out (desk README).
+_units=(xx-desk-waybar.service xx-desk-wallpaper.service xx-desk-nm-applet.service
+        xx-desk-battery-notify.service xx-desk-network-notify.service
+        xx-desk-bluetooth-notify.service xx-desk-workspace-notify.service)
 
 # Version: overlay commits, then piercing-dots commits (both only grow).
 pkgver() {

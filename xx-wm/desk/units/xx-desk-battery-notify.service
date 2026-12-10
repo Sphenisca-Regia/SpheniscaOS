@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Desk battery notifications (piercing-dots battery-notify.sh)
+Documentation=file:///usr/share/xx-os/hypr/desk/README.md
+PartOf=xx-desk.target
+After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+# Runs until stopped; exits 0 at once when there is no battery.
+Type=simple
+ExecStart=/usr/bin/bash /usr/share/xx-os/hypr/desk/scripts/Control-Scripts/battery-notify.sh
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=xx-desk.target

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Desk workspace notifications (piercing-dots workspace-notify.sh)
+Documentation=file:///usr/share/xx-os/hypr/desk/README.md
+PartOf=xx-desk.target
+After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+# Runs until stopped (Hyprland socket2); exits 0 when Hyprland's event socket closes.
+Type=simple
+ExecStart=/usr/bin/bash /usr/share/xx-os/hypr/desk/scripts/Control-Scripts/workspace-notify.sh
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=xx-desk.target
