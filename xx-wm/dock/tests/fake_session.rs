@@ -285,7 +285,9 @@ struct Session {
 
 impl Session {
     fn new(tag: &str, debounce_ms: u64) -> Session {
-        let root = std::env::temp_dir().join(format!("xx-dock-it-{tag}-{}", std::process::id()));
+        // Short names: the fake Hyprland's socket must fit a Unix socket
+        // path (see check_socket_path_fits).
+        let root = std::env::temp_dir().join(format!("xd-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let s = Session {
             runtime: root.join("run"),
@@ -301,6 +303,7 @@ impl Session {
             daemon: None,
             debounce: Duration::from_millis(debounce_ms),
         };
+        s.check_socket_path_fits();
         for d in [
             &s.runtime,
             &s.config_home,
@@ -360,6 +363,27 @@ impl Session {
         let mut s = s;
         s.socket = Some(Socket2::serve(&s.runtime, &sig));
         s
+    }
+
+    /// Stop with a plain reason when `TMPDIR` is too deep for the fake
+    /// Hyprland's socket, the longest path here: a Unix socket path holds
+    /// at most 107 bytes (`sun_path` is 108 with the NUL), and the bind
+    /// error alone does not say which directory to shorten.
+    fn check_socket_path_fits(&self) {
+        const SUN_PATH_MAX: usize = 107;
+        let longest = self
+            .runtime
+            .join("hypr")
+            .join(self.signature())
+            .join(".socket2.sock");
+        let len = longest.as_os_str().len();
+        assert!(
+            len <= SUN_PATH_MAX,
+            "the fake Hyprland socket {} would be {len} bytes, over the \
+             {SUN_PATH_MAX}-byte limit for a Unix socket path; run the tests \
+             with TMPDIR set to a shorter directory (see the README's Checks)",
+            longest.display()
+        );
     }
 
     fn signature(&self) -> String {

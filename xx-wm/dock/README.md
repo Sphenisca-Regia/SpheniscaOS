@@ -201,6 +201,21 @@ cargo clippy --all-targets -- -D warnings
 env -u HYPRLAND_INSTANCE_SIGNATURE -u WAYLAND_DISPLAY cargo test
 ```
 
+The end-to-end tests (`tests/fake_session.rs`) bind the fake Hyprland's
+socket at `$TMPDIR/xd-<test>-<pid>/run/hypr/<signature>/.socket2.sock`, up
+to 69 bytes more than `$TMPDIR`. A Unix socket path holds at most 107 bytes,
+so `TMPDIR` must be an absolute path of 38 bytes or less. The default `/tmp`
+fits. Where it is longer (a deep build directory, say), point `TMPDIR` at a
+short directory of your own:
+
+```
+mkdir -p /srv/short/t
+env -u HYPRLAND_INSTANCE_SIGNATURE -u WAYLAND_DISPLAY TMPDIR=/srv/short/t cargo test
+```
+
+A `TMPDIR` that is too long makes each end-to-end test stop with a message
+naming the socket path and its length, before anything is started.
+
 The tests never reach a real session. The daemon under test runs with a
 cleared environment, `PATH` holds only the fakes, and every path is in a
 temporary directory.
