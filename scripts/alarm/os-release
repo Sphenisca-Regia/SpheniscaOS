@@ -3,13 +3,17 @@
 # (with /etc/os-release a relative link to it) and as
 # /usr/share/sphenisca/os-release, the copy 90-sphenisca-os-release.hook
 # restores from. No VERSION_ID: SpheniscaOS is rolling (the image's snapshot
-# is in /usr/share/sphenisca/image-info). No LOGO: there is no SpheniscaOS
-# logo icon yet. ANSI_COLOR: the accent of XX-WM's default theme (AMOLED,
-# #d8d8d8, common/xx_ui/theme.py).
+# is in /usr/share/sphenisca/image-info).
+# LOGO: an icon name (freedesktop icon theme spec); make-rootfs.sh installs
+# branding/sphenisca-logo/hicolor/ as /usr/share/icons/hicolor/<N>x<N>/apps/
+# sphenisca-logo.png.
+# ANSI_COLOR: the Sphenisca gold #B49256, sampled from the crown of the logo
+# and used on spheniscaregia.com.
 NAME="SpheniscaOS"
 PRETTY_NAME="SpheniscaOS"
 ID=sphenisca
 ID_LIKE="archarm arch"
 BUILD_ID=rolling
-ANSI_COLOR="38;2;216;216;216"
+ANSI_COLOR="38;2;180;146;86"
+LOGO=sphenisca-logo
 HOME_URL="https://spheniscaregia.com"

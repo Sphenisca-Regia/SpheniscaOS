@@ -533,14 +533,18 @@ The configuration follows the Debian plan in `pixel-9-bringup.md`:
   not enabled.
 - **pacman on the phone.** It points at our signed repository only, through a
   placeholder URL; ALARM's mirrors are not configured.
-- **os-release** (2026-12-09). See 4.1.1.
+- **os-release and the logo** (2026-12-09). See 4.1.1.
 
 #### 4.1.1 os-release: SpheniscaOS, kept across upgrades
 
 The image's `/usr/lib/os-release` is `scripts/alarm/os-release` (`ID=sphenisca`,
-`ID_LIKE="archarm arch"`, `BUILD_ID=rolling`; no `VERSION_ID`, no `LOGO`).
-`/etc/os-release` is a relative link to it, as os-release(5) asks. The shell's
-`settings_device.is_sphenisca()` reads it.
+`ID_LIKE="archarm arch"`, `BUILD_ID=rolling`, `LOGO=sphenisca-logo`; no
+`VERSION_ID`). `/etc/os-release` is a relative link to it, as os-release(5) asks. The
+shell's `settings_device.is_sphenisca()` reads it.
+
+`ANSI_COLOR="38;2;180;146;86"` is the Sphenisca gold `#B49256`, sampled from the crown
+of the logo and used on spheniscaregia.com (owner, 2026-12-09). It is not the theme
+accent.
 
 **Who owns what** (*verified* 2026-12-09 against the ALARM `.files` databases of
 2026-12-09 and the locked packages):
@@ -572,6 +576,28 @@ The image's `/usr/lib/os-release` is `scripts/alarm/os-release` (`ID=sphenisca`,
 3. `make-rootfs.sh` stops if the image's `os-release` is not `ID=sphenisca` or its
    `pacman.conf` lacks the `NoExtract` line.
 
+**The logo.** `LOGO=sphenisca-logo` is an icon name (os-release(5), freedesktop icon
+theme spec). The icons are the owner's crowned penguin, in
+`branding/sphenisca-logo/` (source `mark.png` and the commands that made the icons in
+its README: padded to a square on black, scaled with Lanczos; nothing drawn or added).
+`make-rootfs.sh` installs `hicolor/<N>x<N>/apps/sphenisca-logo.png` for N = 16, 24,
+32, 48, 64, 128, 256 and 512 into `/usr/share/icons/hicolor/`, unowned like
+`os-release`, and stops if any is missing.
+
+- **No package owns those paths** (*verified* 2026-12-09): none of the 591 packages in
+  snapshot 2026-12-05's signed `sphenisca-alarm.files` database lists a
+  `sphenisca-logo` path. hicolor's `apps` directories are owned by
+  `hicolor-icon-theme` 0.18-1 (whose `index.theme` has all eight sizes), and also by
+  `foot`, `modemmanager` and `v4l-utils` for their own icons.
+- **The icon cache.** The image's `gtk-update-icon-cache` 1:4.24.2-1 is aarch64 and
+  the tool root has none, so the build writes no cache (the image has no
+  `icon-theme.cache` at all). `sphenisca-firstboot` runs `gtk-update-icon-cache -q -t
+  -f` over every theme with an `index.theme`, which builds hicolor's cache with our
+  icons in it. Later, gtk's own `gtk-update-icon-cache.hook` (PostTransaction,
+  `Target = usr/share/icons/*/`) rebuilds a theme's cache whenever a package that owns
+  the theme directory is installed, upgraded or removed. It scans the directory, so
+  our unowned icons stay in the cache.
+
 **Not chosen:**
 
 - **A `sphenisca-release` package owning `usr/lib/os-release`.** It conflicts with
@@ -599,14 +625,20 @@ The image's `/usr/lib/os-release` is `scripts/alarm/os-release` (`ID=sphenisca`,
 
 - `pacman -Qo /usr/lib/os-release` still names `filesystem`, and `pacman -Qkk
   filesystem` reports the file as modified.
-- A new `os-release` reaches phones only with a new image, or when we move to our
-  own package.
+- A new `os-release` or logo reaches phones only with a new image, or when we move
+  to our own package.
 
-**Own packages later.** When a package of ours goes into the snapshot,
-`snapshot.sh` must add it to the repository and lock it alongside ALARM's.
-`os-release` can then move into our own `filesystem` build (`provides`/`conflicts`
-`filesystem`, `replaces` only if it is renamed), and the two `pacman.conf` lines and
-the hook are dropped in the same image.
+**Own packages later** (owner, 2026-12-09: yes, later). `os-release` moves into our
+own `filesystem` build when our own packages can go into the held repository: then
+`snapshot.sh` adds them to the repository and locks them alongside ALARM's. That build
+`provides`/`conflicts` `filesystem` (`replaces` only if it is renamed). In the same
+image:
+
+- the two `pacman.conf` lines and the hook are dropped;
+- the logo icons move into a package of ours (the `filesystem` build or a separate
+  branding package), so pacman owns them and a new logo reaches phones as an update.
+
+No work on it until then.
 
 **How far it ran** (*verified*, 2026-12-05):
 

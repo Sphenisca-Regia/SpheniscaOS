@@ -359,6 +359,19 @@ grep -qx 'ID=sphenisca' "$ROOT/etc/os-release" || die "the image's os-release is
 grep -qx 'NoExtract = usr/lib/os-release etc/os-release' "$ROOT/etc/pacman.conf" ||
     die "the image's pacman.conf does not keep os-release"
 
+# The logo os-release names (LOGO=sphenisca-logo), in hicolor. No package
+# owns these paths (none of the snapshot's packages lists them); they move
+# into our own package with os-release (docs/alarm-base.md 4.1.1). The
+# hicolor icon cache is made at first boot by sphenisca-firstboot, as for
+# every other icon of the image; later, gtk-update-icon-cache's own hook
+# rebuilds it whenever a package touches the hicolor directory.
+logo=/xxos/branding/sphenisca-logo/hicolor
+for n in 16 24 32 48 64 128 256 512; do
+    [ -s "$logo/${n}x$n/apps/sphenisca-logo.png" ] || die "no ${n}x$n sphenisca-logo icon in $logo"
+    install -Dm644 "$logo/${n}x$n/apps/sphenisca-logo.png" \
+        "$ROOT/usr/share/icons/hicolor/${n}x$n/apps/sphenisca-logo.png"
+done
+
 # A new machine id at first boot; /etc/.updated and /var/.updated absent, so
 # systemd's ConditionNeedsUpdate units (ldconfig, hwdb, catalog) run then too.
 rm -f "$ROOT/etc/machine-id" "$ROOT/etc/.updated" "$ROOT/var/.updated"

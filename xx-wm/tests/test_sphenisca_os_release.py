@@ -2,13 +2,16 @@
 """SpheniscaOS's os-release (scripts/alarm/os-release) and how the image
 keeps it across pacman upgrades (docs/alarm-base.md 4.1.1).
 
-These tests check five things:
-- the file is valid os-release(5) and says SpheniscaOS;
+These tests check:
+- the file is valid os-release(5) and says SpheniscaOS, in the Sphenisca
+  gold, with LOGO=sphenisca-logo;
 - the shell's settings_device reads it as ID=sphenisca;
-- make-rootfs.sh installs it with the /etc link and the fallback hook;
+- make-rootfs.sh installs it with the /etc link, the fallback hook and the
+  logo icons;
+- the committed icons are square PNGs of their directory's size;
 - the phone's pacman.conf keeps pacman off it;
-- a real pacman run in a private temporary root keeps it. That last test is
-  skipped where pacman or an unprivileged user namespace is missing.
+- a real pacman run in a private temporary root keeps it. The real-pacman
+  tests are skipped where pacman or an unprivileged user namespace is missing.
 """
 import re
 import shlex
@@ -24,6 +27,12 @@ OS_RELEASE = ALARM / 'os-release'
 HOOK = ALARM / '90-sphenisca-os-release.hook'
 MAKE_ROOTFS = ALARM / 'make-rootfs.sh'
 KEPT = ('usr/lib/os-release', 'etc/os-release')
+# The Sphenisca gold: sampled from the crown of the logo and used on
+# spheniscaregia.com (owner, 2026-12-09). ANSI_COLOR is this colour.
+SPHENISCA_GOLD = '#B49256'
+LOGO_NAME = 'sphenisca-logo'
+LOGO_DIR = REPO / 'branding' / 'sphenisca-logo'
+ICON_SIZES = (16, 24, 32, 48, 64, 128, 256, 512)
 
 
 def parse(text: str) -> dict[str, str]:
@@ -79,15 +88,19 @@ class TestFile:
         m = re.fullmatch(r'38;2;(\d+);(\d+);(\d+)', parse(OS_RELEASE.read_text())['ANSI_COLOR'])
         assert m and all(0 <= int(c) <= 255 for c in m.groups())
 
-    def test_ansi_color_is_the_default_theme_accent(self):
-        from xx_ui import theme
-        accent = theme.THEME_PRESETS[theme.DEFAULT_PRESET].accent.lstrip('#')
-        rgb = ';'.join(str(int(accent[i:i + 2], 16)) for i in (0, 2, 4))
+    def test_ansi_color_is_the_sphenisca_gold(self):
+        gold = SPHENISCA_GOLD.lstrip('#')
+        rgb = ';'.join(str(int(gold[i:i + 2], 16)) for i in (0, 2, 4))
+        assert rgb == '180;146;86'
         assert parse(OS_RELEASE.read_text())['ANSI_COLOR'] == f'38;2;{rgb}'
 
-    def test_no_version_or_logo_we_do_not_have(self):
+    def test_logo_is_the_icon_name(self):
+        # os-release(5): LOGO is an icon name per the freedesktop icon theme spec.
+        assert parse(OS_RELEASE.read_text())['LOGO'] == LOGO_NAME
+
+    def test_no_version_we_do_not_have(self):
         f = parse(OS_RELEASE.read_text())
-        for key in ('VERSION', 'VERSION_ID', 'VERSION_CODENAME', 'IMAGE_VERSION', 'LOGO'):
+        for key in ('VERSION', 'VERSION_ID', 'VERSION_CODENAME', 'IMAGE_VERSION'):
             assert key not in f, key
 
 
@@ -159,22 +172,26 @@ class TestImage:
         assert text.index('--noscriptlet -Sy $pkgs') < install < text.index('# --- 6. Tarball')
 
 
+def hook_sections(path: Path) -> dict[str, list[tuple[str, str]]]:
+    sections: dict[str, list[tuple[str, str]]] = {}
+    current = None
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('['):
+            current = line.strip('[]')
+            sections[current] = []
+            continue
+        key, _, value = line.partition('=')
+        assert current, line
+        sections[current].append((key.strip(), value.strip()))
+    return sections
+
+
 class TestHook:
     def _sections(self):
-        sections: dict[str, list[tuple[str, str]]] = {}
-        current = None
-        for line in HOOK.read_text().splitlines():
-            line = line.strip()
-            if not line or line.startswith('#'):
-                continue
-            if line.startswith('['):
-                current = line.strip('[]')
-                sections[current] = []
-                continue
-            key, _, value = line.partition('=')
-            assert current, line
-            sections[current].append((key.strip(), value.strip()))
-        return sections
+        return hook_sections(HOOK)
 
     def test_shape(self):
         s = self._sections()
@@ -193,6 +210,77 @@ class TestHook:
         exec_ = dict(self._sections()['Action'])['Exec'].split()
         assert exec_ == ['/usr/bin/install', '-m644',
                          '/usr/share/sphenisca/os-release', '/usr/lib/os-release']
+
+
+# --- the logo ---------------------------------------------------------------------------
+
+def png_header(path: Path) -> tuple[int, int, int, int]:
+    """(width, height, bit depth, colour type) from a PNG's IHDR."""
+    data = path.read_bytes()[:26]
+    assert data[:8] == b'\x89PNG\r\n\x1a\n' and data[12:16] == b'IHDR', path
+    return (int.from_bytes(data[16:20], 'big'), int.from_bytes(data[20:24], 'big'),
+            data[24], data[25])
+
+
+def icons() -> list[str]:
+    """Every file under branding/sphenisca-logo/hicolor, relative to it."""
+    base = LOGO_DIR / 'hicolor'
+    return sorted(str(p.relative_to(base)) for p in base.rglob('*') if not p.is_dir())
+
+
+EXPECTED_ICONS = sorted(f'{n}x{n}/apps/{LOGO_NAME}.png' for n in ICON_SIZES)
+
+
+class TestLogo:
+    def test_one_icon_per_size_and_nothing_else(self):
+        assert icons() == EXPECTED_ICONS
+
+    def test_each_is_committed(self):
+        out = subprocess.run(['git', 'ls-files', '--', '.'], cwd=LOGO_DIR / 'hicolor',
+                             capture_output=True, text=True, timeout=30, check=False)
+        if out.returncode:
+            pytest.skip('not a git checkout (a copied tree)')
+        assert sorted(out.stdout.splitlines()) == EXPECTED_ICONS
+
+    def test_each_is_a_square_png_of_its_directory_size(self):
+        for p in (LOGO_DIR / 'hicolor' / rel for rel in icons()):
+            n = int(p.parent.parent.name.split('x')[0])
+            assert p.parent.parent.name == f'{n}x{n}'
+            # 8-bit RGB (colour type 2), like the owner's mark.png.
+            assert png_header(p) == (n, n, 8, 2), p
+
+    def test_source_is_the_owners_mark(self):
+        """mark.png is the owner's art, byte for byte; the README gives its
+        sha256 and the commands that made the icons."""
+        import hashlib
+        digest = hashlib.sha256((LOGO_DIR / 'mark.png').read_bytes()).hexdigest()
+        readme = (LOGO_DIR / 'README.md').read_text()
+        assert digest in readme
+        assert png_header(LOGO_DIR / 'mark.png') == (520, 540, 8, 2)
+        assert '-extent 540x540' in readme and '-filter Lanczos' in readme
+        assert 'for n in ' + ' '.join(map(str, ICON_SIZES)) + '; do' in readme
+
+
+class TestImageExtras:
+    """make-rootfs.sh installs the logo icons."""
+
+    def test_installs_each_icon(self):
+        text = MAKE_ROOTFS.read_text()
+        assert 'logo=/xxos/branding/sphenisca-logo/hicolor' in text
+        m = re.search(r'^for n in ([0-9 ]+); do\n(.*?)^done$', text, re.S | re.M)
+        assert m, 'icon loop not found'
+        assert tuple(int(n) for n in m.group(1).split()) == ICON_SIZES
+        body = m.group(2)
+        assert ('[ -s "$logo/${n}x$n/apps/sphenisca-logo.png" ] || die' in body)
+        assert ('install -Dm644 "$logo/${n}x$n/apps/sphenisca-logo.png" \\\n'
+                '        "$ROOT/usr/share/icons/hicolor/${n}x$n/apps/sphenisca-logo.png"') in body
+        for n in ICON_SIZES:  # each source the loop names is in the tree
+            assert (LOGO_DIR / 'hicolor' / f'{n}x{n}' / 'apps' / f'{LOGO_NAME}.png').is_file()
+
+    def test_installed_after_pacman_and_before_the_tarball(self):
+        text = MAKE_ROOTFS.read_text()
+        at = text.index('logo=/xxos/branding/sphenisca-logo/hicolor')
+        assert text.index('--noscriptlet -Sy $pkgs') < at < text.index('# --- 6. Tarball')
 
 
 # --- real pacman, in a private temporary root -------------------------------------------
@@ -237,7 +325,7 @@ class _Root:
             'SigLevel = Never', 'LocalFileSigLevel = Never', 'DisableSandbox',
             *extra_options, '']))
 
-    def u(self, pkg: Path) -> None:
+    def u(self, pkg: Path) -> subprocess.CompletedProcess[str]:
         r = subprocess.run(
             ['unshare', '--map-root-user', 'pacman', '--config', str(self.tmp / 'pacman.conf'),
              '--root', str(self.root), '--dbpath', str(self.root / 'var/lib/pacman'),
@@ -247,6 +335,22 @@ class _Root:
             capture_output=True, text=True, timeout=60, check=False,
             env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
         assert r.returncode == 0, r.stdout + r.stderr
+        return r
+
+    def copy_in(self, *programs: str) -> None:
+        """pacman runs hooks chrooted into the root: copy the host's
+        programs and their libraries in."""
+        for prog in programs:
+            libs = re.findall(r'(/\S+)', subprocess.run(
+                ['ldd', prog], capture_output=True, text=True, timeout=10,
+                check=True).stdout)
+            for f in [prog, *libs]:
+                dest = self.root / f.lstrip('/')
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, dest)
+        for d in ('lib', 'lib64'):
+            if Path('/' + d).is_symlink() and not (self.root / d).exists():
+                (self.root / d).symlink_to(Path('/' + d).readlink())
 
     @property
     def os_release(self) -> Path:
@@ -305,16 +409,7 @@ class TestRealPacman:
                    for v in options_lines(conf, k)] if image_options else []
         r = _Root(tmp_path, options)
         shutil.copyfile(HOOK, tmp_path / 'hooks' / HOOK.name)
-        libs = re.findall(r'(/\S+)', subprocess.run(
-            ['ldd', '/usr/bin/install'], capture_output=True, text=True, timeout=10,
-            check=True).stdout)
-        for f in ['/usr/bin/install', *libs]:
-            dest = r.root / f.lstrip('/')
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(f, dest)
-        for d in ('lib', 'lib64'):
-            if Path('/' + d).is_symlink() and not (r.root / d).exists():
-                (r.root / d).symlink_to(Path('/' + d).readlink())
+        r.copy_in('/usr/bin/install')
         v1, v2 = _pkg(tmp_path, '1'), _pkg(tmp_path, '2')
         r.u(v1)
         shutil.copyfile(OS_RELEASE, r.os_release)
@@ -325,3 +420,4 @@ class TestRealPacman:
         r.u(v2)
         assert r.os_release.read_text() == OS_RELEASE.read_text()
         assert "running '90-sphenisca-os-release.hook'" in (tmp_path / 'pacman.log').read_text()
+
