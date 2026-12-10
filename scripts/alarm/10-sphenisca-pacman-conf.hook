@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MPL-2.0
+# SpheniscaOS: warn when the phone's /etc/pacman.conf has lost the two lines
+# that keep pacman off our os-release (docs/alarm-base.md 4.1.1), for example
+# after a pacman.conf.pacnew was merged over it. make-rootfs.sh installs it in
+# /etc/pacman.d/hooks/ next to 90-sphenisca-os-release.hook.
+#
+# Warn only, never AbortOnFail: holding back upgrades is worse than the
+# drift, and 90-sphenisca-os-release.hook puts os-release back anyway. The
+# command always exits 0.
+# It checks /etc/pacman.conf, the phone's config, even when pacman runs with
+# --config.
+# Exec has no shell: alpm-hooks(5) splits it on whitespace and keeps quoted
+# values whole, so the script is one single-quoted sh -c argument with no
+# single quotes or backslashes inside.
+# The trigger is round 9's: with the lines, an upgrade of the owner
+# (filesystem) counts as a Remove of the path; without them, as an Upgrade.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/lib/os-release
+
+[Action]
+Description = Checking the SpheniscaOS lines in /etc/pacman.conf...
+When = PreTransaction
+Exec = /usr/bin/sh -c 'm=; for k in NoUpgrade NoExtract; do grep -qsx "$k = usr/lib/os-release etc/os-release" /etc/pacman.conf || m="$m $k"; done; [ -z "$m" ] || { echo "warning: /etc/pacman.conf has lost the SpheniscaOS line(s):$m. 90-sphenisca-os-release.hook puts os-release back after this transaction anyway. Add these two lines back under [options]:"; echo "NoUpgrade = usr/lib/os-release etc/os-release"; echo "NoExtract = usr/lib/os-release etc/os-release"; }'

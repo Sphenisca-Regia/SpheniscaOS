@@ -355,6 +355,9 @@ install -Dm644 "$osr" "$ROOT/usr/share/sphenisca/os-release"
 ln -sfn ../usr/lib/os-release "$ROOT/etc/os-release"
 install -Dm644 /xxos/scripts/alarm/90-sphenisca-os-release.hook \
     "$ROOT/etc/pacman.d/hooks/90-sphenisca-os-release.hook"
+# Warns in pacman's output when pacman.conf has lost the two lines above.
+install -Dm644 /xxos/scripts/alarm/10-sphenisca-pacman-conf.hook \
+    "$ROOT/etc/pacman.d/hooks/10-sphenisca-pacman-conf.hook"
 grep -qx 'ID=sphenisca' "$ROOT/etc/os-release" || die "the image's os-release is not SpheniscaOS"
 grep -qx 'NoExtract = usr/lib/os-release etc/os-release' "$ROOT/etc/pacman.conf" ||
     die "the image's pacman.conf does not keep os-release"

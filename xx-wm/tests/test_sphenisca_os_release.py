@@ -6,12 +6,13 @@ These tests check:
 - the file is valid os-release(5) and says SpheniscaOS, in the Sphenisca
   gold, with LOGO=sphenisca-logo;
 - the shell's settings_device reads it as ID=sphenisca;
-- make-rootfs.sh installs it with the /etc link, the fallback hook and the
-  logo icons;
+- make-rootfs.sh installs it with the /etc link, the fallback hook, the
+  pacman.conf warning hook and the logo icons;
 - the committed icons are square PNGs of their directory's size;
 - the phone's pacman.conf keeps pacman off it;
-- a real pacman run in a private temporary root keeps it. The real-pacman
-  tests are skipped where pacman or an unprivileged user namespace is missing.
+- a real pacman run in a private temporary root keeps it, and warns when
+  pacman.conf has lost its lines. The real-pacman tests are skipped where
+  pacman or an unprivileged user namespace is missing.
 """
 import re
 import shlex
@@ -25,6 +26,7 @@ REPO = Path(__file__).resolve().parents[2]
 ALARM = REPO / 'scripts' / 'alarm'
 OS_RELEASE = ALARM / 'os-release'
 HOOK = ALARM / '90-sphenisca-os-release.hook'
+CONF_HOOK = ALARM / '10-sphenisca-pacman-conf.hook'
 MAKE_ROOTFS = ALARM / 'make-rootfs.sh'
 KEPT = ('usr/lib/os-release', 'etc/os-release')
 # The Sphenisca gold: sampled from the crown of the logo and used on
@@ -212,6 +214,76 @@ class TestHook:
                          '/usr/share/sphenisca/os-release', '/usr/lib/os-release']
 
 
+def conf_hook_script() -> str:
+    """The sh -c script of 10-sphenisca-pacman-conf.hook's Exec."""
+    exec_ = shlex.split(dict(hook_sections(CONF_HOOK)['Action'])['Exec'])
+    assert exec_[:2] == ['/usr/bin/sh', '-c'] and len(exec_) == 3, exec_
+    return exec_[2]
+
+
+class TestConfHook:
+    """10-sphenisca-pacman-conf.hook: warn, in pacman's output, when the
+    phone's pacman.conf has lost the two os-release lines."""
+
+    def test_shape(self):
+        s = hook_sections(CONF_HOOK)
+        assert list(s) == ['Trigger', 'Action']
+        # The same trigger as the restore hook.
+        assert sorted(s['Trigger']) == sorted(hook_sections(HOOK)['Trigger'])
+
+    def test_runs_before_and_never_aborts(self):
+        action = dict(hook_sections(CONF_HOOK)['Action'])
+        assert action['When'] == 'PreTransaction'
+        assert 'AbortOnFail' not in action and 'NeedsTargets' not in action
+
+    def test_exec_is_one_quoted_argument(self):
+        """alpm-hooks(5): Exec is split on whitespace, quoted values kept
+        whole. The script is one single-quoted argument with nothing inside
+        that pacman's splitter could treat specially."""
+        raw = dict(hook_sections(CONF_HOOK)['Action'])['Exec']
+        assert raw.startswith("/usr/bin/sh -c '") and raw.endswith("'")
+        inner = raw[len("/usr/bin/sh -c '"):-1]
+        assert "'" not in inner and '\\' not in inner
+        assert conf_hook_script() == inner
+
+    def test_names_the_exact_lines_of_the_image(self):
+        script = conf_hook_script()
+        conf = heredoc('etc/pacman.conf')
+        for key in ('NoUpgrade', 'NoExtract'):
+            line = f'{key} = ' + ' '.join(KEPT)
+            assert f'{key} = {options_lines(conf, key)[0]}' == line
+            assert f'echo "{line}"' in script
+        assert '90-sphenisca-os-release.hook' in script
+
+    def _run(self, tmp_path, conf_text):
+        conf = tmp_path / 'pacman.conf'
+        if conf_text is not None:
+            conf.write_text(conf_text)
+        script = conf_hook_script().replace('/etc/pacman.conf ||', f'{conf} ||')
+        return subprocess.run(['sh', '-c', script], capture_output=True, text=True,
+                              timeout=10, check=False, env={'PATH': '/usr/bin:/bin'})
+
+    def test_quiet_with_the_image_pacman_conf(self, tmp_path):
+        r = self._run(tmp_path, heredoc('etc/pacman.conf') + '\n')
+        assert r.returncode == 0 and r.stdout == '' and r.stderr == ''
+
+    @pytest.mark.parametrize('drop', [('NoUpgrade',), ('NoExtract',),
+                                      ('NoUpgrade', 'NoExtract')])
+    def test_warns_and_succeeds_without_them(self, tmp_path, drop):
+        text = '\n'.join(line for line in heredoc('etc/pacman.conf').splitlines()
+                         if not line.startswith(drop)) + '\n'
+        r = self._run(tmp_path, text)
+        assert r.returncode == 0, r.stderr
+        lines = r.stdout.splitlines()
+        assert lines[0].startswith('warning: /etc/pacman.conf has lost')
+        assert lines[0].split(':')[2].split('.')[0].split() == list(drop)
+        assert lines[1:] == [f'{k} = ' + ' '.join(KEPT) for k in ('NoUpgrade', 'NoExtract')]
+
+    def test_warns_and_succeeds_without_a_pacman_conf(self, tmp_path):
+        r = self._run(tmp_path, None)
+        assert r.returncode == 0 and r.stdout.startswith('warning:') and r.stderr == ''
+
+
 # --- the logo ---------------------------------------------------------------------------
 
 def png_header(path: Path) -> tuple[int, int, int, int]:
@@ -262,7 +334,11 @@ class TestLogo:
 
 
 class TestImageExtras:
-    """make-rootfs.sh installs the logo icons."""
+    """make-rootfs.sh installs the warning hook and the logo icons."""
+
+    def test_installs_the_conf_hook(self):
+        assert ('install -Dm644 /xxos/scripts/alarm/10-sphenisca-pacman-conf.hook \\\n'
+                '    "$ROOT/etc/pacman.d/hooks/10-sphenisca-pacman-conf.hook"') in MAKE_ROOTFS.read_text()
 
     def test_installs_each_icon(self):
         text = MAKE_ROOTFS.read_text()
@@ -279,8 +355,10 @@ class TestImageExtras:
 
     def test_installed_after_pacman_and_before_the_tarball(self):
         text = MAKE_ROOTFS.read_text()
-        at = text.index('logo=/xxos/branding/sphenisca-logo/hicolor')
-        assert text.index('--noscriptlet -Sy $pkgs') < at < text.index('# --- 6. Tarball')
+        for needle in ('logo=/xxos/branding/sphenisca-logo/hicolor',
+                       '/xxos/scripts/alarm/10-sphenisca-pacman-conf.hook'):
+            at = text.index(needle)
+            assert text.index('--noscriptlet -Sy $pkgs') < at < text.index('# --- 6. Tarball')
 
 
 # --- real pacman, in a private temporary root -------------------------------------------
@@ -421,3 +499,71 @@ class TestRealPacman:
         assert r.os_release.read_text() == OS_RELEASE.read_text()
         assert "running '90-sphenisca-os-release.hook'" in (tmp_path / 'pacman.log').read_text()
 
+
+def _image_options(with_lines: bool) -> list[str]:
+    conf = heredoc('etc/pacman.conf')
+    return [f'{k} = {v}' for k in ('NoUpgrade', 'NoExtract')
+            for v in options_lines(conf, k)] if with_lines else []
+
+
+@pytest.mark.skipif(bool(_pacman_ok()), reason=_pacman_ok() or 'ok')
+@pytest.mark.skipif(not shutil.which('ldd') or not all(
+    Path(p).is_file() for p in ('/usr/bin/sh', '/usr/bin/grep')),
+    reason='no ldd, /usr/bin/sh or /usr/bin/grep to copy into the root')
+class TestRealPacmanConfHook:
+    """10-sphenisca-pacman-conf.hook under real pacman: the root's
+    /etc/pacman.conf (what the hook reads) and the options pacman runs with
+    both have the image's lines, or both have lost them."""
+
+    def _root(self, tmp_path, with_lines, hooks):
+        r = _Root(tmp_path, _image_options(with_lines))
+        for name, text in hooks.items():
+            (tmp_path / 'hooks' / name).write_text(text)
+        r.copy_in('/usr/bin/sh', '/usr/bin/grep')
+        conf = heredoc('etc/pacman.conf') + '\n'
+        if not with_lines:
+            conf = ''.join(line for line in conf.splitlines(keepends=True)
+                           if not line.startswith(('NoUpgrade', 'NoExtract')))
+        (r.root / 'etc').mkdir(exist_ok=True)
+        (r.root / 'etc' / 'pacman.conf').write_text(conf)
+        return r
+
+    @pytest.mark.parametrize('with_lines', [True, False])
+    def test_warns_only_without_the_lines_and_never_fails(self, tmp_path, with_lines):
+        r = self._root(tmp_path, with_lines, {CONF_HOOK.name: CONF_HOOK.read_text()})
+        v1, v2 = _pkg(tmp_path, '1'), _pkg(tmp_path, '2')
+        r.u(v1)
+        shutil.copyfile(OS_RELEASE, r.os_release)
+        outs = [r.u(v2).stdout, r.u(v2).stdout]  # upgrade, then reinstall: both exit 0
+        log = (tmp_path / 'pacman.log').read_text()
+        assert log.count("running '10-sphenisca-pacman-conf.hook'") >= 2
+        for out in outs:
+            assert 'Checking the SpheniscaOS lines in /etc/pacman.conf' in out
+            if with_lines:
+                assert 'warning: /etc/pacman.conf has lost' not in out
+            else:
+                assert ('warning: /etc/pacman.conf has lost the SpheniscaOS line(s):'
+                        ' NoUpgrade NoExtract.') in out
+                for k in ('NoUpgrade', 'NoExtract'):
+                    assert f'{k} = ' + ' '.join(KEPT) in out.splitlines()
+
+    @pytest.mark.parametrize('with_lines,fires', [(True, {'Remove'}),
+                                                  (False, {'Upgrade'})])
+    def test_which_operation_fires(self, tmp_path, with_lines, fires):
+        """One PreTransaction hook per Operation on usr/lib/os-release:
+        which of them pacman runs for the filesystem upgrade and the
+        reinstall."""
+        hooks = {f'50-op-{op.lower()}.hook': '\n'.join([
+            '[Trigger]', f'Operation = {op}', 'Type = Path', 'Target = usr/lib/os-release',
+            '', '[Action]', 'When = PreTransaction', "Exec = /usr/bin/sh -c 'true'", ''])
+            for op in ('Install', 'Upgrade', 'Remove')}
+        r = self._root(tmp_path, with_lines, hooks)
+        r.u(_pkg(tmp_path, '1'))
+        log = tmp_path / 'pacman.log'
+        log.write_text('')
+        v2 = _pkg(tmp_path, '2')
+        for _ in range(2):  # the upgrade, then a reinstall
+            r.u(v2)
+            ran = set(re.findall(r"running '50-op-(\w+)\.hook'", log.read_text()))
+            assert {op.lower() for op in fires} == ran
+            log.write_text('')

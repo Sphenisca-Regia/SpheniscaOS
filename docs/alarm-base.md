@@ -573,8 +573,35 @@ accent.
    `pacman.conf` that lost the two lines (for example after a `.pacnew` merge).
    pacman ignores the exit status of PostTransaction hooks (`trans.c`), so the hook
    cannot fail an upgrade.
-3. `make-rootfs.sh` stops if the image's `os-release` is not `ID=sphenisca` or its
+3. `/etc/pacman.d/hooks/10-sphenisca-pacman-conf.hook` warns. It is a
+   PreTransaction `Path` hook on the same path and operations. When `/etc/pacman.conf`
+   lacks either line, pacman's output says which one is missing, that the hook above
+   puts `os-release` back anyway, and the two exact lines to add back. It never
+   aborts (no `AbortOnFail`, and the command always exits 0): holding back upgrades
+   would be worse than the drift. It reads `/etc/pacman.conf` even when pacman runs
+   with `--config`.
+   - `Exec` runs without a shell, split on whitespace with quoted values kept whole
+     (alpm-hooks(5)). So the check is one single-quoted `/usr/bin/sh -c` argument with
+     no single quotes or backslashes inside.
+   - Which operation fires (real pacman 7.1.0 in a temporary root, the tests below):
+     with the lines, a `filesystem` upgrade counts as a Remove of the path; without
+     them, as an Upgrade. Both are listed, so the warning shows whenever the owner of
+     `usr/lib/os-release` is upgraded or reinstalled.
+4. `make-rootfs.sh` stops if the image's `os-release` is not `ID=sphenisca` or its
    `pacman.conf` lacks the `NoExtract` line.
+
+**Merging a `pacman.conf.pacnew`.** pacman keeps our `pacman.conf` and writes its own
+as `pacman.conf.pacnew`. Whoever merges the two must keep these lines under
+`[options]`:
+
+```
+NoUpgrade = usr/lib/os-release etc/os-release
+NoExtract = usr/lib/os-release etc/os-release
+```
+
+Without them the next `filesystem` upgrade writes Arch Linux ARM's `os-release`, and
+only the restore hook puts ours back (see "How it is kept" for why both are needed).
+The warning hook prints the same two lines in pacman's output when they are missing.
 
 **The logo.** `LOGO=sphenisca-logo` is an icon name (os-release(5), freedesktop icon
 theme spec). The icons are the owner's crowned penguin, in
@@ -627,6 +654,9 @@ its README: padded to a square on black, scaled with Lanczos; nothing drawn or a
   filesystem` reports the file as modified.
 - A new `os-release` or logo reaches phones only with a new image, or when we move
   to our own package.
+- The warning hook matches the two lines exactly (`grep -x`). The same paths written
+  another way (other spacing, or one path per line) still work for pacman but get
+  the warning.
 
 **Own packages later** (owner, 2026-12-09: yes, later). `os-release` moves into our
 own `filesystem` build when our own packages can go into the held repository: then
@@ -634,7 +664,7 @@ own `filesystem` build when our own packages can go into the held repository: th
 `provides`/`conflicts` `filesystem` (`replaces` only if it is renamed). In the same
 image:
 
-- the two `pacman.conf` lines and the hook are dropped;
+- the two `pacman.conf` lines and both hooks are dropped;
 - the logo icons move into a package of ours (the `filesystem` build or a separate
   branding package), so pacman owns them and a new logo reaches phones as an update.
 
