@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MPL-2.0
+# SpheniscaOS: put our os-release back whenever a transaction touches
+# /usr/lib/os-release. The phone's pacman.conf already keeps pacman off that
+# file (NoUpgrade and NoExtract); this hook covers a pacman.conf that lost
+# those lines, e.g. when a pacman.conf.pacnew is merged over it.
+# make-rootfs.sh installs it in /etc/pacman.d/hooks/ (pacman's default
+# HookDir), which no package owns.
+#
+# PostTransaction: pacman ignores its exit status (lib/libalpm/trans.c,
+# pacman 7.1.0), so this hook can never make an upgrade fail.
+# Remove is listed too: with NoExtract set, pacman counts an upgrade of the
+# owner (filesystem) as a removal of the path (lib/libalpm/hook.c).
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/lib/os-release
+
+[Action]
+Description = Keeping the SpheniscaOS os-release...
+When = PostTransaction
+Exec = /usr/bin/install -m644 /usr/share/sphenisca/os-release /usr/lib/os-release

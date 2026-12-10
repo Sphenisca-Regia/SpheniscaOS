@@ -330,6 +330,12 @@ Architecture = $ALARM_ARCH
 CheckSpace
 SigLevel = Required DatabaseRequired
 LocalFileSigLevel = Optional
+# os-release is SpheniscaOS's, not the filesystem package's (which owns
+# usr/lib/os-release). Both lines are needed: an upgrade first deletes the
+# old package's files except NoUpgrade ones, then extracts the new ones
+# except NoExtract ones (pacman lib/libalpm/remove.c, add.c).
+NoUpgrade = usr/lib/os-release etc/os-release
+NoExtract = usr/lib/os-release etc/os-release
 
 # Placeholder: set where the owner hosts the repository, and add the repo
 # key to pacman's keyring (pacman-key --add, --lsign-key).
@@ -337,6 +343,21 @@ LocalFileSigLevel = Optional
 Server = https://repo.sphenisca.invalid/alarm/\$arch
 EOF
 install -Dm644 "$O/repo.pub.gpg" "$ROOT/usr/share/sphenisca/keys/$REPO_NAME-repo.pub.gpg"
+
+# os-release: SpheniscaOS over the filesystem package's "Arch Linux ARM".
+# pacman.conf above keeps upgrades off it; the hook restores it from the
+# unowned copy in /usr/share/sphenisca if pacman.conf ever loses those lines.
+# /etc/os-release is the relative link os-release(5) asks for (systemd's
+# tmpfiles.d/etc.conf would make the same one at boot).
+osr=/xxos/scripts/alarm/os-release
+install -Dm644 "$osr" "$ROOT/usr/lib/os-release"
+install -Dm644 "$osr" "$ROOT/usr/share/sphenisca/os-release"
+ln -sfn ../usr/lib/os-release "$ROOT/etc/os-release"
+install -Dm644 /xxos/scripts/alarm/90-sphenisca-os-release.hook \
+    "$ROOT/etc/pacman.d/hooks/90-sphenisca-os-release.hook"
+grep -qx 'ID=sphenisca' "$ROOT/etc/os-release" || die "the image's os-release is not SpheniscaOS"
+grep -qx 'NoExtract = usr/lib/os-release etc/os-release' "$ROOT/etc/pacman.conf" ||
+    die "the image's pacman.conf does not keep os-release"
 
 # A new machine id at first boot; /etc/.updated and /var/.updated absent, so
 # systemd's ConditionNeedsUpdate units (ldconfig, hwdb, catalog) run then too.

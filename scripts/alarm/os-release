@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MPL-2.0
+# SpheniscaOS os-release(5). make-rootfs.sh installs it as /usr/lib/os-release
+# (with /etc/os-release a relative link to it) and as
+# /usr/share/sphenisca/os-release, the copy 90-sphenisca-os-release.hook
+# restores from. No VERSION_ID: SpheniscaOS is rolling (the image's snapshot
+# is in /usr/share/sphenisca/image-info). No LOGO: there is no SpheniscaOS
+# logo icon yet. ANSI_COLOR: the accent of XX-WM's default theme (AMOLED,
+# #d8d8d8, common/xx_ui/theme.py).
+NAME="SpheniscaOS"
+PRETTY_NAME="SpheniscaOS"
+ID=sphenisca
+ID_LIKE="archarm arch"
+BUILD_ID=rolling
+ANSI_COLOR="38;2;216;216;216"
+HOME_URL="https://spheniscaregia.com"

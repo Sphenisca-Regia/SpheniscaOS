@@ -533,6 +533,80 @@ The configuration follows the Debian plan in `pixel-9-bringup.md`:
   not enabled.
 - **pacman on the phone.** It points at our signed repository only, through a
   placeholder URL; ALARM's mirrors are not configured.
+- **os-release** (2026-12-09). See 4.1.1.
+
+#### 4.1.1 os-release: SpheniscaOS, kept across upgrades
+
+The image's `/usr/lib/os-release` is `scripts/alarm/os-release` (`ID=sphenisca`,
+`ID_LIKE="archarm arch"`, `BUILD_ID=rolling`; no `VERSION_ID`, no `LOGO`).
+`/etc/os-release` is a relative link to it, as os-release(5) asks. The shell's
+`settings_device.is_sphenisca()` reads it.
+
+**Who owns what** (*verified* 2026-12-09 against the ALARM `.files` databases of
+2026-12-09 and the locked packages):
+
+- `filesystem` 2025.10.12-1 (any) owns `usr/lib/os-release` ("Arch Linux ARM",
+  `ID=archarm`). Not in its `backup` list; no install scriptlet.
+- No package owns `etc/os-release`. systemd 262.2-1's `tmpfiles.d/etc.conf` makes
+  the link at boot if it is missing.
+- pacman 7.1.0.r9.g54d9411-4 lists `etc/pacman.conf` in `backup`, so a changed
+  `pacman.conf` is kept on upgrade (pacman's own goes to `.pacnew`).
+
+**How it is kept:**
+
+1. The phone's `pacman.conf` has `NoUpgrade` and `NoExtract` for
+   `usr/lib/os-release etc/os-release`. Both are needed (pacman source at 54d9411).
+   - An upgrade first removes the old package's files, skipping only `NoUpgrade`
+     ones and backup files (`remove.c`, `should_skip_file`). It never checks
+     `NoExtract`.
+   - It then extracts the new package, skipping `NoExtract` files (`add.c`) before
+     the `NoUpgrade` check that would write a `.pacnew`.
+   - So `NoExtract` alone deletes the file on the next `filesystem` upgrade.
+     `NoUpgrade` alone keeps ours but leaves an `os-release.pacnew` every time.
+2. `/etc/pacman.d/hooks/90-sphenisca-os-release.hook` is a fallback. It is a
+   PostTransaction `Path` hook on `usr/lib/os-release` that copies back
+   `/usr/share/sphenisca/os-release`, a file no package owns. This covers a
+   `pacman.conf` that lost the two lines (for example after a `.pacnew` merge).
+   pacman ignores the exit status of PostTransaction hooks (`trans.c`), so the hook
+   cannot fail an upgrade.
+3. `make-rootfs.sh` stops if the image's `os-release` is not `ID=sphenisca` or its
+   `pacman.conf` lacks the `NoExtract` line.
+
+**Not chosen:**
+
+- **A `sphenisca-release` package owning `usr/lib/os-release`.** It conflicts with
+  `filesystem` on every install (`NoExtract` does not exempt conflict checks), and
+  `--overwrite` is ruled out.
+  - A package owning only `etc/os-release` as a file would leave `/usr/lib` saying
+    Arch Linux ARM, against os-release(5).
+  - Any future upstream owner of `etc/os-release` would then make upgrades fail on
+    a conflict.
+- **Our own `filesystem` build** (ALARM does this: its `filesystem` differs from
+  Arch's only in `os-release` and the x86 `lib64` links). It is sound once we have a
+  package pipeline, but today:
+  - It must be rebuilt for every ALARM `filesystem` bump, or the next snapshot
+    silently reverts `os-release` or holds back ALARM's change.
+  - It owns `/etc/passwd`, `shadow` and `group`, so a mistake in its `backup` list
+    loses the user's accounts.
+  - Nothing gets our own packages into the snapshot yet (`snapshot.sh` locks ALARM
+    packages only).
+- **A hook alone**, rewriting the file after each `filesystem` transaction (what
+  EndeavourOS does on Arch, `eos-hooks`). Between the extraction and the hook, the
+  file says Arch Linux ARM, and a missed or failed hook leaves it so. Here it is only
+  the fallback.
+
+**Known costs:**
+
+- `pacman -Qo /usr/lib/os-release` still names `filesystem`, and `pacman -Qkk
+  filesystem` reports the file as modified.
+- A new `os-release` reaches phones only with a new image, or when we move to our
+  own package.
+
+**Own packages later.** When a package of ours goes into the snapshot,
+`snapshot.sh` must add it to the repository and lock it alongside ALARM's.
+`os-release` can then move into our own `filesystem` build (`provides`/`conflicts`
+`filesystem`, `replaces` only if it is renamed), and the two `pacman.conf` lines and
+the hook are dropped in the same image.
 
 **How far it ran** (*verified*, 2026-12-05):
 

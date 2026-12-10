@@ -11,6 +11,9 @@
 #   initramfs  unpacked into the busybox initramfs (scripts/pixel)
 #
 # ALARM versions and the packages missing from ALARM: docs/alarm-base.md.
+# Every row is an ALARM package; none of our own is in the snapshot yet. The
+# SpheniscaOS os-release is no package: make-rootfs.sh writes it over the one
+# in ALARM's filesystem and keeps pacman off it (docs/alarm-base.md 4.1).
 # set	alarm	debian	why
 # --- Base and firmware ------------------------------------------------------
 image	base	(debootstrap minbase) systemd-sysv	filesystem, glibc, bash, coreutils, systemd, pacman
