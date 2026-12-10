@@ -47,7 +47,7 @@ makedepends=(git)
 #   convergence work (desk tree with keybinds.lua, xx-dock, the session target).
 _pd_commit=${PIERCING_DOTS_COMMIT:-d2d84c224a3884f8ffc7132b7baa7373061b14f7}
 _pd_git=${PIERCING_DOTS_GIT:-git+https://github.com/PiercingXX/piercing-dots.git}
-_commit=${SPHENISCA_COMMIT:-6e64cca654d6408d72c966c6f03edbc18a359b5d}
+_commit=${SPHENISCA_COMMIT:-c4d8a6425eb749ad13490f1724c94e34aba208dc}
 _git=${SPHENISCA_GIT:-git+https://github.com/Sphenisca-Regia/SpheniscaOS.git}
 source=("piercing-dots::$_pd_git#commit=$_pd_commit"
         "SpheniscaOS::$_git#commit=$_commit")
