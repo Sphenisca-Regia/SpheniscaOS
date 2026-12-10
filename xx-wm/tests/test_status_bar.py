@@ -10,6 +10,7 @@ fixtures, after conftest has put the real gi stack back.
 """
 import importlib
 import json
+import re
 import sys
 import types
 from pathlib import Path
@@ -380,6 +381,28 @@ class TestContent:
         assert sb.battery_low({'battery': 12})
         assert not sb.battery_low({'battery': 12, 'charging': True})
         assert not sb.battery_low({'battery': 60})
+
+    def test_battery_warns_at_twenty_like_the_notifications(self, sb):
+        # The Warn colour starts at 20%, where the low-battery notification
+        # first goes urgent, and not a point above it.
+        assert sb.LOW_BATTERY_PCT == 20
+        assert sb.battery_low({'battery': 20})
+        assert not sb.battery_low({'battery': 21})
+        assert not sb.battery_low({'battery': 20, 'charging': True})
+
+    def test_desk_waybar_battery_lines_up(self, sb):
+        # The desk waybar warns where the shell bars do and goes critical at
+        # 10%, the battery-notify's last level; style.css has both classes.
+        desk = Path(__file__).parent.parent / 'desk' / 'waybar'
+        config = (desk / 'config.jsonc').read_text(encoding='utf-8')
+        block = config[config.index('"battery": {'):]
+        match = re.search(r'"states":\s*(\{[^}]*\})', block)
+        assert match, 'the battery module has no states'
+        states = json.loads(match.group(1))
+        assert states == {'warning': sb.LOW_BATTERY_PCT, 'critical': 10}
+        css = (desk / 'style.css').read_text(encoding='utf-8')
+        assert '#battery.warning:not(.charging)' in css
+        assert '#battery.critical:not(.charging)' in css
 
     def test_signal_bars(self, sb):
         assert sb.signal_bars('▂▄▆') == 3

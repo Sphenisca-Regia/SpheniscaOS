@@ -126,7 +126,7 @@ the middle, status on the right. Only modules for what the phone has:
 | `custom/xx-bar-status` | slot, see below |
 | `pulseaudio` | pavucontrol |
 | `bluetooth` | GNOME Settings, Bluetooth panel |
-| `battery` | — |
+| `battery` | — (orange at 20%, as on the shell's bars; red and blinking at 10%) |
 | `custom/power` | the XX-WM shell's power menu, on this bar's output; `power-menu.sh` (logind through fuzzel) when the shell does not take it |
 
 The power button runs `xx-wm-ipc --wait "power.menu:$WAYBAR_OUTPUT_NAME"`. The

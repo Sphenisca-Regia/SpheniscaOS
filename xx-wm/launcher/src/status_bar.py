@@ -266,7 +266,9 @@ def is_shade_pull(offset_x: float, offset_y: float) -> bool:
 
 # ---- content ----------------------------------------------------------
 
-LOW_BATTERY_PCT = 15
+# The bar turns the battery Warn at 20%, the level the low-battery
+# notification first goes urgent at (piercing-dots' battery-notify).
+LOW_BATTERY_PCT = 20
 
 
 def network_kind(snapshot: dict | None) -> str | None:

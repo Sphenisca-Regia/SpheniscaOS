@@ -10,6 +10,7 @@
 @define-color bright #ffffff;
 @define-color pill #2c2c2c;
 @define-color alert #bf616a;
+@define-color warn #ff9a3c;
 
 * {
     font-family: "Fira Sans Semibold", "Fira Sans", "JetBrainsMono Nerd Font",
@@ -121,6 +122,11 @@ tooltip label {
         background-color: transparent;
         color: @bright;
     }
+}
+
+/* Warn at 20%, the shell bars' low-battery colour; critical at 10% blinks. */
+#battery.warning:not(.charging) {
+    color: @warn;
 }
 
 #battery.critical:not(.charging) {
