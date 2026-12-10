@@ -126,6 +126,8 @@ loads instead (close, fullscreen, workspaces 1-10).
 - **Dialogs.** Modal windows float, centred.
 - **Picture-in-picture.** Windows titled "Picture in picture" float, pinned,
   at half the screen width.
+- **Decision (owner, 2026-12-09):** half-width pinned picture-in-picture and
+  one app per workspace stay as built (`handset/rules.lua`).
 - **Shell layers.** `xx-wm-*` and the on-screen keyboard (`osk`) get no
   animation. Their exclusive zones are honoured as they are.
 - **Gestures.** The shell keeps its own bottom-edge gesture surface.
