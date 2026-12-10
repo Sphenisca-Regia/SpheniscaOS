@@ -83,17 +83,30 @@ OS_RELEASE_PATHS = ('/etc/os-release', '/usr/lib/os-release')
 SPHENISCA_ID = 'sphenisca'
 
 
-def os_id(paths: tuple[str, ...] = OS_RELEASE_PATHS) -> str:
-    """The os-release ID (lower case), '' when no file is readable or it
-    has none. The first readable file decides, as os-release(5) says."""
+def _os_release_text(paths: tuple[str, ...]) -> str | None:
+    """The text of the first readable os-release file, None when none is.
+    The first readable file decides, as os-release(5) says."""
     for path in paths:
         try:
             with open(path, 'r', encoding='utf-8', errors='replace') as handle:
-                text = handle.read()
+                return handle.read()
         except OSError:
             continue
-        return (os_release_value(text, 'ID') or '').lower()
-    return ''
+    return None
+
+
+def os_id(paths: tuple[str, ...] = OS_RELEASE_PATHS) -> str:
+    """The os-release ID (lower case), '' when no file is readable or it
+    has none."""
+    text = _os_release_text(paths)
+    return (os_release_value(text, 'ID') or '').lower() if text else ''
+
+
+def os_logo(paths: tuple[str, ...] = OS_RELEASE_PATHS) -> str:
+    """The os-release LOGO, an icon name for the icon theme (os-release(5)),
+    '' when no file is readable or it has none."""
+    text = _os_release_text(paths)
+    return (os_release_value(text, 'LOGO') or '').strip() if text else ''
 
 
 def is_sphenisca(paths: tuple[str, ...] = OS_RELEASE_PATHS) -> bool:

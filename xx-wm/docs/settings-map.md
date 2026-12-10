@@ -86,7 +86,9 @@ The rules (owner, "minimal"):
   - `firewall`: Firewall (one on/off row; the subtitle names what is
     currently allowed in — the ports follow their features)
   - `about`: About phone (version, device, OS, kernel, uptime, CPU,
-    memory, temperatures, modem, IMEI, IP address), Logs
+    memory, temperatures, modem, IMEI, IP address), Logs. When the icon
+    theme has the icon os-release's `LOGO` names, the group starts with
+    that logo (64 px) and the OS name under it, in place of the OS row.
   - `shell`: the `~/.config/xx-wm/` footnote, last
 
 Quick-tile long-press targets: Wi-Fi → `wifi`, Bluetooth →

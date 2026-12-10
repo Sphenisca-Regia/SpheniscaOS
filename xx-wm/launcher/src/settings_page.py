@@ -813,6 +813,7 @@ class AboutSection(_Section):
             uptime = settings_device.read_uptime()
             return {
                 'os': settings_device.os_summary(),
+                'logo': settings_device.os_logo(),
                 'kernel': __import__('platform').release(),
                 'uptime': settings_device.format_uptime(uptime)
                 if uptime is not None else '?',
@@ -839,10 +840,17 @@ class AboutSection(_Section):
                           if detail else macs[iface])
             net_lines.append('%s: %s' % (iface, detail or '—'))
         thermal = res.get('thermal') or {}
-        rows = list(self._head_rows)
-        for title, key in (('OS', 'os'), ('Kernel', 'kernel'),
-                           ('Uptime', 'uptime'), ('CPU', 'cpu'),
-                           ('Memory', 'mem')):
+        # The OS logo (os-release LOGO, any OS whose icon theme has it)
+        # heads the group with the OS name under it, which then needs no
+        # row of its own. No logo: no heading, and the OS row as before.
+        os_name = str(res.get('os', '?'))
+        logo = ui.logo_row(str(res.get('logo') or ''), os_name)
+        rows = ([logo] if logo is not None else []) + list(self._head_rows)
+        details = (('Kernel', 'kernel'), ('Uptime', 'uptime'),
+                   ('CPU', 'cpu'), ('Memory', 'mem'))
+        if logo is None:
+            rows.append(ui.row('OS', os_name))
+        for title, key in details:
             rows.append(ui.row(title, str(res.get(key, '?'))))
         if thermal:
             rows.append(ui.row(

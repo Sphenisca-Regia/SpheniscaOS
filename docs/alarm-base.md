@@ -609,7 +609,9 @@ theme spec). The icons are the owner's crowned penguin, in
 its README: padded to a square on black, scaled with Lanczos; nothing drawn or added).
 `make-rootfs.sh` installs `hicolor/<N>x<N>/apps/sphenisca-logo.png` for N = 16, 24,
 32, 48, 64, 128, 256 and 512 into `/usr/share/icons/hicolor/`, unowned like
-`os-release`, and stops if any is missing.
+`os-release`, and stops if any is missing. Settings › About phone shows it at the top
+of its group, 64 px, with "SpheniscaOS" under it (`settings_device.os_logo()` reads
+`LOGO`; on any OS, nothing shows when the icon theme lacks the icon).
 
 - **No package owns those paths** (*verified* 2026-12-09): none of the 591 packages in
   snapshot 2026-12-05's signed `sphenisca-alarm.files` database lists a

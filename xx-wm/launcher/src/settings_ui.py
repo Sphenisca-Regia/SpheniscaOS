@@ -33,6 +33,11 @@ VALUE_PX = 15
 CHEVRON = 'xx-shade-forward-symbolic'
 BACK = 'xx-shade-back-symbolic'
 CHEVRON_PX = 18
+# A page-heading logo (About phone's OS logo). 64 is one of the icon sizes
+# themes ship (hicolor 64x64; 128x128 at scale 2), so it draws unscaled,
+# and on the 320 px content column it heads the page without pushing the
+# rows below the first screen.
+LOGO_PX = 64
 _WRAP_CHARS = 18
 _SHEET_FIELDS_UNSCROLLED = 3
 _SHEET_MAX_HEIGHT = 340
@@ -281,6 +286,51 @@ def wide_row(child):
     box.add_css_class('xx-set-wide')
     box.append(child)
     return box
+
+
+def theme_has_icon(icon_name: str) -> bool:
+    """True when the display's icon theme has ``icon_name``. False for an
+    empty name, no display, or a name the theme lacks, so callers can show
+    nothing rather than GTK's missing-image placeholder."""
+    if not icon_name:
+        return False
+    try:
+        from gi.repository import Gdk, Gtk
+
+        display = Gdk.Display.get_default()
+        if display is None:
+            return False
+        return bool(Gtk.IconTheme.get_for_display(display).has_icon(
+            icon_name))
+    except Exception:
+        log_exc('settings_ui.theme_has_icon: IconTheme.has_icon')
+        return False
+
+
+def logo_row(icon_name: str, name: str = ''):
+    """A card row heading a page with a logo from the icon theme (LOGO_PX,
+    centred) and ``name`` centred under it; None when the theme lacks the
+    icon, so the card gets no row at all. ``row.image`` is the logo and
+    ``row.name_label`` the name (None when ``name`` is empty)."""
+    if not theme_has_icon(icon_name):
+        return None
+    from gi.repository import Gtk
+    from xx_ui import widgets
+
+    column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    column.set_halign(Gtk.Align.CENTER)
+    image = widgets.icon_image(icon_name, LOGO_PX)
+    image.set_halign(Gtk.Align.CENTER)
+    column.append(image)
+    label = None
+    if name:
+        label = widgets.wrap_label(name, 'xx-title', xalign=0.5)
+        label.set_justify(Gtk.Justification.CENTER)
+        column.append(label)
+    built = wide_row(column)
+    built.image = image
+    built.name_label = label
+    return built
 
 
 def slider_row(title: str, value_text: str, scale):
