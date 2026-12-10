@@ -169,6 +169,15 @@ record("CTRL + SHIFT + ALT + Delete", run(LOGIN1 .. " PowerOff b false"))
 record("SUPER + SHIFT + grave", run("sleep 0.1 && " .. LOGIN1 .. " Suspend b false"), { locked = true })
 record("SUPER + grave", run("loginctl lock-session"))
 
+-- piercing-dots' touch keys (bbe62c7) drive its touch-gestures.sh, which the
+-- desk does not start (it comes from execs.lua): the shell owns the phone's
+-- touch gestures (lisgd) and on-screen keyboard. Rotation lock would only
+-- flip a flag that touch-gestures.sh's auto-rotate reads, and that never
+-- runs here; the keyboard key would bring up wvkbd as a second keyboard
+-- beside the shell's. Both stay unbound in both modes.
+drop("XF86RotationLockToggle")
+drop("XF86ScreenSaver")
+
 if mode == "desk" then
     -- The top bar is the xx-desk-waybar user unit, not a setsid'd waybar.
     record("SUPER + R", run(

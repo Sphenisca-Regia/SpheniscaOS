@@ -62,6 +62,10 @@ have put there.
 - It starts no programs when it loads and registers no `hyprland.start` handler.
   piercing-dots' `execs.lua` is not loaded; the programs it would start that the
   desk keeps are units under `xx-desk.target` (see [Notify scripts](#notify-scripts)).
+- It does not load piercing-dots' `hyprland.lua`, only the modules under
+  `hyprland/` (`init.lua` lists them), so the optional per-machine
+  `~/.config/hypr/local.lua` that `hyprland.lua` loads last is never read on the
+  phone. The phone's own per-machine lines are the overlay and the device hook.
 - It restores `package.path` after loading the piercing-dots files.
 - It writes no files, and never runs piercing-dots' `install.sh`.
 - Each key is bound once: `keybinds.lua` records piercing-dots' binds, replaces the
@@ -95,6 +99,11 @@ On the phone, compared with piercing-dots:
 - **Power.** Power off and suspend go to logind over D-Bus, and the lock bind is
   `loginctl lock-session`.
 - **Top bar.** Super+R toggles the `xx-desk-waybar` unit (desk mode only).
+- **Touch keys.** piercing-dots binds `XF86RotationLockToggle` and `XF86ScreenSaver`
+  to `touch-gestures.sh rotation-lock` and `keyboard`. The phone binds neither, in
+  either mode: the script is not started (see [Notify scripts](#notify-scripts)), so
+  rotation lock would only flip a flag nothing reads, and the keyboard key would
+  open wvkbd as a second on-screen keyboard beside the shell's.
 - **Lock.** `misc:allow_session_lock_restore` is on, as in the handset profile: a
   reload re-reads it from the active profile, and a shell restarted while the session
   is locked must be able to take the lock back.
@@ -182,6 +191,12 @@ system update notice, in every mode, so the desk would show the same news
 twice. And the script's only ways to act on it are pacman or piercing-dots'
 `update-system.sh`; the shell's "Update now" runs SpheniscaOS' own update
 instead. The script stays in `scripts/` unused.
+
+`touch-gestures.sh` (lisgd gestures, the wvkbd keyboard and auto-rotation) is
+not started either. piercing-dots starts it from `execs.lua`, which the desk
+does not load, and the shell owns touch gestures and the on-screen keyboard on
+the phone. The script is in `scripts/` unused, and its two keys are not bound
+(see [Overlay](#overlay)).
 
 ## Packages
 

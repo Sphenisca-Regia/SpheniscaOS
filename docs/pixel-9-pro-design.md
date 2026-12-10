@@ -324,10 +324,10 @@ what lets the same files run on the workstations and the phone with no overlay
 beyond the phone's own.
 
 **Status (2026-12-09, lane desk-piercing).** Done, unverified on aarch64 hardware:
-- C5 hook: on branch `agent/host-profile` in piercing-dots, not yet merged.
+- C5 hook: merged into piercing-dots main (bbe62c7, the owner's merge).
 - Overlay and profile in `xx-wm/desk/`. The contract is in `xx-wm/desk/README.md`.
-- Package `packaging/xx-desk-piercing/`. Its piercing-dots pin is the C5 branch head
-  and moves to a main commit once C5 is merged.
+- Package `packaging/xx-desk-piercing/`. Its piercing-dots pin is main at bbe62c7
+  (convergence-r8, 2026-12-09).
 
 With C5, the monitor, DSI, goodix, workspace-pin and workstation-app lines never load
 on SpheniscaOS. The overlay keeps only what is the phone's own:

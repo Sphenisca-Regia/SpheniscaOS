@@ -24,7 +24,8 @@ NOTIFY_SCRIPTS = ('battery-notify.sh', 'bluetooth-notify.sh', 'network-notify.sh
                   'workspace-notify.sh')
 
 # The shape of piercing-dots' keybinds.lua: locals for the modifiers, the
-# binds the phone changes, one it drops in keyboard mode, gestures.
+# binds the phone changes, one it drops in keyboard mode, the two touch keys
+# (bbe62c7) it drops in both modes, gestures.
 PIERCING_BINDS = '''\
 local mainMod = "SUPER"
 local ctrlMod = "CTRL"
@@ -38,6 +39,8 @@ hl.bind(mainMod .. " + grave", hl.dsp.exec_cmd([[hyprlock]]))
 hl.bind(mainMod .. " + SHIFT + grave", hl.dsp.exec_cmd([[systemctl suspend]]), { locked = true })
 hl.bind(ctrlMod .. " + SHIFT + ALT + Delete", hl.dsp.exec_cmd([[systemctl poweroff]]))
 hl.bind("XF86AudioMute", hl.dsp.exec_cmd([[~/.scripts/Control-Scripts/volume.sh mute]]), { locked = true })
+hl.bind("XF86RotationLockToggle", hl.dsp.exec_cmd([[bash ~/.scripts/Control-Scripts/touch-gestures.sh rotation-lock]]))
+hl.bind("XF86ScreenSaver", hl.dsp.exec_cmd([[bash ~/.scripts/Control-Scripts/touch-gestures.sh keyboard]]))
 for workspace = 1, 10 do
     hl.bind(mainMod .. " + " .. workspace % 10, hl.dsp.focus({ workspace = tostring(workspace) }))
 end
@@ -45,6 +48,9 @@ hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
 hl.gesture({ fingers = 3, direction = "up", action = function() hl.exec_cmd("fuzzel") end })
 hl.gesture({ fingers = 4, direction = "down", action = "close" })
 '''
+
+# piercing-dots' touch keys: touch-gestures.sh is not started on the desk.
+TOUCH_KEYS = ('XF86RotationLockToggle', 'XF86ScreenSaver')
 
 BIND = re.compile(r'^CALL bind "([^"]*)" (.*)$')
 
@@ -128,6 +134,10 @@ class TestKeyboardMode:
         # No desk bar to toggle in keyboard mode.
         assert 'SUPER+R' not in binds
         assert 'xx-desk-waybar' not in dsp
+        # No touch-gestures.sh keys: the shell owns touch and the keyboard.
+        assert not set(TOUCH_KEYS) & set(binds)
+        assert 'touch-gestures' not in dsp
+        assert binds['XF86AudioMute']
 
     def test_one_three_finger_swipe(self, tmp_path):
         lines = _keyboard_mode(tmp_path, _desk_tree(tmp_path))
@@ -171,6 +181,8 @@ class TestKeyboardMode:
         binds = _binds(lines)
         assert len(binds) > 50 and 'SUPER+R' not in binds
         assert 'hyprlock' not in _dispatchers(lines)
+        assert not set(TOUCH_KEYS) & set(binds)
+        assert 'touch-gestures' not in _dispatchers(lines)
 
 
 @needs_lua
@@ -184,6 +196,8 @@ class TestDeskMode:
         assert 'xx-desk-waybar.service' in binds['SUPER+R'] or \
             'xx-desk-waybar.service' in _dispatchers(lines)
         assert 'chromium' in _dispatchers(lines)
+        assert not set(TOUCH_KEYS) & set(binds)
+        assert 'touch-gestures' not in _dispatchers(lines)
         assert len(_calls(lines, 'gesture')) == 3
         # The rest of the profile still loads: piercing-dots' modules, overlay.
         configs = '\n'.join(_calls(lines, 'config'))
@@ -200,6 +214,12 @@ class TestPackage:
         pd = src / 'piercing-dots'
         (pd / 'dots/hypr/hyprland').mkdir(parents=True)
         (pd / 'dots/hypr/hyprland/keybinds.lua').write_text(PIERCING_BINDS)
+        # bbe62c7: execs.lua starts touch-gestures.sh, hyprland.lua loads an
+        # optional ~/.config/hypr/local.lua last.
+        (pd / 'dots/hypr/hyprland/execs.lua').write_text(
+            'hl.exec_cmd([[bash ~/.scripts/Control-Scripts/touch-gestures.sh]])\n')
+        (pd / 'dots/hypr/hyprland.lua').write_text(
+            'require("hyprland/execs")\nlocal ok, err = pcall(require, "local")\n')
         (pd / 'LICENSE').write_text('MIT\n')
         menu = pd / 'resources/.scripts/PiercingXX-Settings-Menu'
         menu.mkdir(parents=True)
@@ -208,7 +228,7 @@ class TestPackage:
             (menu / f).write_text('#!/bin/sh\n')
         control = pd / 'resources/.scripts/Control-Scripts'
         control.mkdir(parents=True)
-        for f in NOTIFY_SCRIPTS + ('update-notify.sh',):
+        for f in NOTIFY_SCRIPTS + ('update-notify.sh', 'touch-gestures.sh'):
             (control / f).write_text('#!/bin/bash\n')
         (src / 'SpheniscaOS').symlink_to(XXWM.parent)
         pkg = tmp_path / 'pkg'
@@ -268,3 +288,21 @@ class TestPackage:
             lines = _keyboard_mode(tmp_path, root)
             assert 'SUPER+T' in _binds(lines)
             assert 'chromium' in _dispatchers(lines)
+
+    def test_touch_gestures_and_local_lua_stay_out(self, tmp_path):
+        # Owner, 2026-12-09: piercing-dots starts touch-gestures.sh from
+        # execs.lua and loads ~/.config/hypr/local.lua from hyprland.lua.
+        # The desk loads neither file, and no unit starts the script.
+        _, pkg = self._run(tmp_path, 'prepare; package')
+        dest = pkg / 'usr/share/xx-os/hypr/desk'
+        assert not (dest / 'piercing-dots/hyprland.lua').exists()
+        assert (dest / 'piercing-dots/hyprland/execs.lua').is_file()
+        assert (dest / 'scripts/Control-Scripts/touch-gestures.sh').is_file()
+        for f in ('init.lua', 'overlay.lua', 'keybinds.lua'):
+            text = (DESK / f).read_text()
+            code = '\n'.join(ln for ln in text.splitlines()
+                             if not ln.lstrip().startswith('--'))
+            assert 'execs' not in code and 'local.lua' not in code, f
+            assert not re.search(r'require\W+local\b', code), f
+        for unit in (pkg / 'usr/lib/systemd/user').glob('*.service'):
+            assert 'touch-gestures' not in unit.read_text(), unit.name

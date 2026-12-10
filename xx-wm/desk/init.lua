@@ -24,6 +24,8 @@ require("hyprland/host").use("sphenisca")
 -- piercing-dots' hyprland.lua, minus execs: its hyprland.start handler only
 -- runs when the compositor starts, never on the reload that docks, and the
 -- session-wide services it starts belong to the session, not to a profile.
+-- Also minus the optional ~/.config/hypr/local.lua it loads last: per-machine
+-- lines for the phone live in overlay.lua and its device file.
 require("hyprland/env")
 require("hyprland/general")
 -- piercing-dots' keybinds.lua with the phone's changes, each key bound once.

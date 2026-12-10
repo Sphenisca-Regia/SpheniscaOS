@@ -37,15 +37,16 @@ optdepends=(
 makedepends=(git)
 
 # Sources, each at a pinned commit.
-# - piercing-dots: the owner's desktop (MIT). The pin is the host-profile (C5)
-#   branch head until the owner merges it; then it moves to a main commit.
+# - piercing-dots: the owner's desktop (MIT). The pin is a main commit that
+#   has the host profile (C5) and the owner's touch-gesture binds; the desk
+#   keybinds drop those binds (see xx-wm/desk/README.md).
 # - SpheniscaOS: this repository, for xx-wm/desk/ (overlay, bar, wallpaper). For development,
 #   scripts/distro sets SPHENISCA_GIT to a local mirror (git+file://...) and
 #   SPHENISCA_COMMIT to the commit under test; PIERCING_DOTS_GIT and
 #   PIERCING_DOTS_COMMIT do the same for piercing-dots.
 #   The default SpheniscaOS pin is the main commit that brought in the
 #   convergence work (desk tree with keybinds.lua, xx-dock, the session target).
-_pd_commit=${PIERCING_DOTS_COMMIT:-d2d84c224a3884f8ffc7132b7baa7373061b14f7}
+_pd_commit=${PIERCING_DOTS_COMMIT:-bbe62c73a2769644fe8869078be43ab436020a66}
 _pd_git=${PIERCING_DOTS_GIT:-git+https://github.com/PiercingXX/piercing-dots.git}
 _commit=${SPHENISCA_COMMIT:-c4d8a6425eb749ad13490f1724c94e34aba208dc}
 _git=${SPHENISCA_GIT:-git+https://github.com/Sphenisca-Regia/SpheniscaOS.git}
