@@ -423,8 +423,9 @@ files is not enough to try PINs offline:
   in a root-only backup: a backup holding the pepper next to the user's
   files would let a copy of the wrap be searched offline again, which is
   what the pepper exists to stop. A reinstall therefore erases saved
-  passwords, and the user is told so in Settings → Screen lock ("They are
-  tied to this phone: reinstalling the system erases them."). Backup
+  passwords, and the user is told so in Settings → Screen lock ("Saved
+  passwords are tied to this phone: reinstalling the system erases
+  them."). Backup
   tooling must leave `/var/lib/xx-wm-helper/keyring-pepper/` out.
 
 Why this stays in Python: the helper is the one root process that

@@ -14,7 +14,8 @@ in a terminal, the same terminal-table path as system updates.
 Saved passwords (the login keyring, keyring_client) open with the PIN
 once after each restart; fingerprint never opens them. They are tied
 to this phone: the root helper's device secret is never backed up, so a
-reinstall makes them unreadable, and the note says so. When the root
+reinstall makes them unreadable, and the note says so ("Saved passwords
+are tied to this phone: …"). When the root
 helper's state was reset, the keyring sealed before it can't be opened:
 a "Saved passwords" row then offers a fresh keyring (the old files are
 moved aside by xx-keyring, never deleted).
@@ -421,12 +422,14 @@ def remove_pin(config, current: str,
                          'Could not remove the PIN.', on_async)
 
 
-KEYRING_ONCE_NOTE = ('Saved passwords open with your PIN once after each '
+KEYRING_ONCE_NOTE = ('Your PIN opens saved passwords once after each '
                      'restart. Fingerprint does not open them.')
 # The keyring is sealed under a device secret the root helper keeps and
 # never backs up (a backup would undo it), so a reinstall loses them.
-KEYRING_DEVICE_NOTE = ('They are tied to this phone: reinstalling the '
-                       'system erases them.')
+# It starts with "Saved passwords" (owner, 2026-12-09), so the PIN-once
+# sentence before it in the same row starts with "Your PIN" instead.
+KEYRING_DEVICE_NOTE = ('Saved passwords are tied to this phone: '
+                       'reinstalling the system erases them.')
 KEYRING_NOTE = KEYRING_ONCE_NOTE + ' ' + KEYRING_DEVICE_NOTE
 KEYRING_RESET_TITLE = 'Saved passwords'
 KEYRING_RESET_SUBTITLE = "From before the reset can't be opened"

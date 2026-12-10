@@ -533,12 +533,27 @@ class TestUserText:
     def test_a_reinstall_losing_them_is_said(self):
         import settings_lock
         note = settings_lock.KEYRING_DEVICE_NOTE
-        assert 'tied to this phone' in note
-        assert 'reinstalling the system erases them' in note
+        # Owner, 2026-12-09: it starts with "Saved passwords".
+        assert note == ('Saved passwords are tied to this phone: '
+                        'reinstalling the system erases them.')
         # One short sentence, after the PIN-once note in the same row.
         assert note.count('.') == 1 and note.endswith('.')
         assert settings_lock.KEYRING_NOTE == (
             settings_lock.KEYRING_ONCE_NOTE + ' ' + note)
+
+    def test_the_note_names_saved_passwords_without_starting_twice(self):
+        import settings_lock
+        sentences = [s.strip() for s in settings_lock.KEYRING_NOTE.split('.')
+                     if s.strip()]
+        assert sentences == [
+            'Your PIN opens saved passwords once after each restart',
+            'Fingerprint does not open them',
+            'Saved passwords are tied to this phone: reinstalling the '
+            'system erases them',
+        ]
+        # Only the last sentence starts with the row's subject.
+        assert [s for s in sentences if s.startswith('Saved passwords')] == [
+            sentences[-1]]
 
     def test_screen_lock_shows_it_with_the_pin_rows(self, monkeypatch):
         import settings_lock

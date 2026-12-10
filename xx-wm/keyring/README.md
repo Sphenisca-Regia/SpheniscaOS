@@ -196,8 +196,8 @@ Environment:
   under it. A backup of the pepper, root-only or not, would put it next
   to the files it protects and undo the point of it: a copy of the wrap
   plus a copy of the pepper can be searched offline. So the user is told
-  instead: Settings → Screen lock says "They are tied to this phone:
-  reinstalling the system erases them." under the PIN-once note
+  instead: Settings → Screen lock says "Saved passwords are tied to this
+  phone: reinstalling the system erases them." after the PIN-once note
   (`launcher/src/settings_lock.py`, `KEYRING_DEVICE_NOTE`).
 - **A phone with no PIN is protected by the pepper alone** (owner
   decision, 2026-12). Its `nopin` entry opens for anyone using the phone,
