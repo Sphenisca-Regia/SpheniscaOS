@@ -212,6 +212,15 @@ class TestTarget:
         for other in ('hypridle', 'swaync', 'polkit', 'dunst'):
             assert not [w for w in wants if other in w]
 
+    def test_xx_dock_starts_one_way_only(self):
+        # Owner, 2026-12-09: the session target starts xx-dock by name, so
+        # its unit has no [Install] section to enable as a second way.
+        unit = (HYPR.parent / 'dock' / 'units' / 'xx-dock.service').read_text(encoding='utf-8')
+        sections = [ln.strip() for ln in unit.splitlines() if ln.startswith('[')]
+        assert sections == ['[Unit]', '[Service]']
+        assert 'WantedBy' not in unit
+        assert 'xx-dock.service' in _unit(TARGET)['Wants']
+
     def test_clipboard_history_survives_mode_switches(self):
         # Owner, 2026-12-09: cliphist runs in every mode. The session target
         # starts it; nothing desk-only may own it, or leaving desk mode
