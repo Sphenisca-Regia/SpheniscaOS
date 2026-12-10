@@ -63,6 +63,6 @@ GTK widget tests run on a virtual display (`gtk4-broadwayd`) and skip cleanly wh
 | `xx-keyboard/` (a Stevia fork), `common/xx_phone/mmi.py`, the GNOME OSK layout | GPL-3.0-or-later ([`LICENSES/GPL-3.0-or-later.txt`](LICENSES/GPL-3.0-or-later.txt)) |
 | Documentation (`docs/`, the READMEs) | CC-BY-4.0 ([`LICENSES/CC-BY-4.0.txt`](LICENSES/CC-BY-4.0.txt)) |
 | Wayland protocol XML files | Their own MIT-style notices, inside each file |
-| The names SpheniscaOS, Sphenisca and XX-WM | [`TRADEMARKS.md`](TRADEMARKS.md) |
+| The names SpheniscaOS, Sphenisca and XX-WM, the wordmark and the logo | [`TRADEMARKS.md`](TRADEMARKS.md) |
 
 Every source file says its licence in its `SPDX-License-Identifier` line. Details and origins: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The licensor is Sphenisca Regia LLC.

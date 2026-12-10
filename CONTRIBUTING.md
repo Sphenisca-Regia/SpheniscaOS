@@ -65,7 +65,7 @@ One logical change per commit.
 | SpheniscaOS code | Mozilla Public License 2.0 ([`LICENSE`](LICENSE)) |
 | `xx-keyboard/`, `common/xx_phone/mmi.py`, the GNOME OSK layout | GPL-3.0-or-later, from upstream ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)) |
 | Documentation | CC-BY-4.0 ([`LICENSES/CC-BY-4.0.txt`](LICENSES/CC-BY-4.0.txt)) |
-| The names SpheniscaOS, Sphenisca and XX-WM | [`TRADEMARKS.md`](TRADEMARKS.md) |
+| The names SpheniscaOS, Sphenisca and XX-WM, the wordmark and the logo | [`TRADEMARKS.md`](TRADEMARKS.md) |
 
 Your contribution is published under the licence of the part it changes.
 

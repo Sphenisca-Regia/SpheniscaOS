@@ -1,7 +1,8 @@
 # sphenisca-logo
 
-The SpheniscaOS logo: the crowned penguin. This is the owner's own art, Sphenisca Regia LLC's.
-The MPL-2.0 of the source code grants no rights to it (MPL-2.0 § 2.3, `TRADEMARKS.md`).
+The SpheniscaOS logo: the crowned penguin. This is the owner's own art, Sphenisca Regia LLC's, and a
+trademark of Sphenisca Regia LLC (`TRADEMARKS.md`). The MPL-2.0 of the source code grants no rights to it
+(MPL-2.0 § 2.3).
 
 - `mark.png` is the source, copied byte for byte from the owner's brand sources
   (`penguin-crown/mark.png`, 520x540, RGB on pure black; sha256

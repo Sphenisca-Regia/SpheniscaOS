@@ -2,9 +2,10 @@
 
 > **Draft.** Counsel reviews this text before public use. The trademark owner is Sphenisca Regia LLC.
 
-"SpheniscaOS", "Sphenisca", "XX-WM" and the Sphenisca wordmark are trademarks of Sphenisca Regia LLC. The source
-code is under the Mozilla Public License 2.0 (a few parts under the GPL, see `THIRD_PARTY_NOTICES.md`), which does
-not grant any rights to these names or the wordmark (MPL-2.0 § 2.3). This page says how you may use them.
+"SpheniscaOS", "Sphenisca", "XX-WM", the Sphenisca wordmark and the crowned-penguin logo are trademarks of
+Sphenisca Regia LLC. The source code is under the Mozilla Public License 2.0 (a few parts under the GPL, see
+`THIRD_PARTY_NOTICES.md`), which does not grant any rights to these names, the wordmark or the logo (MPL-2.0 § 2.3).
+This page says how you may use them.
 
 ## Allowed without asking
 
@@ -23,7 +24,7 @@ not grant any rights to these names or the wordmark (MPL-2.0 § 2.3). This page 
   sponsors, certifies or endorses you, your product or your company, unless it has agreed in writing.
 - **No confusing names.** Do not use "Sphenisca" or a confusingly similar name for your own OS, app, company,
   domain or account.
-- **Do not alter the wordmark** beyond scaling it.
+- **Do not alter the wordmark or the logo** beyond scaling them.
 
 ## Questions
 
