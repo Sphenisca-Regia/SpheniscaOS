@@ -216,7 +216,8 @@ def _pacman_ok() -> str:
     for tool in ('pacman', 'bsdtar', 'unshare'):
         if not shutil.which(tool):
             return f'{tool} not found'
-    r = subprocess.run(['unshare', '--map-root-user', 'true'], capture_output=True, timeout=10)
+    r = subprocess.run(['unshare', '--map-root-user', 'true'], capture_output=True, timeout=10,
+                       check=False)
     if r.returncode:
         return 'no unprivileged user namespace'
     return ''
@@ -243,7 +244,8 @@ class _Root:
              '--cachedir', str(self.tmp / 'cache'), '--gpgdir', str(self.tmp / 'gnupg'),
              '--hookdir', str(self.tmp / 'hooks'), '--logfile', str(self.tmp / 'pacman.log'),
              '--noconfirm', '--noprogressbar', '-U', str(pkg)],
-            capture_output=True, text=True, timeout=60, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
+            capture_output=True, text=True, timeout=60, check=False,
+            env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
         assert r.returncode == 0, r.stdout + r.stderr
 
     @property
@@ -304,7 +306,8 @@ class TestRealPacman:
         r = _Root(tmp_path, options)
         shutil.copyfile(HOOK, tmp_path / 'hooks' / HOOK.name)
         libs = re.findall(r'(/\S+)', subprocess.run(
-            ['ldd', '/usr/bin/install'], capture_output=True, text=True, timeout=10).stdout)
+            ['ldd', '/usr/bin/install'], capture_output=True, text=True, timeout=10,
+            check=True).stdout)
         for f in ['/usr/bin/install', *libs]:
             dest = r.root / f.lstrip('/')
             dest.parent.mkdir(parents=True, exist_ok=True)
