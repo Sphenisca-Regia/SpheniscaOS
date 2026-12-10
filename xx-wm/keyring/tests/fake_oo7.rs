@@ -414,13 +414,8 @@ impl Phone {
             .write_all(stdin.as_bytes())
             .unwrap();
         let out = child.wait_with_output().unwrap();
-        for secret in ["1234", "5678", "2468"] {
-            for stream in [&out.stdout, &out.stderr] {
-                assert!(
-                    !String::from_utf8_lossy(stream).contains(secret),
-                    "a PIN reached the output"
-                );
-            }
+        for stream in [&out.stdout, &out.stderr] {
+            assert_no_pin(&String::from_utf8_lossy(stream), &self.root, "the output");
         }
         out
     }
@@ -443,7 +438,113 @@ fn assert_secret_stays_hidden(phone: &Phone, out: &Output, secret: &[u8]) {
     assert!(!String::from_utf8_lossy(&out.stderr).contains(&secret));
     let wrap = fs::read_to_string(phone.wrap()).unwrap();
     assert!(!wrap.contains(&secret));
-    assert!(!wrap.contains("1234"));
+    assert_no_pin(&wrap, &phone.root, "the wrap");
+}
+
+/// The PINs the tests use. Each is shorter than every value in
+/// [`RANDOM_HEX_LENS`].
+const PINS: [&str; 3] = ["1234", "5678", "2468"];
+
+/// Lengths of the lowercase-hex values the binary writes, all random or
+/// derived from random bytes: the pepper id and a salt (16 bytes), a
+/// nonce (24), the secret handed to oo7 (32) and a sealed master (32 plus
+/// the 16-byte tag).
+const RANDOM_HEX_LENS: [usize; 4] = [32, 48, 64, 96];
+
+/// `text` with what is random by design blanked out, so that a PIN search
+/// cannot hit it by chance:
+///
+/// - the phone's temp root, which holds this process's id (an error
+///   naming a file there prints it);
+/// - every token (a maximal run of ASCII letters and digits) that is all
+///   lowercase hex and exactly one of [`RANDOM_HEX_LENS`] long.
+///
+/// Nothing else is touched. A PIN printed on its own, inside a word, or
+/// glued to a hex value without a separator (which changes that token's
+/// length) is still there to be found. The only text that can hide a PIN
+/// is a hex value of exactly a random value's length with the PIN's
+/// digits inside it, and that cannot be told apart from chance.
+fn without_random(text: &str, root: &Path) -> String {
+    let text = text.replace(&*root.to_string_lossy(), "<root>");
+    let mut out = String::with_capacity(text.len());
+    let mut token = String::new();
+    let flush = |token: &mut String, out: &mut String| {
+        let random = RANDOM_HEX_LENS.contains(&token.len())
+            && token
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        out.push_str(if random { "<hex>" } else { token });
+        token.clear();
+    };
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() {
+            token.push(c);
+        } else {
+            flush(&mut token, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut token, &mut out);
+    out
+}
+
+/// The first of [`PINS`] found in `text` once the random values are out.
+fn pin_in(text: &str, root: &Path) -> Option<&'static str> {
+    let text = without_random(text, root);
+    PINS.into_iter().find(|pin| text.contains(pin))
+}
+
+fn assert_no_pin(text: &str, root: &Path, what: &str) {
+    if let Some(pin) = pin_in(text, root) {
+        panic!("the PIN {pin} reached {what}: {text:?}");
+    }
+}
+
+/// The check above, on text where the answer is known: random hex that
+/// contains a PIN's digits passes every time, and a PIN that leaks, alone
+/// or beside random values, fails.
+#[test]
+fn the_pin_check_ignores_random_hex_but_not_a_pin() {
+    let root = std::env::temp_dir().join("xxk-check-1234");
+    let hex_with = |pin: &str, len: usize| {
+        let mut s = "0abcdef9".repeat(len / 8);
+        s.replace_range(8..8 + pin.len(), pin);
+        s
+    };
+    let leaks = |text: &str| pin_in(text, &root).is_some();
+    // Random values of every length the binary writes, each holding a
+    // PIN, in a wrap and in an error naming a file under the root.
+    for pin in PINS {
+        let header = format!("xx-keyring-wrap 2 {}\n", hex_with(pin, 32));
+        let entry = format!(
+            "entry pin argon2id 64 1 1 {} {} {}\n",
+            hex_with(pin, 32),
+            hex_with(pin, 48),
+            hex_with(pin, 96)
+        );
+        let secret = hex_with(pin, 64);
+        assert!(!leaks(&format!("{header}{entry}")), "{header}{entry}");
+        assert!(!leaks(&secret));
+        let foreign = format!("xx-keyring: {}/share/x exists", root.display());
+        assert!(!leaks(&foreign), "{foreign}");
+    }
+    // Real leaks, each of them found.
+    let random = hex_with("0000", 32);
+    for pin in PINS {
+        for text in [
+            pin.to_owned(),
+            format!("{pin}\n"),
+            format!("xx-keyring: wrong PIN {pin}"),
+            format!("pin={pin};"),
+            format!("PIN{pin}"),
+            format!("{random}{pin}"),
+            format!("{pin}{random}"),
+            format!("entry pin argon2id 64 1 1 {random} {pin} {random}"),
+            format!("{} {pin}", root.display()),
+        ] {
+            assert!(leaks(&text), "{text:?} was not caught");
+        }
+    }
 }
 
 fn hex(b: &[u8]) -> String {

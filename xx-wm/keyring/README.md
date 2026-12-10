@@ -262,6 +262,13 @@ fake helper on a private bus socket. The cases are:
 - usage errors;
 - PINs, keys and the secret never reaching the output.
 
+The PIN search skips only what is random by design: the test's temp
+directory (it holds the process id) and lowercase hex tokens of exactly
+the lengths the binary writes (32, 48, 64 and 96 characters). Random hex
+holding "1234" then cannot fail a run by chance, while a PIN printed
+anywhere else, even glued to a hex value, is still found;
+`the_pin_check_ignores_random_hex_but_not_a_pin` checks both on fixed text.
+
 The unit tests (`src/ops.rs`, `src/store.rs`, `src/wrap.rs`) add a copy of
 the wrap without the pepper failing to open, and a crash injected before
 and after every rename of every PIN change path.
