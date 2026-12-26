@@ -38,10 +38,10 @@ The rules this review keeps:
 | 6 | First boot | Full, searchable time-zone list | S | Done (this branch) |
 | 7 | Notifications | History that survives a shell restart | M | Done (2026-12-26) |
 | 8 | Calls and SMS | Re-read the cell after registration changes | S | Not needed (ModemManager's signals do it) |
-| 9 | Touch and gestures | Audit against 44 px targets and 8 px spacing | M | Proposed |
+| 9 | Touch and gestures | Audit against 44 px targets and 8 px spacing | M | Button heights done (2026-12-26); 8 px spacing open |
 | 10 | Display power across rotation | Hold the frame while the output turns | L | Proposed (river) |
 | 11 | OSK and layouts | Input-purpose variants (email, URL, terminal) | M | Proposed (xx-keyboard) |
-| 12 | Security posture | Portal prompts that time out deny; SSH only on USB | S | Proposed |
+| 12 | Security posture | Portal prompts that time out deny; SSH only on USB | S | The shell's own prompts already end in no (pairing, system access, password); SSH on USB open |
 | 13 | Test and CI practice | Power A/B in the release checklist | S | Proposed |
 | 14 | Audio routing | UCM verbs per device; speaker protection | L | Per device |
 | 15 | GNSS | On-demand location through GeoClue | L | Deferred |
@@ -286,6 +286,13 @@ change. The first readings after a handover are often stale.
   since).
 
 The edge numbers stay lisgd's. **Cost: M.**
+
+**Button heights done (2026-12-26):** the shade's expand, "Clear all", month,
+edit and panel buttons, the app switcher's close button and the time-zone rows
+were 28 to 40 px high and are now 44. `tests/test_touch_targets.py` fails on
+any lower shell button. The quick tiles' chevron is still 34 px wide (it is as
+high as its tile): 44 would cut the tile's title short. Spacing was not
+checked.
 
 ## 10. Holding the frame across rotation
 
