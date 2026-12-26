@@ -237,7 +237,7 @@ def apply_backlight_pct_sync(pct: int) -> bool:
         except (OSError, ValueError):
             maximum = None
     if maximum:
-        return apply_backlight(max(1, round(pct * maximum / 100)),
+        return apply_backlight(backlight.pct_to_raw(pct, maximum),
                                device=path.parent.name if path else None,
                                sysfs_path=path)
     name = _backlight_name(path)
@@ -349,7 +349,7 @@ class ALSBrightness:
         if abs(ratio - self._last_ratio) < _CHANGE_THRESHOLD:
             return True
         self._last_ratio = ratio
-        self._ramp_to(max(1, round(ratio * self._max_brightness)))
+        self._ramp_to(backlight.pct_to_raw(ratio * 100, self._max_brightness))
         return True
 
     def _read_lux(self) -> float | None:

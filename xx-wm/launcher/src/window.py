@@ -1929,6 +1929,12 @@ class ShellWindow(Adw.ApplicationWindow):
             self._shade.apply_theme(resolve_appearance_preset(self.config))
             # The docked top bar shows the shade's notification count.
             self._shade.on_count_changed = self._on_shade_count
+            # Last, so restored rows get the theme and reach the count.
+            try:
+                from notification_history import NotificationHistory
+                self._shade.attach_history(NotificationHistory())
+            except Exception:
+                log_exc('window._ensure_shade: attach_history')
         return self._shade
 
     def _on_shade_count(self, count: int) -> None:

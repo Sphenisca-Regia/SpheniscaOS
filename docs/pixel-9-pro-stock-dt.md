@@ -172,6 +172,10 @@ work-area notes and are not relevant to a first boot.
 - **Resolution: confirmed.** ABL carries `Boot/Splash1280x2856.bmp` and
   `Boot/Splash1080x2424.bmp`, the caiman and tokay panel sizes, next to the string
   "failed to get framebuffer" (*sourced*, strings of the bootloader image).
+- **Confirmed on hardware, 2026-12-17,** on another person's caiman (*sourced*,
+  Omamobile PR #1581): DPP0's `RDMA_BASEADDR_P0` read `0xfac00000`, and a
+  simple-framebuffer there at 1280x2856 with stride 5120 filled the panel. The two
+  points below are what we knew before; our own first boot still repeats the check.
 - **Address 0xfac00000: not confirmed from stock.** It comes from the mainline tree's
   disabled `cont_splash_mem: splash@fac00000` (*sourced*, `T:PC:155-162`) and its commented
   caiman block (`reg = <0x0 0xfac00000 (1280 * 2856 * 4)>`, stride 1280*4, `a8r8g8b8`;

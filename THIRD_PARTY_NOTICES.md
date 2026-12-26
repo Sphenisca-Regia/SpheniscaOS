@@ -18,6 +18,11 @@ Text: `LICENSES/GPL-3.0-or-later.txt`.
 The MPL-2.0 files in this repository are not marked "Incompatible With Secondary Licenses", so they can be combined
 with these GPL parts (MPL-2.0 § 3.3).
 
+## Adapted from Omamobile (MIT)
+
+Parts of the shell, and the sleep files in `scripts/alarm/sleep/`, are adapted from Omamobile, Copyright (c) 2026
+Derek Ross. `xx-wm/THIRD_PARTY.md` lists each file, its source commit and the full MIT notice.
+
 ## Wayland protocol files
 
 Kept under their own licences (MIT-style), with their copyright lines inside each file:

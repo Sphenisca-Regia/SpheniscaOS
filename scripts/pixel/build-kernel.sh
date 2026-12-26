@@ -33,6 +33,7 @@ src=${XXOS_KERNEL_SRC:-$XXOS_PIXEL_WORK/src/$track}
 out=$(build_out "$track")
 fragment=$HERE/xxos-debian.config
 mainline_fragment=$HERE/xxos-mainline.config
+hardening_fragment=$HERE/xxos-hardening.config
 [ -d "$src" ] || die "no source at $src; run fetch-kernel.sh $track first"
 mkdir -p "$out"
 
@@ -164,6 +165,7 @@ build_mainline() {
     # in the same directory it keeps the module signing key, so the modules
     # of the first build load into it.
     frags="$fragment $mainline_fragment"
+    [ "$XXOS_HARDENING" = 1 ] && frags="$frags $hardening_fragment"
     if [ "$stage" = ramboot ]; then
         cpio=${XXOS_RAMBOOT_CPIO:-$out/initramfs.cpio}
         if [ -z "${XXOS_RAMBOOT_CPIO:-}" ]; then
@@ -189,6 +191,7 @@ build_mainline() {
     mk olddefconfig
     check_config "$bld/.config"
     check_config "$bld/.config" "$mainline_fragment"
+    [ "$XXOS_HARDENING" = 1 ] && check_config "$bld/.config" "$hardening_fragment"
     dtb=$(basename "$MAINLINE_DTB")
     if [ "$stage" = ramboot ]; then
         check_config "$bld/.config" "$ramboot_fragment"
@@ -221,6 +224,7 @@ build_mainline() {
     {
         echo "profile=$XXOS_BOOT_PROFILE"
         echo "panel=$XXOS_PANEL"
+        echo "hardening=$XXOS_HARDENING"
         echo "bootargs=$(xxos_bootargs)"
         echo "dtb=$MAINLINE_DTB"
     } >"$out/build.info"

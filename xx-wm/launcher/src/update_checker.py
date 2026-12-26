@@ -296,18 +296,23 @@ def count_updates() -> int | None:
     """Best-effort count of upgradable packages across the distros we
     target. None means unknown: no backend installed, every usable
     backend's index is stale, or the listing failed — callers must report
-    that as unknown, never as "up to date"."""
-    checks: list[tuple[str, list[str], Callable[[str], int]]] = [
+    that as unknown, never as "up to date".
+
+    The exit status decides whether an empty list means "none": it is 0,
+    or the one other status the tool uses for that (checkupdates 2, with 1
+    for a failed sync; ``pacman -Qu`` 1)."""
+    checks: list[tuple[str, list[str], Callable[[str], int], int]] = [
         ('apk', ['apk', 'list', '--upgradable'],
-         lambda out: sum(1 for line in out.splitlines() if line.strip())),
+         lambda out: sum(1 for line in out.splitlines() if line.strip()), 0),
         ('checkupdates', ['checkupdates'],
-         lambda out: sum(1 for line in out.splitlines() if line.strip())),
+         lambda out: sum(1 for line in out.splitlines() if line.strip()), 2),
         ('apt', ['apt', 'list', '--upgradable'],
-         lambda out: sum(1 for line in out.splitlines()[1:] if line.strip())),
+         lambda out: sum(1 for line in out.splitlines()[1:] if line.strip()),
+         0),
         ('pacman', ['pacman', '-Qu'],
-         lambda out: sum(1 for line in out.splitlines() if line.strip())),
+         lambda out: sum(1 for line in out.splitlines() if line.strip()), 1),
     ]
-    for binary, argv, parse in checks:
+    for binary, argv, parse, none_status in checks:
         if not shutil.which(binary):
             continue
         if not _index_fresh(binary):
@@ -318,6 +323,10 @@ def count_updates() -> int | None:
             result = subprocess.run(
                 argv, capture_output=True, text=True, timeout=120, check=False,
             )
+            if result.returncode not in (0, none_status):
+                _log.warning('update count via %s failed: exit %d',
+                             binary, result.returncode)
+                return None
             return parse(result.stdout)
         except (OSError, subprocess.TimeoutExpired) as e:
             _log.warning('update count via %s failed: %s', binary, e)
@@ -381,7 +390,7 @@ class UpdateChecker:
         self._checking = False
         self._config.set_update_last_check(time.time())
         if count is None:
-            _log.info('update check: status unknown (stale index)')
+            _log.info('update check: status unknown (stale index or failed check)')
         else:
             _log.info('update check: %d packages upgradable', count)
         report(count)

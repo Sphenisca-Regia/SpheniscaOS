@@ -98,6 +98,7 @@ install_data(
     'src/night_light.py',
     'src/nope_mode.py',
     'src/notif_daemon.py',
+    'src/notification_history.py',
     'src/notification_shade.py',
     'src/osk.py',
     'src/output_capture.py',

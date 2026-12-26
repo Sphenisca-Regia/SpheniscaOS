@@ -118,21 +118,23 @@ AOSP_MANIFEST_REF=cdef6011c8645d62360c08c557291cf54d930596
 # --- Mainline track -------------------------------------------------------------
 # The community Tensor G4 tree. It carries zumapro-caiman.dts (DECON panel
 # hand-off and the DP output enabled) and zumapro-tokay.dts. Head of the
-# branch as read on 2026-12-05: commit of 2026-11-30. The previous pin
-# (5d0958868d97, 2026-11-12) is no longer on the branch: it was rewritten.
+# branch as read on 2026-12-26. The previous pin was 9b8a7eeda5a2
+# (2026-11-30). The branch gets rewritten, so keep the source tree of a
+# build that worked.
 MAINLINE_URL=https://github.com/Trijal08/kernel-mainline.git
 MAINLINE_BRANCH=zumapro-google-caimito
-MAINLINE_REF=9b8a7eeda5a20fb6fff389154d9e9783ac310b26
+MAINLINE_REF=c3ce4bf6ee24ed794931e76ecd45973909e6f5bf
 MAINLINE_DEFCONFIG=zumapro_defconfig
 # Our board tree (scripts/pixel/dts/): the mainline one plus what Google's
 # bootloader needs. build-kernel.sh copies it into MAINLINE_DTS_DIR.
 MAINLINE_DTS_DIR=arch/arm64/boot/dts/exynos/google
 MAINLINE_DTB=exynos/google/xxos-zumapro-$DEVICE.dtb
 # The kernel patches build-kernel.sh applies (scripts/pixel/kernel-patches/),
-# in order: 0001 the built-in device tree for RAM boots; 0002 keeps three
-# clock gates open that a sibling board hung without (drop it to undo).
-MAINLINE_PATCHES="0001-arm64-boot-with-a-built-in-device-tree.patch
-    0002-clk-samsung-zuma-keep-gpio-and-usi-bus-gates-open.patch"
+# in order: 0001 the built-in device tree for RAM boots. There was a 0002 that
+# kept the PERIC0 GPIO and HSI0 USI2/3 clock gates open; from c3ce4bf6ee24 on
+# the tree runs both clock units in automatic gating mode, where the clock
+# framework no longer opens or closes those gates.
+MAINLINE_PATCHES="0001-arm64-boot-with-a-built-in-device-tree.patch"
 
 # Reference pin, not fetched by default: the caiman DisplayPort branch, head
 # of 2026-09-17 (read 2026-12-05). Its DT change is also in the main tree
@@ -198,6 +200,13 @@ case $XXOS_PANEL in
 splash | decon) ;;
 *) die "unknown XXOS_PANEL '$XXOS_PANEL' (splash or decon)" ;;
 esac
+# 1 adds xxos-hardening.config to the mainline build. Off until the plain
+# kernel has booted on the phone.
+XXOS_HARDENING=${XXOS_HARDENING:-0}
+case $XXOS_HARDENING in
+0 | 1) ;;
+*) die "unknown XXOS_HARDENING '$XXOS_HARDENING' (0 or 1)" ;;
+esac
 
 xxos_bootargs() { # the kernel command line for the current profile
     # The last console= is /dev/console; tty0 also shows the log on screen.
@@ -210,6 +219,9 @@ xxos_bootargs() { # the kernel command line for the current profile
     # mainline has no Tensor sleep sequence and "deep" was reported never to
     # wake on a Pixel 9a (tegu). Drop this line to undo.
     _ba="$_ba mem_sleep_default=s2idle"
+    # A panic restarts after 10 s instead of hanging, so with
+    # xxos.reset=bootloader it comes back to fastboot by itself.
+    _ba="$_ba panic=10"
     _ba="$_ba xxos.root=${XXOS_ROOT:-ram} xxos.device=$DEVICE"
     _ba="$_ba xxos.profile=$XXOS_BOOT_PROFILE xxos.reset=$XXOS_RESET_MODE"
     echo "$_ba${EXTRA_CMDLINE:+ $EXTRA_CMDLINE}"

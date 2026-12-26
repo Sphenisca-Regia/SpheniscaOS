@@ -1,0 +1,55 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0 AND MIT
+# Copyright (c) 2026 Derek Ross
+# Adapted from Omamobile's omamobile-caiman-cpuidle (MIT; the notice is in
+# xx-wm/THIRD_PARTY.md).
+#
+# systemd-sleep hook: the cores stay out of the deeper idle states (C2) while
+# the phone is in s2idle. On the Pixel 9a, C2 across s2idle sometimes never
+# woke; with it off, 300 of 300 sleeps came back (Omamobile's measurement,
+# not ours).
+#
+# pre:  every enabled state above state0 is disabled and noted.
+# post: the noted ones, and only those, are enabled again, so a state turned
+#       off by hand stays off.
+# A kernel without deeper states: nothing happens. A sleep written straight
+# to /sys/power/state skips this. To test C2 in a sleep on purpose, create
+# /etc/sphenisca/cpuidle-keep-across-sleep.
+#
+# SPHENISCA_ROOT: a scratch root for test-sleep-hooks.sh.
+root=${SPHENISCA_ROOT:-}
+note=$root/run/sphenisca/cpuidle-disabled-for-sleep
+keep=$root/etc/sphenisca/cpuidle-keep-across-sleep
+
+say() { echo "sphenisca-cpuidle: $*" >&2; }
+
+restore() {
+    [ -e "$note" ] || return 0
+    while read -r f; do
+        [ -e "$f" ] || continue
+        { echo 0 >"$f"; } 2>/dev/null || say "could not enable $f"
+    done <"$note"
+    rm -f "$note"
+}
+
+case "${1:-}" in
+pre)
+    # A note still here is from a sleep whose post never ran. Its states go
+    # back on first, or they would pass for ones turned off by hand.
+    restore
+    [ -e "$keep" ] && { say "$keep exists: idle states left alone"; exit 0; }
+    mkdir -p "${note%/*}"
+    for f in "$root"/sys/devices/system/cpu/cpu[0-9]*/cpuidle/state[1-9]*/disable; do
+        [ -e "$f" ] || continue
+        [ "$(cat "$f")" = 0 ] || continue
+        # Noted before the write: a kill in between leaves a note too many,
+        # which restore() tolerates, never a state left off for good.
+        echo "$f" >>"$note"
+        { echo 1 >"$f"; } 2>/dev/null || say "could not disable $f"
+    done
+    ;;
+post)
+    restore
+    ;;
+esac
+exit 0

@@ -24,6 +24,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 if _LAYER_SHELL:
     from gi.repository import Gtk4LayerShell as LayerShell
 
+import notification_history
 import shade_model
 from quick_actions import QuickActionsPanel
 from media_controls import MediaCard
@@ -1190,6 +1191,41 @@ class NotificationShade(Gtk.Window):
             self._drop_rows(set(oldest[:overflow]))
         self._sync_rows()
 
+    def attach_history(
+            self, history: notification_history.NotificationHistory) -> None:
+        """Fill the shade with the rows of the last run, then keep the file
+        in step. Rows already here are newer and stay on top."""
+        self._history = None
+        for index, record in enumerate(
+                history.load(self._config.notification_history_hours)):
+            if len(self._notifications) >= _MAX_SHADE_ROWS:
+                break
+            notif = Notification(
+                notification_history.RESTORED_ID_FLOOR + index,
+                record['app_name'], record['summary'], record['body'],
+                record['desktop_entry'])
+            notif.timestamp = notification_history.restored_time(record)
+            self._notifications.append(notif)
+            row = self._make_row(notif)
+            self._row_map()[notif.id] = row
+            self.list_box.append(row)
+        self._history = history
+        self._sync_rows()
+
+    def flush_history(self) -> None:
+        history = getattr(self, '_history', None)
+        if history is not None:
+            history.flush()
+
+    def _save_history(self) -> None:
+        history = getattr(self, '_history', None)
+        if history is None:
+            return
+        hours = self._config.notification_history_hours
+        history.save(notification_history.to_records(
+            self._notifications, hours, datetime.now().timestamp(),
+            _SHELL_INTERNAL_IDS) if hours > 0 else [])
+
     def dismiss(self, notif_id: int, notify_daemon: bool = True) -> None:
         if self._drop_rows({notif_id}):
             self._sync_rows()
@@ -1229,7 +1265,8 @@ class NotificationShade(Gtk.Window):
 
         Daemon-driven removals and shell-internal rows never echo here.
         """
-        if notif_id in _SHELL_INTERNAL_IDS:
+        if (notif_id in _SHELL_INTERNAL_IDS
+                or notif_id >= notification_history.RESTORED_ID_FLOOR):
             return
         daemon = getattr(self, '_notif_daemon', None)
         if daemon is None:
@@ -1244,6 +1281,10 @@ class NotificationShade(Gtk.Window):
 
         Rows are inserted and removed one at a time; only this cheap pass
         runs over the list, never a rebuild."""
+        try:
+            self._save_history()
+        except Exception:
+            log_exc('notification_shade._sync_rows: _save_history')
         total = len(self._notifications)
         on_count = getattr(self, 'on_count_changed', None)
         if callable(on_count):

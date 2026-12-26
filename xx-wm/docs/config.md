@@ -90,6 +90,7 @@ migration steps are ever required.
 | `sound_notifications` | bool | `true` | Play `notify.ogg` on notifications (DnD, mutes, and `suppress-sound` still win). |
 | `muted_apps` | dict | `{}` | `{app_id: until_epoch}` from "Disable for…" — notifications are discarded until the deadline. Expires silently; excluded from backups. |
 | `lock_screen_notifications` | string | `"summary"` | What the lock's glance shows of the newest notifications (three cards, then a "N more from …" line): `summary` (the app and the summary; a tap opens the card to the whole summary), `full` (an opened card also shows the body), `private` (the app and "Unlock to read"), `count` (one line, no cards), or `off`. Hidden while DnD is active. Unknown values read as `summary`. Included in backups. |
+| `notification_history_hours` | int | `24` | How long the shade's rows survive a restart of the shell (every update restarts it). They are kept, text included, in `~/.local/state/xx-wm/notifications.json` (0600, 100 rows at most); the age is checked at each write and at the start. Resident and transient notifications and the shell's own state rows are never written, a dismissed row leaves the file with the next write, and restored rows keep no action buttons. `0` writes nothing and removes the file. 0 to 168; other values read as 24. Device-local: never exported in backups. |
 
 ### Notification shade tiles
 

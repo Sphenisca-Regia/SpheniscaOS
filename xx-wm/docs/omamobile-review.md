@@ -7,6 +7,11 @@ Its phone, telephony and messaging apps are GPL-3.0-or-later. Their READMEs
 informed this review, but none of their code was read for reuse. Its
 Hyprland patches are ideas only.
 
+**Refreshed 2026-12-26** against commit `44633f1e` (185 commits later) and the
+open Pixel 9 Pro pull request #1581 at `78be360a`. What that added is in
+"Refresh, 2026-12-26" near the end. Phone facts from the pull request are in
+[`../../docs/pixel-9-bringup.md`](../../docs/pixel-9-bringup.md).
+
 Areas are ranked by value to XX-WM against cost. Cost: **S** is under a
 day, **M** a few days, **L** a week or more or needs compositor work.
 "Done" names the commit on `agent/xxwm-omamobile`.
@@ -31,8 +36,8 @@ The rules this review keeps:
 | 4 | Install and update UX | Battery gate on every update path | S | Done (3646bfc0) |
 | 5 | Autorotate and sensors | A rotation policy with lock, hold-while-locked, sensor release | L | Proposed |
 | 6 | First boot | Full, searchable time-zone list | S | Done (this branch) |
-| 7 | Notifications | History that survives a shell restart | M | Proposed |
-| 8 | Calls and SMS | Re-read the cell after registration changes | S | Proposed |
+| 7 | Notifications | History that survives a shell restart | M | Done (2026-12-26) |
+| 8 | Calls and SMS | Re-read the cell after registration changes | S | Not needed (ModemManager's signals do it) |
 | 9 | Touch and gestures | Audit against 44 px targets and 8 px spacing | M | Proposed |
 | 10 | Display power across rotation | Hold the frame while the output turns | L | Proposed (river) |
 | 11 | OSK and layouts | Input-purpose variants (email, URL, terminal) | M | Proposed (xx-keyboard) |
@@ -228,6 +233,12 @@ empties the shade.
 
 **Cost: M.**
 
+**Done (2026-12-26):** `launcher/src/notification_history.py`. 100 rows, 24 h,
+0600, `0` turns it off and deletes the file. Muted apps never reach the shade's
+rows, so they never reach the file; transient and resident notifications are
+skipped. Text is stored, as Omamobile does. A restored row has no action
+buttons. Tests: `tests/test_notification_history.py`.
+
 ## 8. Calls and SMS
 
 **Omamobile** (from its apps' READMEs):
@@ -271,7 +282,8 @@ change. The first readings after a handover are often stale.
 
 - A one-off audit of shell surfaces against the 44 px and 8 px rules, as a
   test over the CSS min sizes where it can be one.
-- Skip the wake on a near proximity reading, which stops pocket wakes.
+- Skip the wake on a near proximity reading, which stops pocket wakes (done
+  since).
 
 The edge numbers stay lisgd's. **Cost: M.**
 
@@ -384,6 +396,76 @@ OSK's input method, not part of the shell.
 
 **XX-WM:** `settings_display.py`, `settings_charging.py` (charge limit)
 and the About section already cover it, and more. Nothing to adopt.
+
+## Refresh, 2026-12-26
+
+The project moved to its own organisation and added phones (Pixel 10 and 11,
+Galaxy, Motorola, Xiaomi) and on-device AI packages. Its latest release is
+still the developer preview of 2026-11-24.
+
+**Taken:**
+
+| What | Where |
+|---|---|
+| s2idle only, C2 and Wi-Fi sleep hooks, reboot watchdog (MIT, adapted) | `scripts/alarm/sleep/` |
+| The Pixel 9 Pro panel's real brightness range (120 to 3271) | `launcher/src/backlight.py` |
+| A failed update check is not "up to date" | `launcher/src/update_checker.py` |
+| Notification history (§7) | `launcher/src/notification_history.py` |
+
+**Left out:**
+
+- *Charge guard:* our kernel's charger driver already applies the device
+  tree's temperature table.
+- *Power off at critical battery:* only after a test shows that a powered-off
+  9 Pro stays off. If the PMIC restarts it, the phone loops and uses up slot
+  B's tries.
+- *CPU governor `rate_limit_us`:* no measured gain.
+- *Clock-sync fix:* for systemd-networkd, which we do not use.
+- *Monitor output plan:* research only there; our pinned kernel already has
+  the driver.
+- *On-device AI, new phones:* outside this project.
+
+## Apps, 2026-12-26
+
+A look at omamobile's own apps: omatel (`6ecceb9`), omaphone (`599598a`),
+omamessages (`7f172fa`) and omacam (`4146803`). All four are GPL-3.0, so only
+behaviour was taken and no code. Speed and reliability came first. Nothing
+here has run on a phone yet.
+
+Reliability:
+
+- **Texts:** the message database now syncs every commit. A text that cannot
+  be saved (full disk) stays on the modem, is tried again with growing gaps,
+  and the owner is told once. A modem that appears late is checked for
+  waiting texts.
+- **Notes:** saves run in order on one worker. A failed save shows "Not
+  saved" and is retried, and closing the window waits for writes.
+- **Clock:** only a damaged database is set aside. A full disk or a lock no
+  longer costs the alarms.
+- **Settings, drafts and stores** in most apps go through
+  `common/xx_phone/files.py`: write, sync, then rename, so a power cut leaves
+  the old file or the new one.
+- **Call history** is readable by its owner only.
+
+Speed and battery:
+
+- Clock, auth, auto, dialer rules and calendar stop their timers while the
+  window is not shown (`common/xx_ui/ticker.py`). The audiobook player does
+  the same.
+- The text service no longer wakes every 5 seconds: a timer exists only when
+  a resend is due.
+- Files builds the first 60 rows of a folder at once and the rest while idle.
+- Health data is imported in one transaction instead of one per day.
+
+Look and use:
+
+- Contacts: hold a number, address or date to copy it.
+- Weather names the day when a reading is not from today.
+- The music loading line stands still when animations are off.
+
+Ideas left for later: one background service for calls and texts, "reply with
+a message" on the answer screen, a text part counter, pictures from unknown
+senders only after a tap, and group messages.
 
 ## Not adopted
 

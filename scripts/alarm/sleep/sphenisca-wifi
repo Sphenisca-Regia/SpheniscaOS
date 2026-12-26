@@ -1,0 +1,44 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0 AND MIT
+# Copyright (c) 2026 Derek Ross
+# Adapted from Omamobile's omamobile-caiman-wifi (MIT; the notice is in
+# xx-wm/THIRD_PARTY.md).
+#
+# systemd-sleep hook: on the Pixel 9 Pro the BCM4390's firmware can come back
+# from D3 mute (every command times out), so brcmfmac is unloaded for the
+# sleep and loaded after it. NetworkManager reconnects by itself.
+#
+# Only when brcmfmac is a module. Our kernel builds it in today
+# (CONFIG_BRCMFMAC=y), and then this does nothing:
+# docs/pixel-9-bringup.md 3.9.
+#
+# SPHENISCA_ROOT: a scratch root for test-sleep-hooks.sh.
+root=${SPHENISCA_ROOT:-}
+mark=$root/run/sphenisca/wifi-unloaded-for-sleep
+
+say() { echo "sphenisca-wifi: $*" >&2; }
+loaded() { grep -q '^brcmfmac ' "$root/proc/modules" 2>/dev/null; }
+
+case "${1:-}" in
+pre)
+    rm -f "$mark"
+    loaded || exit 0
+    mkdir -p "${mark%/*}"
+    # Marked before the unload: a kill in between still reloads it after.
+    : >"$mark"
+    # brcmfmac_wcc uses brcmfmac, so it goes first; it may not be loaded.
+    timeout 20 rmmod brcmfmac_wcc 2>/dev/null
+    timeout 20 rmmod brcmfmac 2>/dev/null
+    if loaded; then
+        say "brcmfmac would not unload; sleeping with it"
+        modprobe brcmfmac_wcc 2>/dev/null
+        rm -f "$mark"
+    fi
+    ;;
+post)
+    [ -e "$mark" ] || exit 0
+    rm -f "$mark"
+    modprobe brcmfmac || say "brcmfmac did not load after the sleep"
+    ;;
+esac
+exit 0

@@ -1458,6 +1458,12 @@ class XXWMApplication(Adw.Application):
                 desk.shutdown()
             except Exception:
                 pass
+        shade = getattr(shell, '_shade', None)
+        if shade is not None:
+            try:
+                shade.flush_history()
+            except Exception:
+                log_exc('main.do_shutdown: shade.flush_history')
         try:
             from config import flush_saves
             flush_saves()

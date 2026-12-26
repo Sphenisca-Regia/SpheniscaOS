@@ -46,7 +46,7 @@ if ! command -v fastboot &>/dev/null; then
     exit 1
 fi
 
-if ! fastboot devices | grep -q .; then
+if [[ -z "$(fastboot devices)" ]]; then
     echo "ERROR: no device in fastboot mode."
     echo "  Put FP5 into fastboot: power off, then hold Power + Vol-Down"
     echo "  Or from adb: adb reboot bootloader"
