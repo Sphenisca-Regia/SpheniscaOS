@@ -340,7 +340,7 @@ class HomeLauncher(Gtk.Box):
         return actions
 
     def _make_edit_row(self, slot: dict, idx: int, total: int) -> Gtk.Widget:
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         row.add_css_class('home-edit-row')
         row.set_hexpand(True)
 
