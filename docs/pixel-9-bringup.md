@@ -99,9 +99,10 @@ driver on 6.1), because Panthor already runs on G4 there.
 The owner's phone (*reported*, adb on 2026-12-05): `caiman`, hardware MP1.0, SKU
 GEC77, stock Android 16 build CP1A.260505.005 (security patch 2026-05-05), bootloader
 `ripcurrentpro-16.4-14791556`, baseband `g5400c-251201-260127-B-14784805`, kernel
-6.1.145-android14-11, 16 GB RAM, 8 CPUs, running slot `_a`, **bootloader locked**. The
-bootloader and radio versions match the file names in Google's factory image for that
-build (*sourced*, 3.5).
+6.1.145-android14-11, 16 GB RAM, 8 CPUs, running slot `_a`. The bootloader was locked
+then and was **unlocked later that day** (*sourced*, `getvar unlocked` before and after,
+in `device-state/` in the work area). The bootloader and radio versions match the file
+names in Google's factory image for that build (*sourced*, 3.5).
 
 What differs between the two phones:
 
@@ -498,7 +499,9 @@ is flashed again only when the DTB or the layout changes.
 
 ### 3.5 Unlocking, and the way back to stock
 
-The owner's 9 Pro is **locked** and runs stock Android (*reported*).
+The owner's 9 Pro has been **unlocked** since 2026-12-05 and keeps stock Android on slot
+A (*sourced*, the device-state notes in the work area). Steps 1 and 2 are done; they stay
+here for another phone.
 
 1. In stock Android: Settings, About phone, tap Build number 7 times; then Developer
    options, enable **OEM unlocking** (*assumed*, the usual Pixel path). If it is greyed
@@ -851,8 +854,9 @@ an open problem on every Tensor port.
   Built again there on 2026-12-26 at the new pin `c3ce4bf6` (Linux 7.4.0-rc6), no
   warnings: caiman plain (`Image.gz` 14,006,436 bytes), caiman with
   `XXOS_HARDENING=1` (14,757,744 bytes), and tokay plain, which was built before USB
-  storage was added to the config. Kernels only: the RAM-boot relink and the boot images
-  have not been redone, so 7.5 still describes the old pin.
+  storage was added to the config. The caiman plain build's initramfs, RAM-boot relink and
+  boot images were made the same day (`out/caiman/mainline-2026-12-26/`, 7.5). Nothing
+  at this pin has booted yet.
 - Work area: `/media/Working-Storage/xxos-pixel` (`XXOS_PIXEL_WORK`), outside the
   repo. Builds and images go to `out/<device>/<track>/`. Expect tens of GB for the
   downstream tree with its toolchains (*assumed*), under 2 GB for a shallow mainline
@@ -918,7 +922,9 @@ Google's factory image for the installed build is already downloaded and verifie
 still go ahead). *Rollback:* none needed.
 Mainline done 2026-12-05 (`out/caiman/mainline-real/`): both config checks passed (and
 the RAM-boot one), the RAM-boot image is 24,688 KiB, the plan passed its check, footers
-and dtbo as in 7.5. Downstream not built yet.
+and dtbo as in 7.5. Done again 2026-12-26 at the new pin
+(`out/caiman/mainline-2026-12-26/`): the same checks passed, the RAM-boot image is
+24,912 KiB. Downstream not built yet.
 
 **Bench 0. Unlock and inventory. ~1 h.**
 In stock Android enable OEM unlocking; note the build (CP1A.260505.005 on
@@ -939,7 +945,7 @@ silent: flip the plug; still silent, check the switch is on 1.8 V. *Rollback:* t
 setting stays until turned off while unlocked.
 
 **Boot 1. Mainline, RAM boot, RAM root, display by simplefb. ~1 to 2 h.**
-P3: `fastboot boot out/caiman/mainline-real/images/ramboot/boot.img` (step 2 of
+P3: `fastboot boot out/caiman/mainline-2026-12-26/images/ramboot/boot.img` (step 2 of
 `FLASH-PLAN.txt`; written out in 7.5). Writes nothing; slot A stays active.
 *Go:* the desk sees `1d6b:0104`, `/dev/ttyACM0` and an NCM link; shell at
 `172.16.42.1`. `/run/xxos/init.log` says the reboot mode was set (3.8) and which
@@ -1031,11 +1037,12 @@ The steps for Boot 1, written out. Every phone command carries its register id
 our RAM-only kernel; they write nothing to storage (the init sets every disk
 read-only, 4.1). Nothing here makes a slot active, flashes or erases.
 
-**Image.** `out/caiman/mainline-real/images/ramboot/boot.img` in the work area,
-25,280,512 bytes (24,688 KiB; the limit is 64 MiB), built 2026-12-05 on the build
-machine: mainline pin (Linux 7.4.0-rc4), serial profile, RAM root, reset mode on,
-`mem_sleep_default=s2idle`, Panthor's firmware from linux-firmware. SHA-256
-`da721f95ca529c5f1b592598f98af96823c6ea1a2b6c49833f54c23db67bf0e5` (also in
+**Image.** `out/caiman/mainline-2026-12-26/images/ramboot/boot.img` in the work area,
+25,509,888 bytes (24,912 KiB; the limit is 64 MiB), built 2026-12-26 on the build
+machine: mainline pin `c3ce4bf6` (Linux 7.4.0-rc6), serial profile, RAM root, reset
+mode on, `mem_sleep_default=s2idle`, `panic=10` (3.8), Panthor's firmware from
+linux-firmware. SHA-256
+`18ae7f3c49b8052112bd9f317ff871cdcc5fe5dd5c89cc2e6a3b7181d1aa26e7` (also in
 `images/SHA256SUMS`; check it on the desk before step 2). AVB footer: rollback index
 1777939200 and security patch level 2026-05-05, equal to stock's (3.2); signed with
 our RSA-2048 test key, not stock's RSA-4096 one, which an unlocked phone accepts
@@ -1063,7 +1070,7 @@ fastboot getvar current-slot   # P4, owner OK at the time: must say a
 
 **2. The RAM boot.**
 ```
-fastboot boot /media/Working-Storage/xxos-pixel/out/caiman/mainline-real/images/ramboot/boot.img   # P3, owner OK at the time
+fastboot boot /media/Working-Storage/xxos-pixel/out/caiman/mainline-2026-12-26/images/ramboot/boot.img   # P3, owner OK at the time
 ```
 `fastboot` should print `Sending 'boot.img'`, `OKAY`, then `Booting`, `OKAY`. If the
 transfer stalls or the bootloader hangs: note the size, hold the keys (step 6), do not
@@ -1257,10 +1264,8 @@ compared afterwards. The evidence of this boot records both anyway.
    three short USB-C cables. Install on the desk: `debian-archive-keyring` and
    `shellcheck` (copies sit in the work area meanwhile), and `repo` if the AOSP
    manifest is wanted.
-7. **Unlock the 9 Pro.** These notes disagree: 3.3 records flags read after an unlock
-   on 2026-12-05, and this item said "it is locked". Read `getvar unlocked` (P4) before
-   Bench 0. If it is locked: unlocking wipes it (3.5). Recommended: yes,
-   at Bench 0, with the factory zip already verified as the way back.
+7. **Unlock the 9 Pro.** Done 2026-12-05: the saved `getvar unlocked` says `no` before
+   and `yes` after (3.5). 7.5 step 1 reads it again (P4) before the first RAM boot.
 8. **Which Mali firmware the mainline GPU gets.** Now the linux-firmware file
    `arm/mali/arch11.8/mali_csffw.bin` at a pinned commit, fetched into the work area
    at build time with its SHA-256 checked and never committed (*decision*, research
