@@ -105,6 +105,16 @@ def test_mark_read_and_open_thread_use_no_reply_type():
     assert seen == [(True, None), (True, None)]
 
 
+def test_resend_names_the_row():
+    conn = FakeConnection([FakeReply(())])
+    seen = []
+    TxxtClient(conn).resend(7, lambda ok, err: seen.append((ok, err)))
+    call = last_call(conn)
+    assert (call["method"], call["params"].unpack()) == ("Resend", (7,))
+    assert call["reply_type"] is None
+    assert seen == [(True, None)]
+
+
 def test_void_error_reports_false():
     conn = FakeConnection([FakeReply(error=RuntimeError("gone"))])
     seen = []

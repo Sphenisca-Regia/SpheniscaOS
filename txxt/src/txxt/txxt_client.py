@@ -6,7 +6,7 @@ store behind the daemon: outbound traffic goes through ``Send``,
 read state through ``MarkRead``, and every refresh is driven by the
 ``MessagesChanged`` signal — no polling. Method shapes mirror the
 exact introspection XML in :mod:`txxt.daemon` (``Send(s address,
-s body) -> (x message_id)``; ``SendMms(as recipients, s text,
+s body) -> (x message_id)``; ``Resend(x message_id)``; ``SendMms(as recipients, s text,
 as file_paths) -> (x message_id)``; ``FetchMms(x message_id) ->
 (s media_path)``; ``OpenThread(x)`` / ``MarkRead(x)``;
 ``MessagesChanged(as)``).
@@ -70,6 +70,12 @@ class TxxtClient:
             self._connection, "Send",
             GLib.Variant("(ss)", (address, body)),
             REPLY_MESSAGE_ID, SEND_TIMEOUT_MS, _done,
+        )
+
+    def resend(self, message_id: int, callback=None) -> None:
+        """Try one unsent text again; callback gets (ok, error)."""
+        self._void_call(
+            "Resend", GLib.Variant("(x)", (int(message_id),)), callback,
         )
 
     def send_mms(

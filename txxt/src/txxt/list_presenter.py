@@ -28,9 +28,9 @@ from txxt import conversations_core as core
 #: Title for a conversation with no remote participant (Android parity).
 UNTITLED = "(no recipient)"
 
-#: An outgoing row still unsent after this long counts as held by the
-#: retry queue (it matches the daemon's maximum backoff step), so the
-#: thread offers a Retry action. Younger unsent rows are still queued.
+#: An outgoing row still unsent after this long (the daemon's maximum
+#: backoff step) offers a Retry action. The daemon may have given up on
+#: it, be backing off or be waiting for a modem; the row cannot tell.
 HELD_AFTER_MILLIS = 15 * 60 * 1000
 
 THREAD_URI_SCHEME = "io.piercingxx.TxxT"
@@ -247,11 +247,10 @@ def message_state(
     """(delivery label, show_retry) for one thread row.
 
     Inbound rows carry no label (the timestamp is the whole state).
-    Outbound rows still inside the backoff window read Queued; rows
-    the retry queue has held past :data:`HELD_AFTER_MILLIS` read
-    Held with a Retry action. Retrying a held row is safe: held
-    entries never fire again, so the fresh send cannot duplicate one
-    already in flight.
+    Outbound rows read Queued at first and, past
+    :data:`HELD_AFTER_MILLIS`, Not sent yet with a Retry action. Retry
+    is safe in every case: the daemon sends that same row again
+    (``Resend``), never a second copy.
     """
     if (direction or "").upper() != "OUTGOING":
         return "", False
@@ -259,7 +258,7 @@ def message_state(
         return "Sent", False
     age = now_millis - (timestamp_millis or now_millis)
     if age > HELD_AFTER_MILLIS:
-        return "Held — not sent", True
+        return "Not sent yet", True
     return "Queued", False
 
 

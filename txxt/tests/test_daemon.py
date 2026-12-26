@@ -8,6 +8,7 @@ small fake modem buses; no display, no live D-Bus.
 import fcntl
 import os
 
+import pytest
 from gi.repository import GLib
 
 from txxt import blocking, daemon, mm_client
@@ -938,6 +939,174 @@ class TestRetryRace:
         for worker in workers:
             worker.join(timeout=30)
         assert sent == ["once"]
+
+
+class TestNoModem:
+    """Without a modem nothing was tried: rows wait and lose no attempt."""
+
+    def _daemon(self, store, sender, now):
+        bus = FakeBusForPump()
+        modems, bus.objects = bus.objects, {}
+        d = daemon.Daemon(
+            store, system_bus_fn=lambda: bus, session_bus_fn=lambda: None,
+            sender=sender, retry=RetryQueue(now_millis=lambda: now[0]),
+        )
+        return d, lambda: bus.objects.update(modems)
+
+    def _wait_long(self, d, now, sent):
+        for _ in range(daemon.RETRY_MAX_ATTEMPTS * 3):
+            now[0] += daemon.RETRY_WAITING_RECHECK_MS + 1
+            assert d.pump_retry().resend_waiting == 1
+        assert sent == [] and d._retry.held_items() == []
+
+    def test_long_wait_then_sent_once_when_the_modem_comes(self):
+        now, sent, store = [0], [], Store.memory()
+        d, plug_in = self._daemon(
+            store, lambda b, m, a, t: sent.append(t) or (True, "/s/1"), now)
+        mid = d.send_message("+1555", "later")
+        self._wait_long(d, now, sent)
+        plug_in()
+        d.startup_reconcile()  # what on_mm_object_added runs
+        assert d.pump_retry().resent == 1  # at once, not at the next recheck
+        now[0] += daemon.RETRY_MAX_DELAY_MS * 2
+        d.startup_reconcile()
+        d.pump_retry()
+        assert sent == ["later"]
+        assert store.get_message(mid).sent is True
+
+    def test_missed_arrival_is_found_by_the_recheck(self):
+        now, sent = [0], []
+        d, plug_in = self._daemon(
+            Store.memory(),
+            lambda b, m, a, t: sent.append(t) or (True, "/s/1"), now)
+        d.send_message("+1555", "later")
+        plug_in()
+        assert d.pump_retry().resent == 0
+        now[0] += daemon.RETRY_WAITING_RECHECK_MS
+        assert d.pump_retry().resent == 1
+
+    def test_real_failures_after_the_wait_still_hold(self):
+        now, sent = [0], []
+        d, plug_in = self._daemon(
+            Store.memory(),
+            lambda b, m, a, t: sent.append(t) or (False, "no signal"), now)
+        d.send_message("+1555", "later")
+        for _ in range(3):
+            now[0] += daemon.RETRY_WAITING_RECHECK_MS + 1
+            d.pump_retry()
+        plug_in()
+        for _ in range(daemon.RETRY_MAX_ATTEMPTS + 3):
+            now[0] += daemon.RETRY_MAX_DELAY_MS + 1
+            d.pump_retry()
+        assert len(sent) == daemon.RETRY_MAX_ATTEMPTS
+        assert len(d._retry.held_items()) == 1
+
+    def test_modem_arrival_leaves_real_backoff_alone(self):
+        queue = RetryQueue(now_millis=lambda: 0)
+        queue.mark_attempted(queue.add("+1555", "failed", 1))
+        queue.defer(queue.add("+1555", "waited", 2))
+        queue.release_waiting("SMS")
+        assert [item.body for item in queue.due()] == ["waited"]
+
+
+class TestResend:
+    """Retry in the thread sends the same row, never a second copy."""
+
+    def _daemon(self, store, results, sent, now, **kwargs):
+        def _sender(bus, modem, address, body):
+            sent.append((address, body))
+            return results.pop(0) if results else (True, "/s/1")
+
+        kwargs.setdefault("system_bus_fn", FakeBusForPump)
+        return daemon.Daemon(
+            store, session_bus_fn=lambda: None, sender=_sender,
+            retry=RetryQueue(now_millis=lambda: now[0]), **kwargs)
+
+    def test_held_row_goes_out_again(self):
+        now, sent, store = [0], [], Store.memory()
+        fails = [(False, "no signal")] * daemon.RETRY_MAX_ATTEMPTS
+        d = self._daemon(store, fails, sent, now)
+        mid = d.send_message("+1555", "hi")
+        for _ in range(daemon.RETRY_MAX_ATTEMPTS):
+            now[0] += daemon.RETRY_MAX_DELAY_MS + 1
+            d.pump_retry()
+        assert len(d._retry.held_items()) == 1
+        sent.clear()
+        d.resend_message(mid)
+        assert d.pump_retry().resent == 1
+        assert sent == [("+1555", "hi")]
+        assert store.get_message(mid).sent is True
+        assert store.pending_outgoing_sms() == []
+
+    def test_waiting_row_retried_without_modem_arrives_once(self):
+        now, sent, store = [0], [], Store.memory()
+        bus = FakeBusForPump()
+        modems, bus.objects = bus.objects, {}
+        d = self._daemon(store, [], sent, now, system_bus_fn=lambda: bus)
+        mid = d.send_message("+1555", "hi")
+        for _ in range(3):
+            d.resend_message(mid)
+            d.pump_retry()
+        assert len(d._retry) == 1 and len(store.pending_outgoing_sms()) == 1
+        bus.objects.update(modems)
+        d.startup_reconcile()
+        d.pump_retry()
+        now[0] += daemon.RETRY_MAX_DELAY_MS * 2
+        d.pump_retry()
+        assert sent == [("+1555", "hi")]
+
+    def test_unqueued_row_is_queued(self):
+        now, sent, store = [0], [], Store.memory()
+        mid = store.persist_outgoing_sms("+1555", "old", now_millis=9)
+        d = self._daemon(store, [], sent, now)
+        d.resend_message(mid)
+        assert d.pump_retry().resent == 1
+        assert sent == [("+1555", "old")]
+
+    def test_sent_row_is_left_alone_and_others_refused(self):
+        now, sent, store = [0], [], Store.memory()
+        d = self._daemon(store, [], sent, now)
+        mid = d.send_message("+1555", "hi")
+        d.resend_message(mid)
+        now[0] += daemon.RETRY_MAX_DELAY_MS
+        d.pump_retry()
+        assert len(sent) == 1 and len(d._retry) == 0
+        mms = store.persist_outgoing_mms("+1555", "pic", media_path=None)
+        for bad in (mid + 1000, mms):
+            with pytest.raises(ValueError):
+                d.resend_message(bad)
+
+    def test_slow_first_send_is_not_sent_twice(self):
+        """The modem may take longer than the first backoff step."""
+        now, sent, store = [0], [], Store.memory()
+
+        def _slow(bus, modem, address, body):
+            sent.append(body)
+            now[0] += daemon.RETRY_BASE_DELAY_MS * 3
+            if len(sent) == 1:
+                assert d._retry.wait_millis() is None
+                d.resend_message(store.pending_outgoing_sms()[0].id)
+                d.pump_retry()  # the timer, or a Retry, meanwhile
+            return True, "/s/1"
+
+        d = daemon.Daemon(
+            store, system_bus_fn=FakeBusForPump, session_bus_fn=lambda: None,
+            sender=_slow, retry=RetryQueue(now_millis=lambda: now[0]))
+        d.send_message("+1555", "slow")
+        assert sent == ["slow"]
+
+    def test_failed_first_send_arms_the_timer(self, monkeypatch):
+        armed = []
+        monkeypatch.setattr(
+            daemon.GLib, "timeout_add",
+            lambda ms, _fn: armed.append(ms) or len(armed))
+        monkeypatch.setattr(daemon.GLib, "source_remove", lambda _id: None)
+        d = self._daemon(
+            Store.memory(), [(False, "no signal")], [], [0],
+            idle_add=lambda fn, *a: fn(*a))
+        d._serving = True
+        d.send_message("+1555", "hi")
+        assert armed == [retry_delay_ms(1)]
 
 
 # ---- bug_txxt finding 22: modem path cached forever ----
