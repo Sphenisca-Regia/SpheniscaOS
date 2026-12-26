@@ -159,7 +159,8 @@ class ShareWindow:
         share_body.append(self.file_label)
         self.file_box = Gtk.Box.new(Gtk.Orientation.VERTICAL, 0)
         share_body.append(self.file_box)
-        self.send_pin = widgets.deferred_entry("Receiver PIN")
+        self.send_pin = widgets.deferred_entry("Receiver PIN",
+                                               Gtk.InputPurpose.PIN)
         self.send_pin.set_visible(False)
         send_row = Gtk.Box.new(Gtk.Orientation.HORIZONTAL, 12)
         self.send_button = widgets.primary_button("Send", self._on_send)
@@ -200,7 +201,8 @@ class ShareWindow:
         self.alias_entry.connect("changed", self._on_alias_changed)
         settings_body.append(self.alias_entry)
         settings_body.append(widgets.section_label("Receive PIN"))
-        self.pin_entry = widgets.deferred_entry("None")
+        self.pin_entry = widgets.deferred_entry("None",
+                                                Gtk.InputPurpose.PIN)
         self.pin_entry.set_text(str(self.config.data.get("require_pin", "")))
         self.pin_entry.connect("changed", self._on_pin_changed)
         settings_body.append(self.pin_entry)

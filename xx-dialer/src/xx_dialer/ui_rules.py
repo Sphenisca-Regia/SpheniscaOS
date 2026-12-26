@@ -480,7 +480,8 @@ class RulesView:
 
         test = self._section("Test a number")
         trow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self._test_entry = widgets.text_entry("Number to test")
+        self._test_entry = widgets.text_entry("Number to test",
+                                              Gtk.InputPurpose.PHONE)
         self._test_entry.set_hexpand(True)
         self._test_entry.set_can_focus(False)
         click = Gtk.GestureClick.new()
@@ -944,7 +945,8 @@ class RulesView:
 
     def _on_add_pattern(self, _button: Gtk.Button) -> None:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        entry = widgets.text_entry("Sample number, e.g. +1 425-555-0100")
+        entry = widgets.text_entry("Sample number, e.g. +1 425-555-0100",
+                                   Gtk.InputPurpose.PHONE)
         entry.set_can_focus(False)
         scale = Gtk.Scale.new_with_range(
             Gtk.Orientation.HORIZONTAL, 0, 6, 1)
@@ -1022,7 +1024,7 @@ class RulesView:
             self.refresh()
             return
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        entry = widgets.text_entry("Your own number")
+        entry = widgets.text_entry("Your own number", Gtk.InputPurpose.PHONE)
         entry.set_can_focus(False)
         box.append(entry)
         dialog = Adw.AlertDialog.new(

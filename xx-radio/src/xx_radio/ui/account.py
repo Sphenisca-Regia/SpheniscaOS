@@ -331,7 +331,8 @@ class OAuthPage:
         intro.set_margin_top(8)
         body.append(intro)
         self.client_id = widgets.deferred_entry("Client ID")
-        self.client_secret = widgets.deferred_entry("Client secret")
+        self.client_secret = widgets.deferred_entry(
+            "Client secret", Gtk.InputPurpose.PASSWORD)
         self.client_secret.set_visibility(False)
         for caption, entry in (("Client ID", self.client_id),
                                ("Client secret", self.client_secret)):

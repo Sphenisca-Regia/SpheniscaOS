@@ -265,6 +265,7 @@ class SyncPage:
         self.fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.url_entry = _entry(Gtk, settings.webdav_url,
                                 "https://host/remote.php/dav")
+        self.url_entry.set_input_purpose(Gtk.InputPurpose.URL)
         self.fields.append(_field(Gtk, "Server", self.url_entry))
         self.user_entry = _entry(Gtk, settings.webdav_user)
         self.fields.append(_field(Gtk, "User", self.user_entry))

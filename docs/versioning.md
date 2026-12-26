@@ -64,6 +64,12 @@ one tree, and each app's own version already sits in that tree's
 `apps.json`. A repository tag pins all of that with one signature, and the
 per-app versions still decide which apps get rebuilt.
 
+**Before a release that changes display power, suspend or the modem,**
+measure the phone's draw on the previous build and on the new one with
+`xx-wm/tools/power_baseline.py`, and compare the two runs. The method is in
+[`../xx-wm/docs/power-baselines.md`](../xx-wm/docs/power-baselines.md). The
+script below does not check this.
+
 **Cutting a release.** From a clean checkout of a commit that is on
 `origin/main` and green in CI, with `gh` logged in:
 

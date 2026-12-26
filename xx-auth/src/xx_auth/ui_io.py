@@ -47,9 +47,10 @@ def build(window):  # type: ignore[no-untyped-def]
         body.append(widget)
 
     section("Export", first=True)
-    password = widgets.text_entry("Optional")
+    password = widgets.text_entry("Optional",
+                                  Gtk.InputPurpose.PASSWORD)
     password.set_visibility(False)
-    confirm = widgets.text_entry("")
+    confirm = widgets.text_entry("", Gtk.InputPurpose.PASSWORD)
     confirm.set_visibility(False)
     labeled("Password", password)
     # Confirm appears once a password is typed: a plain export needs none.
@@ -68,7 +69,8 @@ def build(window):  # type: ignore[no-untyped-def]
     section("Import")
     import_box = Gtk.Box.new(Gtk.Orientation.VERTICAL, 0)
     import_box.set_visible(False)
-    import_password = widgets.text_entry("File password")
+    import_password = widgets.text_entry("File password",
+                                         Gtk.InputPurpose.PASSWORD)
     import_password.set_visibility(False)
     import_password.set_margin_bottom(12)
     import_box.append(import_password)

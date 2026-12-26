@@ -45,13 +45,15 @@ def build_lock(window):  # type: ignore[no-untyped-def]
     note.set_margin_top(8)
     note.set_margin_bottom(16)
     body.append(note)
-    password = widgets.text_entry("Password")
+    password = widgets.text_entry("Password",
+                                  Gtk.InputPurpose.PASSWORD)
     password.set_visibility(False)
     password.set_margin_top(8)
     password.set_margin_bottom(12)
     password.connect("activate", lambda _e: do_unlock())
     body.append(password)
-    confirm = widgets.text_entry("Confirm password")
+    confirm = widgets.text_entry("Confirm password",
+                                  Gtk.InputPurpose.PASSWORD)
     confirm.set_visibility(False)
     confirm.set_margin_bottom(12)
     confirm.connect("activate", lambda _e: do_unlock())
@@ -156,11 +158,14 @@ def build_settings(window):  # type: ignore[no-untyped-def]
     password_label.set_margin_top(28)
     password_label.set_margin_bottom(8)
     body.append(password_label)
-    current = widgets.text_entry("Current password")
+    current = widgets.text_entry("Current password",
+                                  Gtk.InputPurpose.PASSWORD)
     current.set_visibility(False)
-    fresh = widgets.text_entry("New password, 8+")
+    fresh = widgets.text_entry("New password, 8+",
+                                  Gtk.InputPurpose.PASSWORD)
     fresh.set_visibility(False)
-    repeat = widgets.text_entry("Confirm new password")
+    repeat = widgets.text_entry("Confirm new password",
+                                  Gtk.InputPurpose.PASSWORD)
     repeat.set_visibility(False)
     for entry in (current, fresh, repeat):
         entry.set_margin_bottom(12)

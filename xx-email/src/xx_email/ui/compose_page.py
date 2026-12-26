@@ -192,7 +192,7 @@ class ComposePage(Gtk.Box):
     def _recipient_entry(self, form, label_text: str,
                          value: str) -> Gtk.Entry:
         form.append(widgets.caption(label_text))
-        entry = widgets.text_entry(label_text)
+        entry = widgets.text_entry(label_text, Gtk.InputPurpose.EMAIL)
         entry.set_hexpand(True)
         entry.set_text(value or "")
         entry.connect("changed", lambda e: self._on_recipient(e))
@@ -205,7 +205,7 @@ class ComposePage(Gtk.Box):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         box.set_hexpand(True)
         box.append(widgets.caption(label_text))
-        entry = widgets.text_entry(label_text)
+        entry = widgets.text_entry(label_text, Gtk.InputPurpose.EMAIL)
         entry.set_hexpand(True)
         entry.set_text(value or "")
         entry.connect("changed", lambda e: self._on_recipient(e))
