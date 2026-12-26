@@ -129,12 +129,18 @@ def _child_main():
         assert window._thread_pages, "mms thread page never opened"
         thread = window._thread_pages[-1]
         from txxt.thread_page import MessageItem
-        photos = [
-            thread._model.get_item(i)
-            for i in range(thread._model.get_n_items())
-            if isinstance(thread._model.get_item(i), MessageItem)
-        ]
-        assert len(photos) == 2
+
+        def message_rows():
+            # The page opens first; its messages load in the background.
+            rows = [
+                thread._model.get_item(i)
+                for i in range(thread._model.get_n_items())
+            ]
+            return [row for row in rows if isinstance(row, MessageItem)]
+
+        pump_until(lambda: len(message_rows()) == 2,
+                   message="mms smoke: the two photos never loaded")
+        photos = message_rows()
         assert thread._attach_button is not None
         assert thread._staged_row is not None
         assert thread._staged_row.get_visible() is False

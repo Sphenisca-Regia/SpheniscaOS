@@ -210,12 +210,21 @@ def _child_main():
         assert window._thread_pages, "thread page never opened"
         thread = window._thread_pages[-1]
         from txxt.thread_page import MessageItem, SeparatorItem
-        rows = [
-            thread._model.get_item(i)
-            for i in range(thread._model.get_n_items())
-        ]
-        messages = [row for row in rows if isinstance(row, MessageItem)]
-        assert len(messages) == 5
+
+        def thread_rows():
+            return [
+                thread._model.get_item(i)
+                for i in range(thread._model.get_n_items())
+            ]
+
+        def message_rows():
+            return [row for row in thread_rows() if isinstance(row, MessageItem)]
+
+        # The page opens first; its messages load in the background.
+        pump_until(lambda: len(message_rows()) == 5,
+                   message="txxt smoke: the five messages never loaded")
+        rows = thread_rows()
+        messages = message_rows()
         assert any(isinstance(row, SeparatorItem) for row in rows)
         bodies = [row.body for row in messages]
         assert any(len(body) > 500 for body in bodies)
