@@ -18,6 +18,8 @@ autostart entry — a lock file guarantees only one instance either way:
   notice, blocked rows are stored silently (marked read, no signal).
 - Retry queue: failed/pending outbound SMS re-drive with exponential
   backoff; exhausted rows stay held and visibly unsent, never dropped.
+  With no modem (or no mmsd-tng) nothing was tried, so no attempt is
+  spent: the row waits and goes out when the modem comes up.
 - Notifications via ``org.freedesktop.Notifications`` with the
   sender-only default body and a ``Reply`` action that opens the thread
   in the UI (freedesktop actions carry no text entry).
@@ -74,6 +76,11 @@ RECEIVING_SEEN_META_KEY = "receiving_first_seen"
 RETRY_BASE_DELAY_MS = 5_000
 RETRY_MAX_DELAY_MS = 15 * 60 * 1000
 RETRY_MAX_ATTEMPTS = 8
+#: Fallback look for rows waiting on a modem; its arrival is the real cue.
+RETRY_WAITING_RECHECK_MS = RETRY_MAX_DELAY_MS
+
+#: ``_transmit_mms`` detail when there was no mmsd-tng to hand the MMS to.
+MMS_UNAVAILABLE = "mmsd-tng unavailable"
 
 
 # ---- XDG paths ----
@@ -149,6 +156,10 @@ class QueuedSend:
     attempts: int = 0
     next_due_millis: int = 0
     held: bool = False
+    #: Nothing to send through yet (no modem, no mmsd-tng).
+    waiting: bool = False
+    #: The first transmission is still running (:meth:`RetryQueue.begin`).
+    sending: bool = False
     transport: str = "SMS"
     files: tuple = ()
 
@@ -248,8 +259,18 @@ class RetryQueue:
             now = self._now()
             return [
                 item for item in self._items.values()
-                if not item.held and item.next_due_millis <= now
+                if not item.held and not item.sending
+                and item.next_due_millis <= now
             ]
+
+    def begin(self, key: str) -> None:
+        """The caller transmits this item itself: no pump may take it
+        until :meth:`mark_sent`, :meth:`mark_attempted` or :meth:`defer`,
+        however long the modem needs."""
+        with self._lock:
+            item = self._items.get(key)
+            if item is not None:
+                item.sending = True
 
     def claim(self, key: str) -> QueuedSend | None:
         """Take a due item for one transmission, pushing its due date out.
@@ -262,7 +283,7 @@ class RetryQueue:
         """
         with self._lock:
             item = self._items.get(key)
-            if item is None or item.held:
+            if item is None or item.held or item.sending:
                 return None
             if item.next_due_millis > self._now():
                 return None
@@ -274,12 +295,43 @@ class RetryQueue:
             item = self._items.get(key)
             if item is None:
                 return None
+            item.sending = item.waiting = False
             item.attempts += 1
             if item.attempts >= RETRY_MAX_ATTEMPTS:
                 item.held = True
             else:
                 item.next_due_millis = self._now() + retry_delay_ms(item.attempts)
             return item
+
+    def defer(self, key: str) -> None:
+        """Nothing to send through: wait, without spending an attempt."""
+        with self._lock:
+            item = self._items.get(key)
+            if item is None:
+                return
+            item.sending = False
+            item.waiting = True
+            item.next_due_millis = self._now() + RETRY_WAITING_RECHECK_MS
+
+    def release_waiting(self, transport: str) -> None:
+        """The way out is back: what waited for it is due now. Rows that
+        really failed keep their backoff."""
+        with self._lock:
+            for item in self._items.values():
+                if item.waiting and item.transport == transport:
+                    item.waiting = False
+                    item.next_due_millis = self._now()
+
+    def rearm(self, key: str) -> None:
+        """The owner asked for another try: due now with a fresh set of
+        attempts, held or not. One still being sent is left alone."""
+        with self._lock:
+            item = self._items.get(key)
+            if item is None or item.sending:
+                return
+            item.held = item.waiting = False
+            item.attempts = 0
+            item.next_due_millis = self._now()
 
     def mark_sent(self, key: str) -> None:
         with self._lock:
@@ -289,7 +341,7 @@ class RetryQueue:
         """How long until something is due; None when nothing waits."""
         with self._lock:
             due = [item.next_due_millis for item in self._items.values()
-                   if not item.held]
+                   if not item.held and not item.sending]
             return max(min(due) - self._now(), 0) if due else None
 
     def held_items(self) -> list[QueuedSend]:
@@ -350,6 +402,7 @@ class ReconcileCounts:
     resent: int = 0
     resend_failed: int = 0
     resend_held: int = 0
+    resend_waiting: int = 0
     flagged_recovered: int = 0
 
 
@@ -994,6 +1047,9 @@ INTROSPECTION_XML = """\
       <arg direction="in" type="s" name="body"/>
       <arg direction="out" type="x" name="message_id"/>
     </method>
+    <method name="Resend">
+      <arg direction="in" type="x" name="message_id"/>
+    </method>
     <method name="SendMms">
       <arg direction="in" type="as" name="recipients"/>
       <arg direction="in" type="s" name="text"/>
@@ -1196,6 +1252,7 @@ class Daemon:
         modem = mm_client.resolve_modem_path(bus) if bus is not None else None
         self._modem_path = modem
         if bus is not None and modem is not None:
+            self._retry.release_waiting("SMS")
             listing = mm_client.list_store(bus, modem)
             if listing is None:
                 self._inbox_failed(None)
@@ -1229,6 +1286,7 @@ class Daemon:
             adapter = mm_client.MmsAdapter(session)
             if adapter.available():
                 self._mms = adapter
+                self._retry.release_waiting("MMS")
                 pairs = []
                 for path in adapter.list_messages() or []:
                     props = adapter.get_message(path)
@@ -1308,13 +1366,16 @@ class Daemon:
     def pump_retry(self) -> ReconcileCounts:
         """Send every due queued SMS/MMS (worker thread); successes mark
         rows sent and clear modem copies, failures back off, exhausted
-        rows hold."""
+        rows hold, and without a modem they wait."""
         if not self._pump_lock.acquire(blocking=False):
             return ReconcileCounts()
         try:
-            return self._pump_retry_locked()
+            counts = self._pump_retry_locked()
         finally:
             self._pump_lock.release()
+        if counts.resent:
+            self._emit_store_changed()
+        return counts
 
     def _pump_retry_locked(self) -> ReconcileCounts:
         counts = ReconcileCounts()
@@ -1335,8 +1396,8 @@ class Daemon:
                 self._pump_one_mms(item, counts)
                 continue
             if bus is None or modem is None:
-                counts.resend_failed += 1
-                self._retry.mark_attempted(item.key)
+                counts.resend_waiting += 1
+                self._retry.defer(item.key)
                 continue
             try:
                 ok, detail = self._sender(bus, modem, item.address, item.body)
@@ -1396,6 +1457,9 @@ class Daemon:
             self._safe(self._store.mark_sent, item.message_id)
             self._retry.mark_sent(item.key)
             counts.resent += 1
+        elif detail == MMS_UNAVAILABLE:
+            self._retry.defer(item.key)
+            counts.resend_waiting += 1
         else:
             updated = self._retry.mark_attempted(item.key)
             log.warning("mms resend %s failed: %s", item.message_id, detail)
@@ -1610,6 +1674,11 @@ class Daemon:
                     self._do_send_and_reply,
                     invocation, str(address), str(body),
                 )
+            elif method_name == "Resend":
+                (message_id,) = args
+                self._executor.submit(
+                    self._do_resend_and_reply, invocation, int(message_id),
+                )
             elif method_name == "SendMms":
                 recipients, text, file_paths = args
                 self._executor.submit(
@@ -1785,8 +1854,9 @@ class Daemon:
 
         The row enters the retry queue first; a transmit success marks
         it sent and clears the modem copy, a failure leaves it queued
-        with backoff. Returns the message id either way — failures are
-        retried, never dropped. Raises ValueError on empty address/body.
+        with backoff, and without a modem it waits for one. Returns the
+        message id either way — failures are retried, never dropped.
+        Raises ValueError on empty address/body.
         """
         target = (address or "").strip()
         text = (body or "").strip()
@@ -1799,7 +1869,7 @@ class Daemon:
         except Exception:
             conversation_id = None
         key = self._retry.add(target, text, message_id)
-        self._request_timers()
+        self._retry.begin(key)
         bus = self._safe(self._system_bus_fn)
         modem = self._modem_path or (
             mm_client.resolve_modem_path(bus) if bus is not None else None
@@ -1807,7 +1877,7 @@ class Daemon:
         self._modem_path = modem
         if bus is None or modem is None:
             self._drop_modem_path()
-            self._retry.mark_attempted(key)
+            self._retry.defer(key)
         else:
             try:
                 ok, detail = self._sender(bus, modem, target, text)
@@ -1826,8 +1896,45 @@ class Daemon:
                 self._drop_modem_path()
                 self._retry.mark_attempted(key)
                 log.warning("send %s failed: %s", message_id, detail)
+        self._request_timers()
         self._emit_store_changed(conversation_id)
         return message_id
+
+    def resend_message(self, message_id: int) -> None:
+        """Make one unsent SMS due now (the UI's Retry). The row itself
+        goes out again, never a copy of it, so a row that was still
+        waiting or backing off cannot arrive twice. No-op once sent.
+        Raises ValueError when it is not an outgoing SMS.
+        """
+        row = self._store.get_message(message_id)
+        if (row is None or (row.direction or "").upper() != "OUTGOING"
+                or (row.transport or "").upper() != "SMS"):
+            raise ValueError(f"not an outgoing text: {message_id}")
+        if row.sent:
+            return
+        seeds = seeds_with_addresses(self._store, [row])
+        if not seeds or not seeds[0].address:
+            raise ValueError(f"no recipient for message {message_id}")
+        # A no-op when queued already. Queue first, then look again: a
+        # pump marks the row before it drops the item, so one that
+        # finished meanwhile shows here.
+        key = self._retry.add(seeds[0].address, seeds[0].body, message_id)
+        row = self._store.get_message(message_id)
+        if row is None or row.sent:
+            self._retry.mark_sent(key)
+        else:
+            self._retry.rearm(key)
+
+    def _do_resend_and_reply(self, invocation, message_id: int) -> None:
+        try:
+            self.resend_message(message_id)
+        except Exception as exc:
+            self._idle_add(
+                invocation.return_dbus_error, ERROR_INVALID_ARGUMENT, str(exc)
+            )
+            return
+        self._idle_add(invocation.return_value, GLib.Variant("()", ()))
+        self._pump_and_log()
 
     def send_mms(
         self, recipients, text: str = "", file_paths=None,
@@ -1901,14 +2008,17 @@ class Daemon:
             except Exception:
                 pass
             key = self._retry.add_mms(target, placeholder, message_id, staged_all)
-            self._request_timers()
+            self._retry.begin(key)
             ok, detail = self._transmit_mms(target, smil, staged)
             if ok:
                 self._safe(self._store.mark_sent, message_id)
                 self._retry.mark_sent(key)
+            elif detail == MMS_UNAVAILABLE:
+                self._retry.defer(key)
             else:
                 self._retry.mark_attempted(key)
                 log.warning("mms send %s failed: %s", message_id, detail)
+            self._request_timers()
         assert first_id is not None
         self._emit_store_changed(first_conversation)
         return first_id
@@ -1922,8 +2032,8 @@ class Daemon:
             except Exception as exc:
                 return False, str(exc)
         adapter = self._mms_adapter()
-        if adapter is None:
-            return False, "mmsd-tng unavailable"
+        if adapter is None or not adapter.available():
+            return False, MMS_UNAVAILABLE
         try:
             return adapter.send_message([target], smil, staged)
         except Exception as exc:
@@ -2161,10 +2271,12 @@ class Daemon:
             return
         finally:
             self._request_timers()
-        if counts.resent or counts.resend_failed or counts.resend_held:
+        if (counts.resent or counts.resend_failed or counts.resend_held
+                or counts.resend_waiting):
             log.info(
-                "retry resent=%d failed=%d held=%d",
+                "retry resent=%d failed=%d held=%d waiting=%d",
                 counts.resent, counts.resend_failed, counts.resend_held,
+                counts.resend_waiting,
             )
 
     @staticmethod

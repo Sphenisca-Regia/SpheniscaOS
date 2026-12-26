@@ -719,7 +719,26 @@ class ThreadPage(Adw.NavigationPage):
         item = list_item.get_item()
         if item is None or isinstance(item, SeparatorItem):
             return
-        self._send_text(item.body or "", via_retry=True)
+        if self._client is None:
+            self._complaint(
+                "Daemon unavailable",
+                "The message service is not running; try again shortly.")
+            return
+        if not self._gate.begin():
+            return
+        try:
+            self._client.resend(item.message_id, self._on_retry_done)
+        except Exception as exc:
+            self._on_retry_done(False, str(exc))
+
+    def _on_retry_done(self, ok, _error) -> None:
+        self._gate.end()
+        if not ok:
+            self._complaint(
+                "Retry failed",
+                "The message is still in the thread; try again shortly.")
+            return
+        self.refresh()
 
     # --------------------------------------------------------------- search
 
@@ -773,9 +792,9 @@ class ThreadPage(Adw.NavigationPage):
             pass
 
     def _on_send_clicked(self) -> None:
-        self._send_text(self._entry.get_text(), via_retry=False)
+        self._send_text(self._entry.get_text())
 
-    def _send_text(self, body: str, via_retry: bool) -> None:
+    def _send_text(self, body: str) -> None:
         if not self._gate.begin():
             return
         try:
@@ -807,8 +826,6 @@ class ThreadPage(Adw.NavigationPage):
         except Exception:
             self._gate.end()
             self._send_button.set_sensitive(True)
-            if via_retry:
-                pass
 
     def _on_send_done(self, message_id, error, _body: str) -> None:
         self._gate.end()

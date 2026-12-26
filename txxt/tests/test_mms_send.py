@@ -139,6 +139,43 @@ class TestSendMms:
         assert counts.resent == 1
         assert store.get_message(message_id).sent is True
 
+    def test_no_mmsd_waits_without_spending_attempts(self, tmp_path, monkeypatch):
+        from txxt.daemon import (
+            RETRY_MAX_ATTEMPTS, RETRY_WAITING_RECHECK_MS, RetryQueue)
+
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        source = tmp_path / "p.jpg"
+        source.write_bytes(_jpeg_with_gps())
+
+        class _Adapter:
+            up = False
+            sent = []
+
+            def available(self):
+                return self.up
+
+            def list_messages(self):
+                return []
+
+            def send_message(self, recipients, smil, staged):
+                assert self.up
+                self.sent.append(recipients)
+                return True, "/m/1"
+
+        now, store, adapter = [0], Store.memory(), _Adapter()
+        d = make_daemon(store, retry=RetryQueue(now_millis=lambda: now[0]))
+        d._mms = adapter
+        message_id = d.send_mms(["+1555"], "hi", [str(source)])
+        for _ in range(RETRY_MAX_ATTEMPTS * 2):
+            now[0] += RETRY_WAITING_RECHECK_MS + 1
+            assert d.pump_retry().resend_waiting == 1
+        assert d._retry.held_items() == []
+        adapter.up = True
+        d._retry.release_waiting("MMS")
+        assert d.pump_retry().resent == 1
+        assert len(adapter.sent) == 1
+        assert store.get_message(message_id).sent is True
+
 
 class TestSendMmsDispatch:
     def test_sendmms_dispatch_replies_message_id(self, tmp_path, monkeypatch):

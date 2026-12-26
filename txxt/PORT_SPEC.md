@@ -205,7 +205,8 @@ writer thread per process, `busy_timeout=5000`).
   pending_delete crash recovery.
 - L4 Conversation list + thread UI: pages, search (list + in-thread),
   swipe/long-press actions, compose + send gate, `[Photo]` placeholders.
-  The UI sends via `io.piercingxx.TxxT1.Send` and marks read via
+  The UI sends via `io.piercingxx.TxxT1.Send`, retries an unsent text
+  via `Resend` (same row, never a copy) and marks read via
   `MarkRead` (never directly via ModemManager, never by writing the
   store behind the daemon), and subscribes to `MessagesChanged` instead
   of polling. Tests: headless presenter tests + GTK smoke (offscreen)

@@ -91,7 +91,7 @@ class TestIntrospection:
         assert iface.name == TXXT_IFACE == "io.piercingxx.TxxT1"
         methods = {m.name: m for m in iface.methods}
         assert set(methods) == {
-            "Send", "SendMms", "FetchMms", "OpenThread", "MarkRead",
+            "Send", "Resend", "SendMms", "FetchMms", "OpenThread", "MarkRead",
             "HandleNotificationAction",
         }
         assert [a.signature for a in methods["Send"].in_args] == ["s", "s"]
@@ -207,6 +207,30 @@ class TestMethodDispatch:
         (message_id,) = invocation.reply.unpack()
         assert store.get_message(int(message_id)).body == "hello via bus"
         assert len(d._retry) == 1
+
+    def test_resend_replies_then_sends_that_row(self):
+        store = Store.memory()
+        answers = [(False, "down"), (True, "/s/9")]
+        sent = []
+        d = make_daemon(
+            store, system_bus_fn=lambda: FakeDeleteBus([]),
+            sender=lambda b, m, a, t: sent.append(t) or answers.pop(0))
+        message_id = d.send_message("+1555", "again")
+        invocation = FakeInvocation()
+        d.handle_method_call(
+            None, None, TXXT_OBJECT_PATH, TXXT_IFACE, "Resend",
+            FakeParams((message_id,)), invocation,
+        )
+        assert invocation.error is None
+        assert invocation.reply.unpack() == ()
+        assert sent == ["again", "again"]
+        assert store.get_message(message_id).sent is True
+        refused = FakeInvocation()
+        d.handle_method_call(
+            None, None, TXXT_OBJECT_PATH, TXXT_IFACE, "Resend",
+            FakeParams((message_id + 1000,)), refused,
+        )
+        assert refused.reply is None and refused.error is not None
 
     def test_send_handler_returns_before_worker_replies(self):
         store = Store.memory()

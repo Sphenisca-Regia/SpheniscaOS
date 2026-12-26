@@ -221,8 +221,27 @@ def _child_main():
         assert any(len(body) > 500 for body in bodies)
         assert "[Photo]" in bodies
         states = [row.state for row in messages]
-        assert any(state.startswith("Held") for state in states)
-        assert any(row.show_retry for row in messages)
+        assert "Not sent yet" in states
+        unsent = next(row for row in messages if row.show_retry)
+
+        class _Client:
+            asked = []
+
+            def resend(self, message_id, callback):
+                self.asked.append(message_id)
+                callback(True, None)
+
+        class _Row:
+            get_item = staticmethod(lambda: unsent)
+
+        client, thread._client = thread._client, _Client()
+        thread._entry.set_text("a draft")
+        thread._on_retry_clicked(_Row)
+        assert _Client.asked == [unsent.message_id]
+        assert thread._entry.get_text() == "a draft"
+        assert thread._gate.is_sending is False
+        thread._entry.set_text("")
+        thread._client = client
         assert_list_rules(window)
         thread._search_bar.set_search_mode(True)
         thread._search_entry.set_text("Lorem")

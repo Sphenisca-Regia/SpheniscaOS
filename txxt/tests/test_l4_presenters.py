@@ -266,7 +266,7 @@ def test_delivery_states():
     assert message_state("OUTGOING", False, NOW, NOW - 1000) == ("Queued", False)
     label, retry = message_state(
         "OUTGOING", False, NOW, NOW - HELD_AFTER_MILLIS - 1)
-    assert label == "Held — not sent" and retry is True
+    assert label == "Not sent yet" and retry is True
     assert message_state("INCOMING", True, NOW, NOW) == ("", False)
 
 
