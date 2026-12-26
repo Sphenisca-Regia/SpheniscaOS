@@ -25,6 +25,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, Pango  # noqa: E402
 
 from xx_ui import widgets  # noqa: E402
+from xx_ui.ticker import ShownTicker  # noqa: E402
 import xx_phone  # noqa: E402
 import xx_dialer  # noqa: E402
 from xx_dialer import config as app_config  # noqa: E402
@@ -301,20 +302,21 @@ class RulesView:
         self._snapshot = controller.load()
         self._root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
                              spacing=0)
+        self._ticker = None
         self._build()
         self.refresh()
-        GLib.timeout_add(15_000, self._on_tick)
+        self._ticker = ShownTicker(self._page, self._render_bypass,
+                                   self._bypass_pace)
 
     @property
     def widget(self) -> Gtk.Widget:
         return self._page
 
-    def _on_tick(self) -> bool:
-        try:
-            self._render_bypass()
-        except Exception:
-            return False
-        return True
+    def _bypass_pace(self) -> int:
+        """Only a running "expect a call" window counts down."""
+        active = rules.bypass_active_ms(self._snapshot.bypass_until_ms,
+                                        int(time.time() * 1000))
+        return 15_000 if active else 0
 
     # ---- construction ---------------------------------------------------
 
@@ -605,6 +607,8 @@ class RulesView:
             % ("ENFORCING" if snap.enforcing else "OBSERVING", screened))
         self._offer_button.set_visible(snap.offer and not snap.enforcing)
         self._render_bypass()
+        if self._ticker is not None:
+            self._ticker.sync()
         self._render_precedence(snap)
         self._win_unknown_value.set_text(
             rules.window_line(snap.unknown))

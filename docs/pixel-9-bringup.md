@@ -79,6 +79,14 @@ findings from this research change the picture:
    (3.4) and ABL's own five-image layout on slot B (3.1), under a brick-risk register
    that every phone step follows (3.7).
 
+7. **Someone else's Pixel 9 Pro runs Hyprland on mainline** (2026-12-17 to 2026-12-23;
+   *sourced*, Omamobile PR #1581 by `voidetnox`, open, commit `78be360a`, its
+   `device/caiman/NOTES.md`; that person's phone, not ours, and on Android 17 firmware
+   CP4A where ours is CP1A). Working there: slot-B boot, console on the panel, touch,
+   Panthor, Wi-Fi, Bluetooth, battery, sensors, LTE data. Not working: calls and SMS
+   (IMS fails), sound, cameras. It settles several points that were *assumed* here; each
+   is marked "measured on another caiman" below. Our own phone still has to repeat them.
+
 **Proposed amendment (decision, needs sign-off):** run M3 on two kernels with one
 userland and one set of boot tools. Boot first with the community mainline kernel
 (others have USB and a picture on this exact phone), then with the Google 6.1 kernel
@@ -91,9 +99,10 @@ driver on 6.1), because Panthor already runs on G4 there.
 The owner's phone (*reported*, adb on 2026-12-05): `caiman`, hardware MP1.0, SKU
 GEC77, stock Android 16 build CP1A.260505.005 (security patch 2026-05-05), bootloader
 `ripcurrentpro-16.4-14791556`, baseband `g5400c-251201-260127-B-14784805`, kernel
-6.1.145-android14-11, 16 GB RAM, 8 CPUs, running slot `_a`, **bootloader locked**. The
-bootloader and radio versions match the file names in Google's factory image for that
-build (*sourced*, 3.5).
+6.1.145-android14-11, 16 GB RAM, 8 CPUs, running slot `_a`. The bootloader was locked
+then and was **unlocked later that day** (*sourced*, `getvar unlocked` before and after,
+in `device-state/` in the work area). The bootloader and radio versions match the file
+names in Google's factory image for that build (*sourced*, 3.5).
 
 What differs between the two phones:
 
@@ -102,7 +111,7 @@ What differs between the two phones:
 | Board id / rev (retail) | `0x60906` / `0x010000` (`zumapro-caiman-mp.dts`) | `0x60a06` / `0x010000` (`zumapro-tokay-mp.dts`) | sourced (caimito kernel DT, commit `38a058681d6c`; both pairs are entries of the stock caiman `dtbo.img`) |
 | Panel | Google `CM4-A0C-00`, module `panel_gs_cm4`, native 1280x2856 (Android renders 960x2142) | 1080x2424, `panel-gs-tk4a/b/c` | caiman reported (adb), `panel-gs-cm4.ko` in the caimito module list sourced; tokay sourced. Chosen by the bootloader through `exynos_drm.panel_name` (sourced) |
 | Splash | command-mode DSI streaming from `0xfac00000`, a8r8g8b8, 1280x2856 stride 5120 | same address, 1080x2424 stride 4320 | sourced (commented-out simple-framebuffer nodes in both mainline DTs) |
-| Mainline DT | `zumapro-caiman.dts`: DECON0 + DSIM0 with a `google,caiman-panel` hand-off driver, DECON1 + DP + DP audio enabled | `zumapro-tokay.dts`, DP not enabled | sourced (tree at `9b8a7eed`) |
+| Mainline DT | `zumapro-caiman.dts`: DECON0 + DSIM0 with a `google,caiman-panel` hand-off driver, DECON1 + DP + DP audio enabled | `zumapro-tokay.dts`, DP not enabled | sourced (tree at `c3ce4bf6`) |
 | RAM | 16 GB | 12 GB | caiman reported; tokay assumed |
 | Fallback OS on the other slot | stock Android 16 | GrapheneOS (the earlier plan) | caiman reported |
 
@@ -239,15 +248,25 @@ dm-linear tables, as postmarketOS initramfs does, *assumed*).
 ### 2.2 Mainline: the community Tensor G4 tree
 
 - Tree: `https://github.com/Trijal08/kernel-mainline`, branch `zumapro-google-caimito`,
-  pinned at `9b8a7eed` (commit of 2026-11-30, the head when read on 2026-12-05). The
-  earlier pin `5d095886` (2026-11-12) is no longer on the branch, which was rewritten
-  (*sourced*, GitHub compare). It has `zumapro-caiman.dts` (model "Pixel 9 Pro",
-  `google,caiman`; built as `exynos/google/zumapro-caiman.dtb`) and `zumapro-tokay.dts`,
-  `zumapro_defconfig` with `DRM_EXYNOS`, `DRM_PANTHOR` (built in), `DRM_SIMPLEDRM`,
-  `S3C2410_WATCHDOG`, DWC3, TCPM with the Maxim TCPC and the configfs gadget functions
-  (*sourced*). `zumapro.dtsi` keeps both cluster watchdogs running (`google,zuma-wdt`,
-  30 s, comment "Keep both watchdogs running"), and the driver starts them at probe
-  (*sourced*, `s3c2410_wdt.c`, zuma `QUIRK_START_AT_BOOT`).
+  pinned at `c3ce4bf6` (the head when read on 2026-12-26). The earlier pins were
+  `9b8a7eed` (2026-11-30) and `5d095886` (2026-11-12); the branch gets rewritten, so an
+  old pin can disappear from it (*sourced*, GitHub compare). Our clock patch 0002 (keep
+  the GPIO and USI bus gates open) went with the new pin: every clock unit it touched
+  now sets `.auto_clock_gate = true` (*sourced*, `clk-zuma.c`). It has
+  `zumapro-caiman.dts` (model "Pixel 9 Pro", `google,caiman`; built as
+  `exynos/google/zumapro-caiman.dtb`) and `zumapro-tokay.dts`, `zumapro_defconfig` with
+  `DRM_EXYNOS`, `DRM_PANTHOR` (built in), `DRM_SIMPLEDRM`, `S3C2410_WATCHDOG`, DWC3,
+  TCPM with the Maxim TCPC and the configfs gadget functions (*sourced*). `zumapro.dtsi`
+  keeps both cluster watchdogs running (`google,zuma-wdt`, 30 s, comment "Keep both
+  watchdogs running"), and the driver starts them at probe (*sourced*, `s3c2410_wdt.c`,
+  zuma `QUIRK_START_AT_BOOT`).
+- **Hardened kernel** (opt-in). `XXOS_HARDENING=1` merges `xxos-hardening.config` last:
+  Clang's control-flow checks and shadow call stack, zeroed allocations, hardened slab
+  and usercopy, and fewer ways in from userspace. The build fails if an option does not
+  stick, and `build.info` records `hardening=`. It stays off until Boot 1 has passed
+  with the plain kernel, so a first hang is never a hardening question (*decision*).
+  Lockdown and enforced module signatures are left out: they belong to the locked phone
+  (`verified-boot-plan.md` §7.3). Built, never booted (section 6).
 - DisplayPort branch, a reference pin only: `marcusramberg/linux-mainline` branch
   `marcus/caiman-dp` at `11dc6858` (2026-09-17, "arm64: dts: exynos: caiman: enable the
   DP output"). It split from the main tree on 2026-08-30. The same DT change is in the
@@ -401,15 +420,18 @@ its partition (sizes in section 1).
   tries (*sourced*, 9a notes); writing its images (P6) alone clears its successful mark
   and is not recorded to clear the unbootable one (*assumed*). Both stay words here:
   `FLASH-PLAN.txt` reads the three flags (P4) and does not spell the switch.
-- Making slot B active (P7) gives it **three** tries on the 9a's bootloader; each boot
-  that is not marked successful uses one, including good ones; then the bootloader
-  boots the other slot (*sourced*, 9a notes). A `fastboot flash` of the slot clears its
+- Making slot B active (P7) gives it **three** tries; each boot that is not marked
+  successful uses one, including good ones and a `reboot -f` from the initramfs shell;
+  then the bootloader boots the other slot (*sourced*, 9a notes; measured on another
+  caiman). A `fastboot flash` of the slot clears its
   successful mark (*sourced*). Marking it means writing one bit of `devinfo` (byte
-  `0x35`, bit `0x02` on the 9a) (*sourced*); we do not do that in M3 (*decision*;
+  `0x35`, bit `0x02` on the 9a, and the same on another caiman, whose `devinfo` is
+  version 3.19) (*sourced*); we do not do that in M3 (*decision*;
   Omarchy approved, then paused, the same step, *reported*).
 - **The fallback is safe only while `userdata` belongs to Android.** On the 9a, stock
   Android on slot A, falling back from a Linux slot whose root was on `userdata`,
-  overwrote `userdata` before anyone could choose anything, twice (*sourced*). The
+  overwrote `userdata` before anyone could choose anything, twice (*sourced*); it
+  happened once on another caiman too, where stock formatted it (*sourced*). The
   9 Pro has the same layout: stock Android on `_a`. Our M3 boots keep the root in RAM
   and the init marks every block device read-only, so a fallback lands in an intact
   stock Android.
@@ -453,6 +475,9 @@ Google's DTB and Android's ramdisk. Ours carries everything inside the kernel im
   the stock `init_boot` and `vendor_boot` is announced only in the bootloader's
   `/chosen`, which the kernel no longer reads, so Android's `/init` is never unpacked
   (follows from the patch; *assumed* until a boot log shows no initrd).
+- **The command line, built in.** ABL ignores the `boot.img` command line on a RAM boot
+  (measured on another caiman), so a one-off kernel argument cannot be passed that way.
+  Ours comes from the DTB (3.6), and changing it means a relink.
 - ABL still assembles its boot from the active slot's partitions before it jumps to
   our kernel. With slot A active those are stock and known to work, so a RAM boot needs
   nothing flashed and no slot switch.
@@ -474,7 +499,9 @@ is flashed again only when the DTB or the layout changes.
 
 ### 3.5 Unlocking, and the way back to stock
 
-The owner's 9 Pro is **locked** and runs stock Android (*reported*).
+The owner's 9 Pro has been **unlocked** since 2026-12-05 and keeps stock Android on slot
+A (*sourced*, the device-state notes in the work area). Steps 1 and 2 are done; they stay
+here for another phone.
 
 1. In stock Android: Settings, About phone, tap Build number 7 times; then Developer
    options, enable **OEM unlocking** (*assumed*, the usual Pixel path). If it is greyed
@@ -624,7 +651,36 @@ Android with our half-written state (*decision*):
   reset as it does after `reboot bootloader`). The nvmem driver is built in so this can
   run before any module loads. `xxos.reset=keep` (`XXOS_RESET_MODE=keep`) leaves the
   cell alone. The secure reboot-mode register is never touched (N7).
-- **By hand.** Hold Power about 30 s, or Volume Down + Power about 20 s (3.3).
+- **By hand.** Hold Power about 30 s, or Volume Down + Power about 20 s (3.3). Wild OS
+  Mobile found that a Pixel 6 only resets this way with the USB cable **unplugged** and
+  Power held well over 30 s (*reported*). Try it once in stock Android before Boot 1.
+- **Not over SSH.** `reboot bootloader` from an SSH shell hung another caiman; after a
+  long black screen it fell back to stock on slot A (*sourced*, PR #1581). Reset by hand
+  when fastboot is what you want.
+- **A panic** restarts after 10 s (`panic=10` in our bootargs), so the log on the panel
+  can be read or photographed first.
+
+### 3.9 Sleep
+
+The caiman images sleep in s2idle and nothing else. `make-rootfs.sh` installs four
+files from `scripts/alarm/sleep/`, adapted from Omamobile's caiman package (MIT). None
+has run on our phone; `scripts/alarm/test-sleep-hooks.sh` tests the hooks on the desk.
+
+| File | What it does | Why |
+|---|---|---|
+| `10-sphenisca-sleep.conf` | s2idle only; no `deep`, no hibernation | `deep` never woke on a 9a (3.6), and systemd otherwise tries a refused sleep again in another mode |
+| `sphenisca-cpuidle` | keeps the cores out of C2 during the sleep, then restores what it changed | on a 9a, C2 across s2idle sometimes never woke; 300 of 300 did without it (*reported*). Opt out: `/etc/sphenisca/cpuidle-keep-across-sleep` |
+| `sphenisca-wifi` | unloads `brcmfmac` for the sleep | on another caiman the BCM4390's firmware could come back from D3 mute (*reported*) |
+| `10-sphenisca-reboot-watchdog.conf` | a hung shutdown is reset after 1 min, not 10 | the hang above |
+
+- **The Wi-Fi hook does nothing today**: our kernel has `CONFIG_BRCMFMAC=y`, and a
+  built-in driver cannot be unloaded. If Wi-Fi is mute after a wake, build it as a module
+  and the hook takes over.
+- **Sleeping with the modem up is not proven.** Omamobile keeps automatic suspend off on
+  the 9 Pro XL, where a sleep can lose the modem (*reported*, issue #1039). Test s2idle
+  first without the modem, then with it, before the shell suspends by itself.
+- **Drain to compare with.** Another caiman idled awake at about 500 mA: panel 30 to
+  100 mA, modem about 50 mA (*reported*, 2026-12-21).
 
 ## 4. Minimal first-boot userland
 
@@ -699,7 +755,10 @@ Two levels, both count as Linux graphics for M3 only at level 2:
    gives a DRM device and, with `FRAMEBUFFER_CONSOLE`, the kernel log on the panel: a
    debug channel without serial or USB. Caveat: the 9, 9 Pro and 9a panels run in
    command mode, so writes show only when the DECON is triggered. Omarchy's 9a needed
-   "ABL's simple framebuffer with a DECON trigger write" (*sourced*). The tokay
+   "ABL's simple framebuffer with a DECON trigger write" (*sourced*). On another
+   caiman, DECON0's `TRIG_CON` (0x19470030) read `0x3070` after ABL, and writing
+   `0x3061` made simpledrm show at 1280x2856, stride 5120, from 0xfac00000 (*sourced*,
+   PR #1581). Our `decon_autorefresh_bit` makes the same change. The tokay
    mainline DT has the matching nodes commented out because enabling DECON0 resets the
    splash (*sourced*). The caiman DT has its simple-framebuffer (1280x2856) commented
    out too and instead enables DECON0 and DSIM0 with a `google,caiman-panel` driver
@@ -718,11 +777,16 @@ Two levels, both count as Linux graphics for M3 only at level 2:
    display` lists connectors with `modetest` and draws a pattern on the first
    connected one.
 
-**Touch** needs the AoC up: the bus negotiator hands the SPI bus between the AoC and
-the AP over an AoC service (`tbn,mode = 2`, *sourced* mainline DT and downstream
-defconfig `TOUCHSCREEN_TBN_AOC_CHANNEL_MODE=y`), so AoC firmware must load. The 9a
-also needed the touch rails sequenced through the PMIC before the controller answered
-(*sourced*). Probe: `xxos-probe touch`.
+**Touch** does not need the AoC. On another caiman the controller (Synaptics S3908,
+TouchComm v1) answered on `spi0.0` in the initramfs on 2026-12-17, five days before that
+port could start the AoC at all (*sourced*, PR #1581). Our pinned driver agrees: a
+missing negotiator is "not fatal" (*sourced*, `syna_tcm.c`). This page said the opposite
+until 2026-12-26, from the stock design: there the bus negotiator hands the SPI bus
+between the AoC and the AP over an AoC service (`tbn,mode = 2`, *sourced* mainline DT
+and downstream defconfig `TOUCHSCREEN_TBN_AOC_CHANNEL_MODE=y`). With the AoC off, the AP
+simply has the bus. The negotiation matters again once AoC firmware runs for audio and
+sensors. The 9a also needed the touch rails sequenced through the PMIC before the
+controller answered (*sourced*). Probe: `xxos-probe touch`.
 
 **The monitor.** Two different mechanisms:
 - Downstream: the DP driver ignores Type-C. Android's USB HAL copies `hpd`,
@@ -751,7 +815,9 @@ also needed the touch rails sequenced through the PMIC before the controller ans
 | postmarketOS / Nura `google-tokay` | Pixel 9 | community mainline 7.1-rc2 | boots, simpledrm, USB net, touch and battery partial-to-yes (2026-06) | this exact phone boots mainline with USB | sourced |
 | `Trijal08/kernel-mainline` | 9, 9 Pro, 9 Pro XL, 9a, Fold | mainline, zumapro | very active (2026-11-30): AoC audio, modem, camera, BT; caiman DT with DECON panel hand-off and DP | the tree to start from | sourced |
 | `Rubanoxd/macos-pixel8a` | Pixel 8a (Tensor G3) | its own XNU-based kernel, not Linux | self-reported bring-up notes | a ~155 MB `fastboot boot` hung the bootloader, ~77 MB worked; the cluster-0 watchdog resets the phone until fed; the Mali CSF firmware from `/vendor/firmware` works with a non-Android driver. Facts only: its code is GPL-3.0 and none of it is used here | reported |
-| Omarchy Mobile | 7 Pro (reference), 9a, 6 Pro, 7, 7a, 8a, 8 Pro, Fold | mainline 7.3 (`linux-omarchy-mobile`) | 9a: display, Panthor, touch, Wi-Fi, BT, audio, sensors, fingerprint; calls testing. 7 Pro: calls on a Verizon-network SIM (2026-11) | slot-B install of five images, AVB footers, the fallback that wipes userdata, firmware equalisation, `devinfo` marking, NV backups | sourced |
+| Omamobile PR #1581 (open) | **9 Pro `caiman`** | mainline 7.3-rc6 with its own overlays | Hyprland session, touch, Panthor, Wi-Fi, BT, battery, sensors, LTE data; no sound, cameras, calls or SMS (2026-12-23) | our exact model: slot tries, `devinfo` 3.19, the splash trigger, touch without the AoC, the panel's brightness range | sourced |
+| Wild OS Mobile | Pixel 6, OnePlus 6T | mainline, Debian trixie with Mobian packages | first alpha 2026-12-17 | release rules: signed index, health check before marking, one try for a new slot (`verified-boot-plan.md` 3.3). GPL-3.0: facts and ideas only, no code | sourced |
+| Omamobile (until December: Omarchy Mobile) | 7 Pro (reference), 9a, 6 Pro, 7, 7a, 8a, 8 Pro, Fold | mainline 7.3 (`linux-omarchy-mobile`) | 9a: display, Panthor, touch, Wi-Fi, BT, audio, sensors, fingerprint; calls testing. 7 Pro: calls on a Verizon-network SIM (2026-11) | slot-B install of five images, AVB footers, the fallback that wipes userdata, firmware equalisation, `devinfo` marking, NV backups | sourced |
 | `pixel6-mainline-nura` | Pixel 6 | M8's gs101 mainline | daily-usable: calls (VoLTE), SMS, MMS, data on Verizon and T-Mobile MVNOs, GPU (Panfrost), Wi-Fi, BT, sensors; poor standby (2026-10) | Exynos modem calls without Android; per-phone partition backups | sourced |
 | Linaro `pixelscripts` / upstream gs101 | Pixel 6 (+ Pixel 10 targets) | upstream Linux | gs101 upstream since 6.8; BusyBox console, serial via USB-Cereal at 1.8 V | `fastboot stage` + `boot`, `oem uart` setup, DTB in vendor_boot | sourced |
 | postmarketOS `google-raven` | Pixel 6 Pro | `linux-postmarketos-gs101` | display via simplefb only, touch yes | simplefb is the usual first picture | sourced |
@@ -785,6 +851,12 @@ an open problem on every Tensor port.
   `avbtool` (a wrapper in the work directory runs `tools/aosp/avb/avbtool.py`) and
   `bsdtar` (`make-initramfs.sh` falls back to `dpkg-deb`). The first full caiman
   mainline build ran there on 2026-12-05 (`out/caiman/mainline-real/`, 7.5).
+  Built again there on 2026-12-26 at the new pin `c3ce4bf6` (Linux 7.4.0-rc6), no
+  warnings: caiman plain (`Image.gz` 14,006,436 bytes), caiman with
+  `XXOS_HARDENING=1` (14,757,744 bytes), and tokay plain, which was built before USB
+  storage was added to the config. The caiman plain build's initramfs, RAM-boot relink and
+  boot images were made the same day (`out/caiman/mainline-2026-12-26/`, 7.5). Nothing
+  at this pin has booted yet.
 - Work area: `/media/Working-Storage/xxos-pixel` (`XXOS_PIXEL_WORK`), outside the
   repo. Builds and images go to `out/<device>/<track>/`. Expect tens of GB for the
   downstream tree with its toolchains (*assumed*), under 2 GB for a shallow mainline
@@ -850,7 +922,9 @@ Google's factory image for the installed build is already downloaded and verifie
 still go ahead). *Rollback:* none needed.
 Mainline done 2026-12-05 (`out/caiman/mainline-real/`): both config checks passed (and
 the RAM-boot one), the RAM-boot image is 24,688 KiB, the plan passed its check, footers
-and dtbo as in 7.5. Downstream not built yet.
+and dtbo as in 7.5. Done again 2026-12-26 at the new pin
+(`out/caiman/mainline-2026-12-26/`): the same checks passed, the RAM-boot image is
+24,912 KiB. Downstream not built yet.
 
 **Bench 0. Unlock and inventory. ~1 h.**
 In stock Android enable OEM unlocking; note the build (CP1A.260505.005 on
@@ -871,7 +945,7 @@ silent: flip the plug; still silent, check the switch is on 1.8 V. *Rollback:* t
 setting stays until turned off while unlocked.
 
 **Boot 1. Mainline, RAM boot, RAM root, display by simplefb. ~1 to 2 h.**
-P3: `fastboot boot out/caiman/mainline-real/images/ramboot/boot.img` (step 2 of
+P3: `fastboot boot out/caiman/mainline-2026-12-26/images/ramboot/boot.img` (step 2 of
 `FLASH-PLAN.txt`; written out in 7.5). Writes nothing; slot A stays active.
 *Go:* the desk sees `1d6b:0104`, `/dev/ttyACM0` and an NCM link; shell at
 `172.16.42.1`. `/run/xxos/init.log` says the reboot mode was set (3.8) and which
@@ -963,11 +1037,12 @@ The steps for Boot 1, written out. Every phone command carries its register id
 our RAM-only kernel; they write nothing to storage (the init sets every disk
 read-only, 4.1). Nothing here makes a slot active, flashes or erases.
 
-**Image.** `out/caiman/mainline-real/images/ramboot/boot.img` in the work area,
-25,280,512 bytes (24,688 KiB; the limit is 64 MiB), built 2026-12-05 on the build
-machine: mainline pin (Linux 7.4.0-rc4), serial profile, RAM root, reset mode on,
-`mem_sleep_default=s2idle`, Panthor's firmware from linux-firmware. SHA-256
-`da721f95ca529c5f1b592598f98af96823c6ea1a2b6c49833f54c23db67bf0e5` (also in
+**Image.** `out/caiman/mainline-2026-12-26/images/ramboot/boot.img` in the work area,
+25,509,888 bytes (24,912 KiB; the limit is 64 MiB), built 2026-12-26 on the build
+machine: mainline pin `c3ce4bf6` (Linux 7.4.0-rc6), serial profile, RAM root, reset
+mode on, `mem_sleep_default=s2idle`, `panic=10` (3.8), Panthor's firmware from
+linux-firmware. SHA-256
+`18ae7f3c49b8052112bd9f317ff871cdcc5fe5dd5c89cc2e6a3b7181d1aa26e7` (also in
 `images/SHA256SUMS`; check it on the desk before step 2). AVB footer: rollback index
 1777939200 and security patch level 2026-05-05, equal to stock's (3.2); signed with
 our RSA-2048 test key, not stock's RSA-4096 one, which an unlocked phone accepts
@@ -995,7 +1070,7 @@ fastboot getvar current-slot   # P4, owner OK at the time: must say a
 
 **2. The RAM boot.**
 ```
-fastboot boot /media/Working-Storage/xxos-pixel/out/caiman/mainline-real/images/ramboot/boot.img   # P3, owner OK at the time
+fastboot boot /media/Working-Storage/xxos-pixel/out/caiman/mainline-2026-12-26/images/ramboot/boot.img   # P3, owner OK at the time
 ```
 `fastboot` should print `Sending 'boot.img'`, `OKAY`, then `Booting`, `OKAY`. If the
 transfer stalls or the bootloader hangs: note the size, hold the keys (step 6), do not
@@ -1052,7 +1127,7 @@ cat /run/xxos/evidence/dt-chosen        # what /chosen held
 cat /run/xxos/evidence/firmware         # did Panthor load arm/mali/arch11.8/mali_csffw.bin
 cat /sys/power/mem_sleep                # [s2idle] expected
 xxos-probe display                      # a test pattern for 10 s
-xxos-probe touch                        # 15 s of touch events (needs the AoC: may fail)
+xxos-probe touch                        # 15 s of touch events (no AoC needed, 4.4)
 xxos-probe collect
 ```
 Then fetch the evidence, desk first:
@@ -1128,13 +1203,15 @@ compared afterwards. The evidence of this boot records both anyway.
    decision on marking the Linux slot successful (a `devinfo` write) before then.
 2. **The downstream kernel not bringing up USB without Android's init.** One recorded
    failure on the 9a, cause unknown. Mitigated by booting mainline first and by serial.
-3. **Touch depending on the AoC.** The bus negotiator talks to AoC firmware; firmware
-   and driver versions must match. Partial on the 9 per postmarketOS; works on the 9a
-   with power sequencing. The 9 Pro's controller is a Synaptics TCM
-   (`synaptics_tcm_touch`, *reported*, read from the phone).
+3. **Touch once the AoC runs.** Touch works without the AoC (4.4), so it is no longer a
+   risk for Boot 1. It comes back when AoC firmware is loaded for audio and sensors: the
+   bus negotiator then shares the SPI bus, and firmware and driver versions must match.
+   The 9 Pro's controller is a Synaptics TCM (`synaptics_tcm_touch`, *reported*, read
+   from the phone).
 4. **DisplayPort on caiman unproven.** Mainline DP for the 9 Pro is in the pinned tree
    (4.4); downstream needs the HAL bridge. Nobody has reported a monitor on a 9 Pro
-   under Linux yet. On tokay the DT change is still to do.
+   under Linux yet; Omamobile's caiman port has only a research plan for it. On tokay
+   the DT change is still to do.
 5. **Slot firmware mismatch and anti-rollback.** Old firmware on the Linux slot broke
    the 9a's boot; a downgrade could brick, and zumapro has no USB rescue. Check
    versions (P4); equalise upward only and only through the full OTA (P9), never by
@@ -1181,13 +1258,14 @@ compared afterwards. The evidence of this boot records both anyway.
    needs the slot-marking decision. Recommended: not before M4.
 5. **Whether to mark the Linux slot successful by writing `devinfo`**, with a tool and
    procedure modelled on Omarchy's (dry run, one-byte diff, read-back). Recommended:
-   decide at M4, not in M3.
+   decide at M4, not in M3. The byte is now known for caiman: another person's phone
+   went from `0x14` to `0x16` at `0x35` and stayed on B (`verified-boot-plan.md` 3.3).
 6. **Buy:** a DP alt-mode adapter or dock with PD pass-through (not DisplayLink) and
    three short USB-C cables. Install on the desk: `debian-archive-keyring` and
    `shellcheck` (copies sit in the work area meanwhile), and `repo` if the AOSP
    manifest is wanted.
-7. **Unlock the 9 Pro.** It is locked; unlocking wipes it (3.5). Recommended: yes,
-   at Bench 0, with the factory zip already verified as the way back.
+7. **Unlock the 9 Pro.** Done 2026-12-05: the saved `getvar unlocked` says `no` before
+   and `yes` after (3.5). 7.5 step 1 reads it again (P4) before the first RAM boot.
 8. **Which Mali firmware the mainline GPU gets.** Now the linux-firmware file
    `arm/mali/arch11.8/mali_csffw.bin` at a pinned commit, fetched into the work area
    at build time with its SHA-256 checked and never committed (*decision*, research
@@ -1196,9 +1274,7 @@ compared afterwards. The evidence of this boot records both anyway.
 9. **Whether tokay stays maintained.** The scripts keep it selectable
    (`XXOS_DEVICE=tokay`) at little cost. Recommended: keep it until M3 passes on the
    9 Pro, then decide.
-10. **Build tools on the build machine** (section 6): install `flex`, `bison`, `bc`,
-    `lz4` and `device-tree-compiler` there, or approve a build container. Nothing
-    mainline is built until one of them happens.
+10. **Build tools on the build machine**: settled, they are there (section 6).
 11. **The register's P steps** (3.7), each at the time: P1 unlock, P2 serial, P3 the
     first RAM boot; P6 and P7 only if the RAM boot fails or for the downstream track.
 12. **The reset-mode write** (3.8): the init writes the PMIC's reboot-mode cell on
@@ -1220,9 +1296,11 @@ compared afterwards. The evidence of this boot records both anyway.
 - zumapro BoardConfig: https://android.googlesource.com/device/google/zumapro/+/refs/heads/android15-security-release/BoardConfig-common.mk
 - GrapheneOS build and CLI install: https://grapheneos.org/build , https://grapheneos.org/install/cli , https://gitlab.com/grapheneos/kernel_pixel_6.1
 - postmarketOS / Nura wiki, Pixel 9: https://wiki.postmarketos.org/wiki/Google_Pixel_9_(google-tokay) ; Tensor G1, G4 and Pixel 6 Pro pages on the same wiki
-- Mainline G4 tree: https://github.com/Trijal08/kernel-mainline (branch `zumapro-google-caimito`, commit `9b8a7eeda5a2` of 2026-11-30: `arch/arm64/boot/dts/exynos/google/zumapro-caiman.dts`, `drivers/gpu/drm/panthor/panthor_fw.c`, `drivers/watchdog/s3c2410_wdt.c`, `drivers/watchdog/watchdog_dev.c`; caiman commits `18cc4fa896`, `89cb104f84`, `4825ad5b46`); DP: https://github.com/marcusramberg/linux-mainline (branch `marcus/caiman-dp`, commit `11dc6858fc26`); tokay fork: https://github.com/orgwithsomething/linux-zumapro
+- Mainline G4 tree: https://github.com/Trijal08/kernel-mainline (branch `zumapro-google-caimito`, commit `c3ce4bf6ee24` read 2026-12-26, before that `9b8a7eeda5a2` of 2026-11-30: `arch/arm64/boot/dts/exynos/google/zumapro-caiman.dts`, `drivers/gpu/drm/panthor/panthor_fw.c`, `drivers/watchdog/s3c2410_wdt.c`, `drivers/watchdog/watchdog_dev.c`; caiman commits `18cc4fa896`, `89cb104f84`, `4825ad5b46`); DP: https://github.com/marcusramberg/linux-mainline (branch `marcus/caiman-dp`, commit `11dc6858fc26`); tokay fork: https://github.com/orgwithsomething/linux-zumapro
 - macos-pixel8a (Pixel 8a bring-up, self-reported; facts only, no code used): https://github.com/Rubanoxd/macos-pixel8a
 - Omarchy Mobile: https://github.com/derekross/omarchy-mobile (`docs/DEVICES.md`, `device/tegu/NOTES.md`, `device/tegu/device.conf`); kernel https://github.com/derekross/linux-omarchy-mobile
+- Omamobile (the same project, renamed): https://github.com/omamobile/omamobile (read at `44633f1e`, 2026-12-26); the caiman port: pull request #1581, commit `78be360a` (`device/caiman/NOTES.md`, `packages/omamobile-device-caiman/`)
+- Wild OS Mobile: https://github.com/wildorigins/wildos-mobile (commit `53baaea`; GPL-3.0, no code used)
 - Pixel 6 mainline port: https://github.com/TheNoswad/pixel6-mainline-nura (README, INSTALL.md)
 - Linaro pixelscripts: https://gitlab.com/LinaroLtd/googlelt/pixelscripts (README, Makefile)
 - Our zumapro survey (2026-12-05, in the Sphenisca-Regia research area, not in this

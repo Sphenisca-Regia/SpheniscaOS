@@ -8,7 +8,9 @@ monotonic id counter over one shared alarm/timer namespace.
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import sys
 import threading
 import time as _time
 
@@ -29,6 +31,18 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value INTEGER);
 """
 
 
+#: How long a write waits for the other process (daemon or app) to finish.
+BUSY_TIMEOUT_S = 10.0
+
+#: SQLite's primary codes for a file that is damaged or not a database.
+#: Everything else (locked, disk full, I/O error) leaves the file good.
+_DAMAGED = (11, 26)  # SQLITE_CORRUPT, SQLITE_NOTADB
+
+
+def _is_damaged(exc: sqlite3.DatabaseError) -> bool:
+    return getattr(exc, "sqlite_errorcode", 0) & 0xFF in _DAMAGED
+
+
 def _alarm_from_row(row: tuple) -> Alarm:
     return Alarm(id=int(row[0]), hour=int(row[1]), minute=int(row[2]),
                  days_mask=int(row[3]), label=str(row[4] or ""),
@@ -47,30 +61,45 @@ class Store:
         paths.ensure_app_dirs()
         self._path = str(path or paths.db_path())
         self._lock = threading.RLock()
-        self._db = sqlite3.connect(self._path, check_same_thread=False)
         try:
-            with self._lock:
-                self._db.executescript(_SCHEMA)
-        except sqlite3.DatabaseError:
-            self._db.close()
+            self._db = self._open()
+        except sqlite3.DatabaseError as exc:
+            # Only a damaged file is set aside. A busy or full disk must
+            # never cost the owner their alarms: raise, and the next start
+            # finds the file where it was.
+            if not _is_damaged(exc):
+                raise
             self._quarantine()
-            self._db = sqlite3.connect(self._path, check_same_thread=False)
-            with self._lock:
-                self._db.executescript(_SCHEMA)
+            self._db = self._open()
         self._ids = ids.MonotonicIdSequence(
             load=self._load_next_id,
             store=self._store_next_id,
             floor_of=self._id_floor,
         )
 
-    def _quarantine(self) -> None:
-        import time as _clock_time
-        from pathlib import Path
+    def _open(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self._path, timeout=BUSY_TIMEOUT_S,
+                             check_same_thread=False)
         try:
-            Path(self._path).rename(
-                f"{self._path}.corrupt-{int(_clock_time.time())}")
-        except Exception:
-            pass
+            db.executescript(_SCHEMA)
+            os.chmod(self._path, 0o600)
+        except BaseException:
+            db.close()
+            raise
+        return db
+
+    def _quarantine(self) -> None:
+        stamp = int(_time.time())
+        print(f"xx-clock: damaged database set aside as "
+              f"{self._path}.corrupt-{stamp}", file=sys.stderr)
+        # The journals belong to the old file; left behind they would be
+        # replayed into the new one.
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            try:
+                os.rename(self._path + suffix,
+                          f"{self._path}.corrupt-{stamp}{suffix}")
+            except FileNotFoundError:
+                pass
 
     def close(self) -> None:
         with self._lock:

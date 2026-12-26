@@ -2,7 +2,8 @@
 
 XX-WM is MPL-2.0 (see [`../LICENSE`](../LICENSE)). The repository-wide
 list of third-party parts is [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
-This file lists code adapted into XX-WM from other projects: each file named
+This file lists code adapted into XX-WM, and into the phone images around it,
+from other projects: each file named
 here keeps the original copyright line and permission notice in its header
 and carries `SPDX-License-Identifier: MPL-2.0 AND MIT`.
 
@@ -45,6 +46,24 @@ a touch on a dark screen only wakes (`0023`), double tap to wake with a
 proximity check (`0029`), the clock right at a wake (`0038`). Stranded-lock
 recovery (`0037`) was compared, not ported: XX-WM's ext-session-lock
 takeover and the phoc shield already cover it.
+
+## Omamobile Pixel 9 Pro package (MIT)
+
+- Source: Omamobile, pull request #1581 (open when read, 2026-12-26), commit
+  `78be360a65102aa41b32361c8ce6013b2a29e1b0`,
+  `packages/omamobile-device-caiman/vendor/systemd/`
+- Holder: Copyright (c) 2026 Derek Ross
+- Licence: MIT (`packages/omamobile-device-caiman/LICENSE`)
+
+These go into the phone's base image, not the shell. Paths are from the
+repository root:
+
+| Our file | Taken from | What |
+|---|---|---|
+| `scripts/alarm/sleep/10-sphenisca-sleep.conf` | `sleep.conf.d/10-omamobile.conf` | s2idle as the only sleep state |
+| `scripts/alarm/sleep/sphenisca-cpuidle` | `system-sleep/omamobile-caiman-cpuidle` | Cores kept out of C2 across a sleep, the old values restored after |
+| `scripts/alarm/sleep/sphenisca-wifi` | `system-sleep/omamobile-caiman-wifi` | The Wi-Fi driver unloaded for a sleep |
+| `scripts/alarm/sleep/10-sphenisca-reboot-watchdog.conf` | `system.conf.d/10-omamobile-reboot-watchdog.conf` | A one-minute watchdog on a hung reboot |
 
 The full MIT notice:
 

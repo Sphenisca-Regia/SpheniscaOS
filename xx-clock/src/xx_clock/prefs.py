@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
+from xx_phone.files import write_text_atomic
+
 from . import paths
 
 SNOOZE_MINUTES_DEFAULT = 10
@@ -54,6 +56,5 @@ def save(settings: Settings) -> None:
         "clock_style": settings.clock_style,
         "last_tab": settings.last_tab,
     }
-    tmp = paths.settings_path().with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(paths.settings_path())
+    write_text_atomic(paths.settings_path(),
+                      json.dumps(payload, indent=2) + "\n")

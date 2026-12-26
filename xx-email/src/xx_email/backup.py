@@ -23,6 +23,7 @@ from pathlib import Path
 from xx_email import config as config_mod
 from xx_email import db as db_mod
 from xx_email.domain import OutboxFiles, SafePaths
+from xx_phone.files import write_text_atomic
 
 BACKUP_SCHEMA_VERSION = 1
 BACKUP_KIND = "email-backup"
@@ -266,16 +267,7 @@ def write_export_file(path: Path, payload: dict) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     raw = json.dumps(payload, indent=2, sort_keys=True) + "\n"
-    tmp = target.with_name(target.name + ".tmp")
-    try:
-        tmp.write_text(raw, encoding="utf-8")
-        tmp.replace(target)
-    except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
+    write_text_atomic(target, raw)
     return target
 
 

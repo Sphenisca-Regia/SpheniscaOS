@@ -27,6 +27,7 @@ from gi.repository import (  # noqa: E402
 )
 
 import xx_ui  # noqa: E402
+from xx_ui.ticker import ShownTicker  # noqa: E402
 from xx_ui import widgets  # noqa: E402
 from xx_calendar import views  # noqa: E402
 from xx_calendar.app_config import load_settings, save_settings  # noqa: E402
@@ -345,7 +346,9 @@ class CalendarWindow(Adw.ApplicationWindow):
         keys.connect("key-pressed", self._on_key)
         self.add_controller(keys)
         self._subscribe_changed()
-        GLib.timeout_add_seconds(60, self._on_minute_tick)
+        self._seen = False
+        self._ticker = ShownTicker(self, self.reload, 60_000,
+                                   on_shown=self._on_shown)
 
     def _load_app_css(self) -> None:
         try:
@@ -363,6 +366,12 @@ class CalendarWindow(Adw.ApplicationWindow):
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         except Exception:
             pass
+
+    def _on_shown(self) -> None:
+        # The first view loads itself; later ones may be hours old.
+        if self._seen:
+            self.reload()
+        self._seen = True
 
     def _on_theme_changed(self, _theme) -> None:
         try:
@@ -1236,10 +1245,6 @@ class CalendarWindow(Adw.ApplicationWindow):
         self._reload_pending = False
         self.reload()
         return False
-
-    def _on_minute_tick(self) -> bool:
-        self.reload()
-        return True
 
     # ---------------------------------------------------------- detail/editor
 

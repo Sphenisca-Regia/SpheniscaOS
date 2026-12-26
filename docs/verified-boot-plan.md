@@ -274,7 +274,10 @@ Our policy (*decision*, D7):
   not marked successful uses one; then the bootloader boots the other slot
   (*sourced*, 9a notes, bring-up 3.3).
 - **Marking.** Marking B successful means writing one bit of `devinfo` (byte `0x35`,
-  bit `0x02` on the 9a, *sourced*; not yet read for caiman). That is P7 in the
+  bit `0x02` on the 9a, *sourced*). Another person's caiman has the same layout:
+  `devinfo` 3.19 on `sdd1`, 8 KiB, magic `DEVI`, slot A at `0x30`, slot B at `0x34`. One
+  byte, `0x35: 14 -> 16`, marked B successful (*sourced*, Omamobile PR #1581). Read ours
+  before trusting that (V5). That is P7 in the
   register; any `devinfo` write is also N4. **The register has to settle this before
   any lock** (decision D3).
   - **Without marking:** every third boot lands in stock Android on A, which wipes or
@@ -284,6 +287,19 @@ Our policy (*decision*, D7):
     tries (more `devinfo` writes), so it falls back to A after three tries. In Phase 1
     that fallback costs `userdata`, so updates should be tested on an unlocked phone
     first.
+- **Rules for our updates** (*proposed*, 2026-12-26; not scripted). The ideas are from
+  Wild OS Mobile's release notes; none of its code is used.
+  - *Healthy before marked.* The new system marks its slot only after D-Bus, logind,
+    NetworkManager, greetd, Hyprland and the shell have all been up and steady for 20 s,
+    within 4 min of the start. Otherwise it reboots unmarked.
+  - *One try for a new slot,* not three, so a bad update costs one boot.
+  - *A failed release is never offered again* on that phone; only a newer one is.
+  - *The signed index only moves forward.* The phone remembers the newest index it
+    accepted and refuses an older one, so nobody can replay a stale release.
+  - *The previous release must still read our data.* A changed file format ships over two
+    releases: first read both, then write the new one. An upgrade never deletes or
+    renames state. The release checklist includes a real rollback.
+  - *A published release never changes,* and CI never holds the release key.
 - **A locked phone cannot RAM-boot.** `fastboot boot` is refused when locked
   (*assumed*, AOSP locking page), so there is no write-free test of a new kernel on a
   locked phone.
@@ -655,7 +671,7 @@ P14, and back through the wipe of P15.
 | V2 | The names of stock's `androidboot.*` values in `/proc/bootconfig` on slot A (read-only) | none (read) | reported |
 | V3 | ABL loads our `vbmeta_b` with our key set, unlocked: digest matches, and it does not ask for other partitions | P6, P13, P12, P7 | assumed |
 | V4 | Whether ABL passes vbmeta cmdline descriptors (only a cross-check for us) | as V3 | unknown |
-| V5 | The `devinfo` successful-bit for caiman, and marking from Linux | P7, D3 | the 9a only |
+| V5 | The `devinfo` successful-bit for caiman, and marking from Linux | P7, D3 | the 9a, and one other caiman (PR #1581) |
 | V6 | dm-verity root from `userdata` on the phone (kernel 7.3 + `xxos-verity`) | P6 | desk-tested only |
 | V7 | `cryptsetup benchmark` and Argon2id cost on the phone | none (RAM boot, P3) | unknown |
 | V8 | Touch or key input in the initramfs for the PIN pad | P3 | unknown |

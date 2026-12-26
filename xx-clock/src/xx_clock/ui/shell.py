@@ -82,6 +82,7 @@ class ClockWindow:
         self._Adw, self._Gdk, self._GLib = Adw, Gdk, GLib
         self._Gtk, self._Pango = Gtk, Pango
         import xx_ui
+        from xx_ui.ticker import ShownTicker
         self._xx_ui = xx_ui
         self.service = service
         self.settings = settings
@@ -132,9 +133,10 @@ class ClockWindow:
         self._ring: ring_card.RingCard | None = None
         self._editor = None
         self._seeded = False
+        self._ticker = ShownTicker(self.win, self._tick,
+                                   self._tick_interval_ms,
+                                   on_shown=self._on_shown)
         self.show_tab(self._tab)
-        GLib.timeout_add(1000, self._tick)
-        GLib.timeout_add(500, self._tick_timers)
         self.refresh()
 
     def show_tab(self, name: str) -> None:
@@ -151,6 +153,9 @@ class ClockWindow:
                 else:
                     child.remove_css_class("active")
                 child = child.get_next_sibling()
+        self._ticker.sync()
+        if self.settings.last_tab == name:
+            return
         self.settings.last_tab = name
         try:
             prefs_module.save(self.settings)
@@ -205,6 +210,7 @@ class ClockWindow:
             self._show_ring(ringing)
         elif self._ring is not None:
             self._ring.hide()
+        self._ticker.sync()
 
     def _mutate(self, work) -> None:
         service = self.service
@@ -214,19 +220,23 @@ class ClockWindow:
 
         call_async(lambda: work(service), _done)
 
-    def _tick(self) -> bool:
-        try:
-            self.clock.tick()
-        except Exception:
-            pass
-        return True
+    def _tick_interval_ms(self) -> int:
+        """How often the shown tab changes by itself; 0 = never. The
+        daemon rings the alarms, so nothing here is needed for that."""
+        if self._tab == "clock":
+            return 1000
+        if self._tab == "timers" and self.timers.running():
+            return 500
+        return 0
 
-    def _tick_timers(self) -> bool:
-        try:
-            self.timers.tick()
-        except Exception:
-            pass
-        return True
+    def _tick(self) -> None:
+        page = self.timers if self._tab == "timers" else self.clock
+        page.tick()
+
+    def _on_shown(self) -> None:
+        # "Rings in 8 h" and the timers went stale while out of view.
+        self._tick()
+        self.refresh()
 
     def toggle_clock_style(self) -> None:
         self.settings.clock_style = (

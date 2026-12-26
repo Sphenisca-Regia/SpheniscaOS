@@ -57,6 +57,8 @@ def secure_write_text(path: str, text: str) -> None:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
         except BaseException:
             try:
                 os.unlink(tmp)

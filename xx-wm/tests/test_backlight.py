@@ -152,3 +152,41 @@ def test_shade_slider_shows_for_led_class_backlight(monkeypatch, tmp_path):
     assert quick_actions._has_backlight() is True
     monkeypatch.setattr(backlight, 'find', lambda root=None: None)
     assert quick_actions._has_backlight() is False
+
+
+def _board(tmp_path, monkeypatch, *names: str) -> None:
+    path = tmp_path / 'compatible'
+    path.write_bytes(b''.join(n.encode() + b'\0' for n in names))
+    monkeypatch.setattr(backlight, 'DT_COMPATIBLE', path)
+
+
+def test_other_boards_use_the_whole_range(tmp_path, monkeypatch):
+    _board(tmp_path, monkeypatch, 'furiosflx1', 'mediatek,mt6877')
+    assert backlight.usable_range(4095) == (1, 4095)
+    monkeypatch.setattr(backlight, 'DT_COMPATIBLE', tmp_path / 'none')
+    assert backlight.usable_range(4095) == (1, 4095)
+    assert backlight.pct_to_raw(0, 200) == 1
+    assert backlight.pct_to_raw(100, 200) == 200
+
+
+def test_pixel_9_pro_range(tmp_path, monkeypatch):
+    _board(tmp_path, monkeypatch, 'google,caiman', 'google,zumapro')
+    assert backlight.pct_to_raw(100, 4095) == 3271  # not the sunlight band
+    assert backlight.pct_to_raw(1, 4095) == 120     # still readable
+    assert backlight.raw_to_pct(3271, 4095) == 100
+    assert backlight.raw_to_pct(4095, 4095) == 100
+    # A driver with another scale: the numbers would be wrong, so no limits.
+    assert backlight.usable_range(255) == (1, 255)
+
+
+def test_pixel_9_pro_slider_writes_raw(tmp_path, monkeypatch):
+    import quick_actions
+    _board(tmp_path, monkeypatch, 'google,caiman')
+    _node(tmp_path, 'backlight', 'panel', 1000, 4095)
+    monkeypatch.setenv(backlight.SYSFS_ENV, str(tmp_path))
+    calls = []
+    monkeypatch.setattr(quick_actions.subprocess, 'Popen',
+                        lambda argv, **k: calls.append(argv))
+    quick_actions._set_brightness_pct(100)
+    quick_actions._set_brightness_pct(0)
+    assert [c[-1] for c in calls] == ['3271', '120']

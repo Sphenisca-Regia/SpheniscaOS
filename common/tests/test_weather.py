@@ -444,3 +444,16 @@ def test_widget_short_text_matches_shell_line():
     assert w.wmo_text(-1) == ""
     assert w.widget_format_current(17.6, 0) == "18°F Clear"
     assert w.widget_format_current(-3.4, 71) == "-3°F Snow"
+
+
+def test_updated_when_names_the_day_once_it_is_not_today():
+    def ms(*when):
+        return int(datetime(*when, tzinfo=UTC).timestamp() * 1000)
+
+    now = ms(2026, 12, 26, 9, 0)
+    clock = w.updated_label(ms(2026, 12, 26, 7, 30), UTC)
+    assert w.updated_when(ms(2026, 12, 26, 7, 30), now, UTC) == clock
+    assert w.updated_when(ms(2026, 12, 25, 7, 30), now, UTC) == (
+        f"yesterday {clock}")
+    assert w.updated_when(ms(2026, 12, 23, 7, 30), now, UTC) == f"Wed {clock}"
+    assert w.updated_when(ms(2026, 12, 2, 7, 30), now, UTC) == "Dec 2"

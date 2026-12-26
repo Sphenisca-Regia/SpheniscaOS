@@ -8,6 +8,8 @@ small fake modem buses; no display, no live D-Bus.
 import fcntl
 import os
 
+from gi.repository import GLib
+
 from txxt import blocking, daemon, mm_client
 from txxt.blocking import InboundFilter, MessageDisposition
 from txxt.daemon import (
@@ -1020,6 +1022,104 @@ class TestBlockSurfaceAndMute:
         assert outcome2.message_id is not None
         assert len(bus.posts) == 1
         assert outcome2.notified is False
+
+
+class TestInboxRecovery:
+    """A text that cannot be stored stays on the modem and is retried."""
+
+    def _daemon(self, monkeypatch):
+        TestDuplicateImportRace._no_poll(monkeypatch)
+        store, bus, posts = Store.memory(), FakeRaceBus(), FakeNotifyBus()
+        told = []
+        monkeypatch.setattr(
+            daemon.notify, "notify_send",
+            lambda _bus, summary, body="", *a, **k: told.append(summary))
+        d = daemon.Daemon(
+            store, pipeline=InboundPipeline(store, notify_bus=posts),
+            system_bus_fn=lambda: bus, session_bus_fn=lambda: None)
+        d._session_bus_fn = lambda: object()
+        monkeypatch.setattr(
+            mm_client.MmsAdapter, "available", lambda self: False)
+        return d, store, bus, told
+
+    def test_full_disk_keeps_the_text_and_tells_once(self, monkeypatch):
+        d, store, bus, told = self._daemon(monkeypatch)
+        real = store.persist_inbound_sms
+
+        def full(*_a, **_k):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(store, "persist_inbound_sms", full)
+        d._fetch_and_handle("/s/race")
+        d.recheck_inbox()
+        assert bodies(store) == []
+        assert bus.deletes == []
+        assert told == ["A new message could not be saved"]
+        assert d._inbox_behind()
+        monkeypatch.setattr(store, "persist_inbound_sms", real)
+        d.recheck_inbox()
+        assert bodies(store) == ["race"]
+        assert bus.deletes == ["/s/race"]
+        assert not d._inbox_behind()
+
+    def test_unreadable_list_is_read_again(self, monkeypatch):
+        d, store, _bus, told = self._daemon(monkeypatch)
+        real = mm_client.list_store
+        monkeypatch.setattr(mm_client, "list_store", lambda *_a: None)
+        d.startup_reconcile()
+        assert d._inbox_behind()
+        monkeypatch.setattr(mm_client, "list_store", real)
+        d.recheck_inbox()
+        assert bodies(store) == ["race"]
+        assert not d._inbox_behind()
+        assert told == []
+
+    def test_late_modem_is_read(self):
+        d = daemon.Daemon(Store.memory(), system_bus_fn=lambda: None,
+                          session_bus_fn=lambda: None)
+        ran = []
+        d._executor = type("E", (), {
+            "submit": lambda _self, fn, *a: ran.append(fn)})()
+
+        def added(interface):
+            d.on_mm_object_added(None, "", "", "", "", GLib.Variant(
+                "(oa{sa{sv}})", (MODEM, {interface: {}})), None)
+
+        added(mm_client.SMS_IFACE)
+        assert ran == []
+        added(mm_client.MESSAGING_IFACE)
+        assert ran == [d._startup_and_log]
+
+
+class TestTimersOnlyWhenNeeded:
+    def test_wait_follows_the_queue(self):
+        now = [1_000_000]
+        queue = daemon.RetryQueue(now_millis=lambda: now[0])
+        assert queue.wait_millis() is None
+        key = queue.add("+15550001111", "hi", 1)
+        assert queue.wait_millis() == daemon.RETRY_BASE_DELAY_MS
+        now[0] += daemon.RETRY_BASE_DELAY_MS * 2
+        assert queue.wait_millis() == 0
+        queue.mark_sent(key)
+        assert queue.wait_millis() is None
+
+    def test_arms_only_with_work(self, monkeypatch):
+        armed = []
+        monkeypatch.setattr(
+            daemon.GLib, "timeout_add",
+            lambda ms, _fn: armed.append(ms) or len(armed))
+        monkeypatch.setattr(daemon.GLib, "source_remove", lambda _id: None)
+        d = daemon.Daemon(Store.memory(), system_bus_fn=lambda: None,
+                          session_bus_fn=lambda: None,
+                          idle_add=lambda fn, *a: fn(*a))
+        d._serving = True
+        d._request_timers()
+        assert armed == []
+        d._retry.add("+15550001111", "hi", 1, due_now=True)
+        d._request_timers()
+        assert armed == [daemon.RETRY_WAIT_MIN_MS]
+        d._inbox_failed("/s/1")
+        assert armed[-1] == daemon.INBOX_RECHECK_MIN_MS
 
 
 def test_daemon_module_has_no_gtk():

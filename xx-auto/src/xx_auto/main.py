@@ -192,7 +192,7 @@ class AutoWindow:
         self._players_rows: list = []
         self._car_devices: list = []
         self._inhibit_cookie = 0
-        self._poll_timer = 0
+        self._polling = False
         self._note_timer = 0
         self._switches: dict = {}
         self._syncing = False
@@ -1139,14 +1139,12 @@ class AutoWindow:
 
     # -- live poll + inhibit -----------------------------------------------
     def _start_poll(self) -> None:
-        try:
-            self._poll_timer = self._GLib.timeout_add_seconds(2, self._poll_tick)
-            self._GLib.timeout_add_seconds(1, self._first_poll)
-        except Exception:
-            pass
+        from xx_ui.ticker import ShownTicker
+
+        self._ticker = ShownTicker(self.win, self._poll_tick, 2000)
+        self._GLib.timeout_add_seconds(1, self._first_poll)
 
     def _first_poll(self) -> bool:
-        self._poll_tick()
         self._run_worker(self._resolve_maps)
         return False
 
@@ -1162,10 +1160,12 @@ class AutoWindow:
             self.refresh()
         return False
 
-    def _poll_tick(self) -> bool:
-        if self._demo:
-            # Seeded screens (snaps, smoke tests) never read the real bus.
-            return True
+    def _poll_tick(self) -> None:
+        # Seeded screens (snaps, smoke tests) never read the real bus. A
+        # player slow to answer gets one question at a time.
+        if self._demo or self._polling:
+            return
+        self._polling = True
 
         def _work():
             try:
@@ -1194,11 +1194,14 @@ class AutoWindow:
                 self._GLib.idle_add(self._got_tracks, tracks, installed)
             except Exception:
                 pass
+            finally:
+                self._polling = False
 
         threading.Thread(target=_work, daemon=True).start()
-        return True
 
     def _got_tracks(self, tracks, installed=None) -> bool:
+        if self._demo:
+            return False
         if installed is None:
             installed = dict(self.snapshot.installed)
         if not tracks and self.snapshot.tracks:

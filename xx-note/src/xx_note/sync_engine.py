@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from xx_phone.files import write_text_atomic
+
 from xx_note import checklist as _checklist
 from xx_note import conflict_namer as _namer
 from xx_note import diff3 as _diff3
@@ -160,7 +162,7 @@ def _apply(
     elif verdict == _policy.PULL:
         name = remote_name
         vault.ensure()
-        (vault.notes_dir / name).write_text(remote_text, encoding="utf-8")
+        write_text_atomic(vault.notes_dir / name, remote_text)
         vault.set_base(note_id, remote_text, remote_etag or None)
         vault.clear_outbox(note_id)
         result.pulled += 1
@@ -185,7 +187,7 @@ def _apply(
             fork = namer.fork_name(remote_name)
             try:
                 client.write(f"{remote_dir}/{fork}".strip("/"), local_text)
-                (vault.notes_dir / fork).write_text(local_text, encoding="utf-8")
+                write_text_atomic(vault.notes_dir / fork, local_text)
                 fresh_id = _fm.parse(local_text).id or note_id
                 vault.set_base(fresh_id, local_text)
                 result.forked += 1
@@ -194,7 +196,7 @@ def _apply(
             return
         vault.ensure()
         name = next((n.path for n in vault.scan() if n.id == note_id), remote_name)
-        (vault.notes_dir / name).write_text(merged, encoding="utf-8")
+        write_text_atomic(vault.notes_dir / name, merged)
         try:
             new_etag = client.write(f"{remote_dir}/{name}".strip("/"), merged, remote_etag or None)
             vault.set_base(note_id, merged, new_etag or None)
@@ -206,7 +208,7 @@ def _apply(
         fork = namer.fork_name(remote_name)
         try:
             client.write(f"{remote_dir}/{fork}".strip("/"), local_text)
-            (vault.notes_dir / fork).write_text(local_text, encoding="utf-8")
+            write_text_atomic(vault.notes_dir / fork, local_text)
             result.forked += 1
         except (OSError, _webdav.WebDavError) as exc:
             result.errors.append(f"{remote_name}: {exc}")

@@ -12,6 +12,16 @@ desktop entry, raw hints dict, and decoded `[(key, label), ...]` action
 pairs. Tapping an action emits `ActionInvoked` on the bus as usual; the
 shade then dismisses the notification (resident rows stay).
 
+## History
+
+The shade's rows survive a restart of the shell, for
+`notification_history_hours` (24; 0 turns it off, see `config.md`).
+`launcher/src/notification_history.py` keeps them, text included, in
+`~/.local/state/xx-wm/notifications.json`, readable only by the user.
+Transient and resident notifications are never written. A restored row
+opens its app on a tap but has no action buttons, because the app that
+sent it no longer knows the old id.
+
 ## Muting
 
 `muted_apps: {app_id: until_epoch}` in the shell config discards an

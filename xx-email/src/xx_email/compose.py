@@ -19,7 +19,6 @@ import base64
 import itertools
 import json
 import os
-import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from email import policy
@@ -27,6 +26,7 @@ from email.message import EmailMessage
 from pathlib import Path
 
 from xx_email.domain import Recipients, SafePaths
+from xx_phone.files import write_text_atomic
 
 MAX_TOTAL_ATTACHMENT_BYTES = 18 * 1024 * 1024
 MAX_UPLOAD_BYTES = MAX_TOTAL_ATTACHMENT_BYTES
@@ -471,18 +471,7 @@ def save_draft(data_dir: str | os.PathLike, account: str, fields: dict,
         "subject": fields.get("subject", ""),
         "body": fields.get("body", ""),
     }, indent=2, sort_keys=True) + "\n"
-    fd, tmp_name = tempfile.mkstemp(dir=str(drafts_dir), prefix=".draft-",
-                                    suffix=".tmp")
-    try:
-        with open(fd, "w", encoding="utf-8") as handle:
-            handle.write(payload)
-        Path(tmp_name).replace(target)
-    except BaseException:
-        try:
-            Path(tmp_name).unlink()
-        except OSError:
-            pass
-        raise
+    write_text_atomic(target, payload)
     return target
 
 

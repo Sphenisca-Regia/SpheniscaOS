@@ -289,6 +289,17 @@ TimeoutSec=infinity
 WantedBy=multi-user.target
 EOF
 
+# Sleep: s2idle only, C2 off across it, Wi-Fi unloaded for it when it is a
+# module (docs/pixel-9-bringup.md 3.9; test-sleep-hooks.sh).
+install -Dm644 /xxos/scripts/alarm/sleep/10-sphenisca-sleep.conf \
+    "$ROOT/etc/systemd/sleep.conf.d/10-sphenisca.conf"
+install -Dm644 /xxos/scripts/alarm/sleep/10-sphenisca-reboot-watchdog.conf \
+    "$ROOT/etc/systemd/system.conf.d/10-sphenisca-reboot-watchdog.conf"
+install -Dm755 /xxos/scripts/alarm/sleep/sphenisca-cpuidle \
+    "$ROOT/usr/lib/systemd/system-sleep/sphenisca-cpuidle"
+install -Dm755 /xxos/scripts/alarm/sleep/sphenisca-wifi \
+    "$ROOT/usr/lib/systemd/system-sleep/sphenisca-wifi"
+
 # Services, as presets: the build applies them, and systemd's first boot (no
 # machine-id) would apply the same, not 90-systemd.preset. Arch itself
 # applies no presets; the units its scriptlets enable are listed here.

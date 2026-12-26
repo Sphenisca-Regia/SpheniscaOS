@@ -289,7 +289,9 @@ class LoadingLine(Gtk.DrawingArea):
             return
         self._active = active
         self.set_opacity(1.0 if active else 0.0)
-        if active and not self._tick:
+        # With animations switched off the segment just stands there.
+        if active and not self._tick and self.get_settings(
+                ).get_property("gtk-enable-animations"):
             self._tick = self.add_tick_callback(self._on_tick)
         elif not active and self._tick:
             self.remove_tick_callback(self._tick)

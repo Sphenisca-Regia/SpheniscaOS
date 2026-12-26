@@ -220,7 +220,12 @@ class NoteWindow:
         keys = Gtk.EventControllerKey.new()
         keys.connect("key-pressed", self._on_key)
         self.win.add_controller(keys)
+        self.win.connect("close-request", self._on_close)
         self.show_page("notes")
+
+    def _on_close(self, _win: object) -> bool:
+        self.editor_page.flush()
+        return False
 
     # ---- building blocks -------------------------------------------------
 
@@ -779,6 +784,10 @@ class NoteWindow:
         self._create("Untitled", "", "note")
 
     def open_note(self, note_id: str) -> None:
+        # Text still on its way to the disk must not be read back old.
+        self.editor_page.when_written(lambda: self._open_note(note_id))
+
+    def _open_note(self, note_id: str) -> None:
         note = next((n for n in self._notes if n.id == note_id), None)
         if note is None:
             return

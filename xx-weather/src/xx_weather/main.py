@@ -262,7 +262,7 @@ class WeatherWindow:
     def _render_forecast(self) -> None:
         Gtk, W = self._Gtk, self._W
         from xx_phone.weather import (condition_label, day_label, hilo,
-                                      hour_label, temp_str, updated_label)
+                                      hour_label, temp_str, updated_when)
 
         while (child := self.forecast_body.get_first_child()) is not None:
             self.forecast_body.remove(child)
@@ -308,7 +308,8 @@ class WeatherWindow:
             self._update_caption(None)
             return
 
-        stamp = f"Updated {updated_label(data.updated_at_ms)}"
+        stamp = "Updated " + updated_when(data.updated_at_ms,
+                                          int(time.time() * 1000))
         if state_code:
             stamp = f"{state_code} · {stamp}"
         self._update_caption(stamp)

@@ -106,6 +106,7 @@ DEFAULT_CONFIG = {
     'app_labels': {},
     'muted_apps': {},
     'lock_screen_notifications': 'summary',
+    'notification_history_hours': 24,
     'lock_screen_medical_id': True,
     # Under-display fingerprint sensor for the lock keypad: None follows
     # the board table (lock_glance.BOARD_SENSORS), "none" turns the layout
@@ -1170,6 +1171,16 @@ class ShellConfig:
     @property
     def sound_ringtone(self) -> bool:
         return bool(self.data.get('sound_ringtone', True))
+
+    @property
+    def notification_history_hours(self) -> int:
+        """How long shade rows survive a shell restart: 0 (nothing is
+        written) to 168; anything else reads as the default."""
+        default = DEFAULT_CONFIG['notification_history_hours']
+        val = self.data.get('notification_history_hours', default)
+        if isinstance(val, bool) or not isinstance(val, int):
+            return default
+        return val if 0 <= val <= 168 else default
 
     @property
     def sound_notifications(self) -> bool:

@@ -174,6 +174,8 @@ def secure_write_bytes(path: str, blob: bytes) -> None:
         try:
             with os.fdopen(fd, "wb") as handle:
                 handle.write(blob)
+                handle.flush()
+                os.fsync(handle.fileno())
         except BaseException:
             try:
                 os.unlink(tmp)

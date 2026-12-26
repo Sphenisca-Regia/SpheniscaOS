@@ -15,6 +15,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from xx_phone.files import write_text_atomic
+
 NWS_DAILY = "cache_nws_daily.json"
 NWS_HOURLY = "cache_nws_hourly.json"
 NWS_OBS = "cache_nws_obs.json"
@@ -67,15 +69,10 @@ class Store:
         return data if isinstance(data, dict) else {}
 
     def _save_prefs(self, prefs: dict) -> None:
-        tmp = self._prefs_file.with_suffix(".tmp")
         try:
-            tmp.write_text(json.dumps(prefs), encoding="utf-8")
-            tmp.replace(self._prefs_file)
+            write_text_atomic(self._prefs_file, json.dumps(prefs))
         except OSError:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+            pass
 
     # -- places ------------------------------------------------------------
 

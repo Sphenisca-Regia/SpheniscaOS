@@ -24,7 +24,7 @@ built-in tree. A built-in tree carries no initrd, so pair this with
 INITRAMFS_SOURCE.
 
 Applies to Trijal08/kernel-mainline zumapro-google-caimito at
-9b8a7eeda5a20fb6fff389154d9e9783ac310b26.
+c3ce4bf6ee24ed794931e76ecd45973909e6f5bf.
 ---
 --- a/arch/arm64/Kconfig
 +++ b/arch/arm64/Kconfig

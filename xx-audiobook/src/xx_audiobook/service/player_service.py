@@ -28,6 +28,7 @@ import os
 import queue
 import threading
 import time
+import traceback
 
 from xx_audiobook import (
     __mpris_bus_name__ as MPRIS_BUS,
@@ -287,6 +288,7 @@ class PlayerService:
         self._flush_queued = False
         self._connection = None
         self._loop = None
+        self._pace: _Pace | None = None
         self._idle_timeout = resolve_idle_timeout()
         self._queue: queue.Queue = queue.Queue()
         self._worker: threading.Thread | None = None
@@ -454,6 +456,10 @@ class PlayerService:
     # -- transport (main thread) ----------------------------------------------
 
     def play(self) -> bool:
+        # The clocks stood still while paused: close the pause now, so it
+        # counts neither as listening nor against the sleep timer.
+        self._scheduler.listened_now()
+        self._sleep.tick()
         if not self.engine.play():
             return False
         if self._need_play_event:
@@ -628,7 +634,8 @@ class PlayerService:
         tick = self._scheduler.tick()
         if tick is not None:
             self._write_now(tick)
-        self._maybe_probe_power()
+        if self.engine.status == player_module.STATUS_PLAYING:
+            self._maybe_probe_power()
         self._publish_state()
 
     def _set_last_played(self, item_id: str, position_s: float) -> None:
@@ -929,6 +936,8 @@ class PlayerService:
                 snap.has_book)
 
     def _publish_state(self, force: bool = False) -> None:
+        if self._pace is not None:
+            self._pace.sync()
         state = self.state_dict()
         key = self._publish_key(state)
         if force or key != self._last_published:
@@ -1360,36 +1369,85 @@ class PlayerService:
                          Gio.BusNameOwnerFlags.NONE,
                          lambda _c, _n: None, lambda _c, _n: None,
                          lambda _c, _n: None)
-        GLib.timeout_add(250, self._tick_sleep)
-        GLib.timeout_add(1000, self._tick_second)
+        self._pace = _Pace(GLib, self)
+        self._pace.sync()
         try:
             loop.run()
         finally:
+            self._pace = None
             self._loop = None
             self._queue.put(None)
         return 0
 
-    def _tick_sleep(self) -> bool:
-        try:
-            self._sleep_tick()
-        except Exception:
-            pass
-        return True
+    def _quit_if_idle(self) -> None:
+        if (self._loop is not None and self.engine.loaded is None
+                and self.idle_seconds() >= self._idle_timeout):
+            self._loop.quit()
 
-    def _tick_second(self) -> bool:
+
+class _Pace:
+    """The service's timers, no faster than what is going on needs.
+
+    Playing: a second for the listening clock. Counting down to sleep: a
+    quarter second for the fade. Paused or empty: only the idle check, so
+    a book left paused overnight does not keep the phone awake.
+    """
+
+    SLEEP_MS = 250
+    PLAYING_MS = 1000
+    RESTING_MS = 10_000
+
+    def __init__(self, glib, service) -> None:
+        self._glib = glib
+        self._service = service
+        self._sleep_id = 0
+        self._main_id = 0
+        self._main_ms = 0
+
+    def _playing(self) -> bool:
+        return self._service.engine.status == player_module.STATUS_PLAYING
+
+    def _counting_down(self) -> bool:
+        return self._service._sleep.is_running and self._playing()
+
+    def _main_pace(self) -> int:
+        if self._playing():
+            return self.PLAYING_MS
+        # Short idle timeouts (tests, debugging) are still kept.
+        limit = max(self._service._idle_timeout, 0) * 1000
+        return int(min(self.RESTING_MS, max(limit, self.PLAYING_MS)))
+
+    def sync(self) -> None:
+        if self._counting_down() and not self._sleep_id:
+            self._sleep_id = self._glib.timeout_add(
+                self.SLEEP_MS, self._on_sleep)
+        wanted = self._main_pace()
+        if wanted != self._main_ms:
+            if self._main_id:
+                self._glib.source_remove(self._main_id)
+            self._main_ms = wanted
+            self._main_id = self._glib.timeout_add(wanted, self._on_main,
+                                                   wanted)
+
+    def _on_sleep(self) -> bool:
+        self._guard(self._service._sleep_tick)
+        if self._counting_down():
+            return True
+        self._sleep_id = 0
+        return False
+
+    def _on_main(self, ms: int) -> bool:
+        self._guard(self._service._second_tick)
+        self._guard(self._service._quit_if_idle)
+        # A tick that changed the pace has already removed this timer.
+        return ms == self._main_ms
+
+    @staticmethod
+    def _guard(work) -> None:
         try:
-            self._second_tick()
+            work()
         except Exception:
-            pass
-        try:
-            if (self.engine.loaded is None
-                    and self.idle_seconds() >= self._idle_timeout):
-                if self._loop is not None:
-                    self._loop.quit()
-                return False
-        except Exception:
-            pass
-        return True
+            traceback.print_exc()
 
 
 def _book_item_of(uri: str) -> str | None:

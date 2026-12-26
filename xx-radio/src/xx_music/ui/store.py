@@ -24,6 +24,7 @@ from typing import Any
 
 from xx_music.engine import Item, ItemKind, Rating, Shelf, Track
 from xx_music.paths import AppPaths
+from xx_phone.files import write_text_atomic
 
 RECENTS_KEPT = 12
 HISTORY_KEPT = 200
@@ -56,9 +57,7 @@ def _write(path: Path, data) -> None:
         os.chmod(path.parent, 0o700)
     except OSError:
         pass
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    write_text_atomic(path, json.dumps(data, indent=1))
 
 
 def item_to_dict(item: Item) -> dict:

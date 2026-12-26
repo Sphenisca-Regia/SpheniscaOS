@@ -14,6 +14,8 @@ import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from xx_phone.files import write_text_atomic
+
 from xx_vitals.paths import config_dir, ensure_parent_for
 
 DEFAULT_STEPS_GOAL = 10_000
@@ -172,9 +174,7 @@ def save(cfg: AppConfig, path: Path | str | None = None) -> None:
     cfg_path = Path(path) if path is not None else default_config_path()
     ensure_parent_for(cfg_path)
     with locked(cfg_path):
-        tmp = cfg_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(cfg.to_dict(), indent=2), encoding="utf-8")
-        tmp.replace(cfg_path)
+        write_text_atomic(cfg_path, json.dumps(cfg.to_dict(), indent=2))
 
 
 def update(path: Path | str | None = None, **fields) -> AppConfig:
@@ -200,7 +200,5 @@ def update(path: Path | str | None = None, **fields) -> AppConfig:
         if not isinstance(doc, dict):
             doc = {}
         doc.update(fields)
-        tmp = cfg_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
-        tmp.replace(cfg_path)
+        write_text_atomic(cfg_path, json.dumps(doc, indent=2))
     return load(cfg_path)

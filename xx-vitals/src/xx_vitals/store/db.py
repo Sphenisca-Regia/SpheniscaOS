@@ -195,8 +195,14 @@ class Database:
             self._close(conn)
 
     def upsert_dailies(self, metrics: list[DailyMetric]) -> None:
-        for metric in metrics:
-            self.upsert_daily(metric)
+        """All or none, in one commit: a year of days is one disk sync."""
+        conn = self._connect()
+        try:
+            with conn:
+                for metric in metrics:
+                    _upsert_daily_conn(conn, metric)
+        finally:
+            self._close(conn)
 
     upsert_all = upsert_dailies
 

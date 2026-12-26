@@ -58,7 +58,13 @@ from txxt import APP_ID, DAEMON_BUS_NAME  # noqa: E402
 log = logging.getLogger("txxt-daemon")
 
 LOCK_NAME = "txxt-daemon.lock"
-RETRY_PUMP_MS = 5_000
+#: Bounds on the one-shot resend timer. The upper one matters: the timer's
+#: clock stops while the phone sleeps, the due dates' does not.
+RETRY_WAIT_MIN_MS = 1_000
+RETRY_WAIT_MAX_MS = 60_000
+#: Backoff for texts still on the modem because storing them failed.
+INBOX_RECHECK_MIN_MS = 5_000
+INBOX_RECHECK_MAX_MS = 5 * 60 * 1000
 RECONCILE_META_KEY = "last_reconcile_millis"
 #: When each modem row stuck in RECEIVING was first seen (JSON
 #: ``{"<path>\t<timestamp>": epoch_seconds}``), for the rows whose own
@@ -278,6 +284,13 @@ class RetryQueue:
     def mark_sent(self, key: str) -> None:
         with self._lock:
             self._items.pop(key, None)
+
+    def wait_millis(self) -> int | None:
+        """How long until something is due; None when nothing waits."""
+        with self._lock:
+            due = [item.next_due_millis for item in self._items.values()
+                   if not item.held]
+            return max(min(due) - self._now(), 0) if due else None
 
     def held_items(self) -> list[QueuedSend]:
         with self._lock:
@@ -1069,13 +1082,97 @@ class Daemon:
         # reuse a path after delete, but a stored row never matches a
         # message it isn't.
         self._modem_lock = threading.Lock()
-        # Only one retry pump transmits at a time: the 5-second tick
+        # Only one retry pump transmits at a time: the resend timer
         # submits to a 3-worker pool, so a slow modem would otherwise
         # stack overlapping pumps that resend the same queued row.
         self._pump_lock = threading.Lock()
         self._dbus_connection = None
         self._mm_owner: str | None = None
         self._mm_vanished = False
+        # Timers belong to the main loop and exist only while it runs.
+        self._serving = False
+        self._retry_timer = 0
+        self._recheck_timer = 0
+        self._recheck_ms = INBOX_RECHECK_MIN_MS
+        # Texts seen on the modem but not stored yet, and whether the
+        # modem's list itself needs another look.
+        self._inbox_lock = threading.Lock()
+        self._unstored: set[str] = set()
+        self._inbox_unread = False
+        self._inbox_notified = False
+
+    # -- timers (armed on the main loop, only while there is work) --
+
+    def _request_timers(self) -> None:
+        """Any thread: look again at what the timers have to wait for."""
+        if self._serving:
+            self._idle_add(self._arm_timers)
+
+    def _arm_timers(self) -> bool:
+        if self._retry_timer:
+            GLib.source_remove(self._retry_timer)
+            self._retry_timer = 0
+        wait = self._retry.wait_millis()
+        if wait is not None:
+            wait = min(max(wait, RETRY_WAIT_MIN_MS), RETRY_WAIT_MAX_MS)
+            self._retry_timer = GLib.timeout_add(wait, self._on_retry_tick)
+        if self._inbox_behind() and not self._recheck_timer:
+            self._recheck_timer = GLib.timeout_add(
+                self._recheck_ms, self._on_inbox_recheck)
+            self._recheck_ms = min(self._recheck_ms * 2, INBOX_RECHECK_MAX_MS)
+        return False
+
+    # -- texts that could not be stored --
+
+    def _inbox_behind(self) -> bool:
+        with self._inbox_lock:
+            return bool(self._unstored) or self._inbox_unread
+
+    def _inbox_failed(self, sms_path: str | None, error=None) -> None:
+        """A text stays on the modem: come back for it. When our own
+        storage refused it, tell the owner, once until it works again."""
+        with self._inbox_lock:
+            if sms_path:
+                self._unstored.add(sms_path)
+            else:
+                self._inbox_unread = True
+            tell = error is not None and not self._inbox_notified
+            if tell:
+                self._inbox_notified = True
+        if error is not None:
+            log.warning("incoming text not stored: %s", type(error).__name__)
+        self._request_timers()
+        if not tell:
+            return
+        session = self._safe(self._session_bus_fn)
+        if session is not None:
+            notify.notify_send(
+                session, "A new message could not be saved",
+                "It is still on the SIM or modem. TxxT keeps trying; "
+                "check that the phone has free space.")
+
+    def _on_inbox_recheck(self) -> bool:
+        self._recheck_timer = 0
+        self._executor.submit(self.recheck_inbox)
+        return False
+
+    def recheck_inbox(self) -> None:
+        """Worker: handle the texts that failed (so they still notify),
+        then compare the modem's whole list with the store."""
+        with self._inbox_lock:
+            paths, self._unstored = sorted(self._unstored), set()
+        for path in paths:
+            self._fetch_and_handle(path)
+        with self._inbox_lock:
+            stuck = bool(self._unstored)
+        if not stuck:
+            # Not while one is stuck: the reconcile imports silently.
+            self._startup_and_log()
+        if not self._inbox_behind():
+            with self._inbox_lock:
+                self._inbox_notified = False
+            self._recheck_ms = INBOX_RECHECK_MIN_MS
+        self._request_timers()
 
     def _drop_modem_path(self) -> None:
         """Forget the cached modem path so the next operation re-resolves.
@@ -1091,11 +1188,18 @@ class Daemon:
         """List the modem store, import what's missing, delete-after-import,
         then seed the retry queue from unconfirmed outbound rows."""
         total = ReconcileCounts()
+        with self._inbox_lock:
+            # Without a modem there is nothing to read; one coming up
+            # starts this again.
+            self._inbox_unread = False
         bus = self._safe(self._system_bus_fn)
         modem = mm_client.resolve_modem_path(bus) if bus is not None else None
         self._modem_path = modem
         if bus is not None and modem is not None:
-            records, blanks = mm_client.list_store(bus, modem) or ([], [])
+            listing = mm_client.list_store(bus, modem)
+            if listing is None:
+                self._inbox_failed(None)
+            records, blanks = listing or ([], [])
             fresh = []
             with self._modem_lock:
                 records, expired_blank, fresh, seen = triage_receiving(
@@ -1146,6 +1250,7 @@ class Daemon:
                 self._retry.seed_mms(self._store, pending_mms)
             except Exception:
                 pass
+        self._request_timers()
         return total
 
     def _receiving_seen(self) -> dict:
@@ -1178,6 +1283,23 @@ class Daemon:
             except RuntimeError:
                 pass
 
+    def on_mm_object_added(
+        self, _conn, _sender, _path, _iface, _sig, params, _user_data
+    ) -> None:
+        """A modem came up after us (slow boot, reset, SIM swap): what it
+        holds is announced to nobody, so read it."""
+        try:
+            interfaces = params.unpack()[1]
+        except Exception:
+            return
+        if mm_client.MESSAGING_IFACE not in interfaces:
+            return
+        self._drop_modem_path()
+        try:
+            self._executor.submit(self._startup_and_log)
+        except RuntimeError:
+            pass  # executor shut down
+
     def on_mm_vanished(self, _conn, _name) -> None:
         self._mm_owner = None
         self._mm_vanished = True
@@ -1196,6 +1318,8 @@ class Daemon:
 
     def _pump_retry_locked(self) -> ReconcileCounts:
         counts = ReconcileCounts()
+        if not self._retry.due():
+            return counts
         bus = self._safe(self._system_bus_fn)
         modem = self._modem_path or (
             mm_client.resolve_modem_path(bus) if bus is not None else None
@@ -1291,11 +1415,22 @@ class Daemon:
         self._executor.submit(self._fetch_and_handle, sms_path)
 
     def _fetch_and_handle(self, sms_path: str) -> None:
+        """Store one incoming text. It leaves the modem only once stored;
+        whatever goes wrong before that is tried again."""
+        try:
+            self._store_incoming(sms_path)
+        except Exception as exc:
+            self._inbox_failed(sms_path, exc)
+
+    def _store_incoming(self, sms_path: str) -> None:
         bus = self._safe(self._system_bus_fn)
         if bus is None:
+            self._inbox_failed(None)
             return
         props = mm_client.wait_received_props(bus, sms_path)
         if props is None:
+            # Gone, unreadable or still arriving: the list will tell.
+            self._inbox_failed(None)
             return
         modem = self._modem_path or mm_client.resolve_modem_path(bus)
         with self._modem_lock:
@@ -1664,6 +1799,7 @@ class Daemon:
         except Exception:
             conversation_id = None
         key = self._retry.add(target, text, message_id)
+        self._request_timers()
         bus = self._safe(self._system_bus_fn)
         modem = self._modem_path or (
             mm_client.resolve_modem_path(bus) if bus is not None else None
@@ -1765,6 +1901,7 @@ class Daemon:
             except Exception:
                 pass
             key = self._retry.add_mms(target, placeholder, message_id, staged_all)
+            self._request_timers()
             ok, detail = self._transmit_mms(target, smil, staged)
             if ok:
                 self._safe(self._store.mark_sent, message_id)
@@ -1966,6 +2103,15 @@ class Daemon:
             except Exception as err:
                 log.warning("messaging subscribe failed: %s", err)
             try:
+                system.signal_subscribe(
+                    mm_client.MM_BUS_NAME, mm_client.OBJMGR_IFACE,
+                    "InterfacesAdded", mm_client.MM_ROOT_PATH,
+                    None, Gio.DBusSignalFlags.NONE, self.on_mm_object_added,
+                    None,
+                )
+            except Exception as err:
+                log.warning("modem subscribe failed: %s", err)
+            try:
                 Gio.bus_watch_name(
                     Gio.BusType.SYSTEM, mm_client.MM_BUS_NAME,
                     Gio.BusNameWatcherFlags.NONE,
@@ -1980,8 +2126,8 @@ class Daemon:
                 notify.subscribe_action_invoked(session, self.on_action_invoked)
             except Exception as err:
                 log.warning("session subscribe failed: %s", err)
+        self._serving = True
         self._executor.submit(self._startup_and_log)
-        GLib.timeout_add(RETRY_PUMP_MS, self._on_retry_tick)
         self._loop = GLib.MainLoop()
         try:
             self._loop.run()
@@ -1994,6 +2140,7 @@ class Daemon:
             counts = self.startup_reconcile()
         except Exception as err:
             log.warning("startup reconcile failed: %s", err)
+            self._inbox_failed(None, err)
             return
         log.info(
             "reconcile imported=%d deleted=%d known=%d recovered=%d",
@@ -2002,8 +2149,9 @@ class Daemon:
         )
 
     def _on_retry_tick(self) -> bool:
+        self._retry_timer = 0
         self._executor.submit(self._pump_and_log)
-        return True
+        return False
 
     def _pump_and_log(self) -> None:
         try:
@@ -2011,6 +2159,8 @@ class Daemon:
         except Exception as err:
             log.warning("retry pump failed: %s", err)
             return
+        finally:
+            self._request_timers()
         if counts.resent or counts.resend_failed or counts.resend_held:
             log.info(
                 "retry resent=%d failed=%d held=%d",

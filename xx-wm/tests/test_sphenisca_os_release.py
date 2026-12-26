@@ -168,7 +168,7 @@ class TestImage:
 
     def test_make_rootfs_paths_exist_in_the_tree(self):
         # The tool root mounts the source tree at /xxos.
-        for p in re.findall(r'/xxos/(scripts/alarm/[\w.-]+)', MAKE_ROOTFS.read_text()):
+        for p in re.findall(r'/xxos/(scripts/alarm/[\w./-]+)', MAKE_ROOTFS.read_text()):
             assert (REPO / p).is_file(), p
 
     def test_build_stops_on_a_wrong_os_release(self):

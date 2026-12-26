@@ -531,6 +531,9 @@ The configuration follows the Debian plan in `pixel-9-bringup.md`:
   session (`xx-wm/hypr/install.sh`) and its greetd command by hand.
 - **Services.** Enabled: NetworkManager, bluetooth and timesyncd. sshd is installed,
   not enabled.
+- **Sleep** (2026-12-26). s2idle only, two sleep hooks (CPU idle states, Wi-Fi), and a
+  one-minute watchdog on a hung reboot, from `scripts/alarm/sleep/`. What each is for:
+  `pixel-9-bringup.md` 3.9.
 - **pacman on the phone.** It points at our signed repository only, through a
   placeholder URL; ALARM's mirrors are not configured.
 - **os-release and the logo** (2026-12-09). See 4.1.1.

@@ -11,6 +11,7 @@ from __future__ import annotations
 import time as _time
 
 from .. import timer_math
+from ..models import STATE_RUNNING
 
 PRESETS = (("1 min", 60_000), ("3 min", 180_000), ("5 min", 300_000),
            ("10 min", 600_000))
@@ -124,9 +125,16 @@ class TimersPage:
             except (KeyError, ValueError):
                 continue
             try:
-                label.set_text(timer_math.display(self._remaining(item, now_ms)))
+                text = timer_math.display(self._remaining(item, now_ms))
+                if label.get_text() != text:
+                    label.set_text(text)
             except Exception:
                 pass
+
+    def running(self) -> bool:
+        """Whether any shown time is counting down."""
+        return any(t.get("state") == STATE_RUNNING
+                   for t in self._state.get("timers", []))
 
     def _remaining(self, item: dict, now_ms: int) -> int:
         from ..models import TimerItem

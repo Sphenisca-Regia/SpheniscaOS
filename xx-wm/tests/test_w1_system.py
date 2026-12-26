@@ -13,6 +13,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / 'launcher' / 'src'))
 
+import pytest
+
 import als_brightness
 import system_settings
 import system_status
@@ -585,6 +587,23 @@ class TestUpdateFreshness:
 
         monkeypatch.setattr(update_checker.subprocess, 'run', boom)
         assert update_checker.count_updates() is None
+
+    @pytest.mark.parametrize('binary,status,expected', [
+        ('checkupdates', 1, None),   # the sync failed (offline)
+        ('checkupdates', 2, 0),      # its "no updates"
+        ('pacman', 1, 0),            # -Qu's "no updates"
+        ('apt', 100, None),
+        ('apk', 1, None),
+    ])
+    def test_failed_check_is_not_up_to_date(self, monkeypatch, binary,
+                                            status, expected):
+        self._which(monkeypatch, {binary})
+        monkeypatch.setattr(update_checker, '_index_fresh', lambda binary: True)
+        monkeypatch.setattr(
+            update_checker.subprocess, 'run',
+            lambda *a, **k: subprocess.CompletedProcess(
+                a[0], status, stdout='', stderr='failed'))
+        assert update_checker.count_updates() == expected
 
     def test_index_freshness_from_mtimes(self, monkeypatch, tmp_path):
         import os

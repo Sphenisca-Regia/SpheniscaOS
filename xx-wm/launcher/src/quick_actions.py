@@ -928,7 +928,7 @@ def _read_sysfs_brightness_pct(
             current = int(path.read_text())
             max_val = int((path.parent / 'max_brightness').read_text())
             if max_val:
-                return int(current * 100 / max_val)
+                return backlight.raw_to_pct(current, max_val)
         except (OSError, ValueError):
             pass
     return None
@@ -947,8 +947,12 @@ def _set_brightness_pct(pct: int) -> None:
     cmd = backlight.brightnessctl_args()
     if cmd is None:
         return
+    level = f'{max(1, pct)}%'
+    maximum = backlight.read_max()
+    if maximum and backlight.usable_range(maximum) != (1, maximum):
+        level = str(backlight.pct_to_raw(pct, maximum))
     try:
-        subprocess.Popen(cmd + ['set', f'{max(1, pct)}%'], close_fds=True)
+        subprocess.Popen(cmd + ['set', level], close_fds=True)
         return
     except FileNotFoundError:
         pass

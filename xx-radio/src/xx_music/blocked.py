@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from xx_phone.files import write_text_atomic
+
 
 def normalize_name(name: str) -> str:
     return " ".join(str(name or "").split()).casefold()
@@ -90,10 +92,8 @@ class BlockedArtists:
             os.chmod(self._path.parent, 0o700)
         except OSError:
             pass
-        tmp = self._path.with_suffix(self._path.suffix + ".tmp")
         data = [e.to_dict() for e in self.list_locked()]
-        tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-        os.replace(tmp, self._path)
+        write_text_atomic(self._path, json.dumps(data, indent=1))
 
     def list_locked(self) -> list[BlockedArtist]:
         found = [*self._by_id.values(), *self._by_name.values()]

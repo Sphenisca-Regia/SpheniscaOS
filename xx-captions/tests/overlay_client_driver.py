@@ -96,7 +96,9 @@ def main() -> int:
         assert stopped == [None], stopped
         cli.refresh_props()
         deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline and cli.active:
+        # The reply and the change signal race; wait for both.
+        while time.monotonic() < deadline and (
+                cli.active or (False, "playback") not in props):
             GLib.main_context_default().iteration(True)
         assert cli.active is False
         assert (False, "playback") in props, props

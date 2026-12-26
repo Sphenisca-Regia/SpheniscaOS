@@ -71,7 +71,7 @@ def test_clamps_and_floors():
 def test_save_is_atomic(tmp_path):
     path = tmp_path / "config.json"
     config.save(config.AppConfig(), path)
-    leftovers = list(tmp_path.glob("config.json.*.tmp"))
+    leftovers = list(tmp_path.glob("*.tmp"))
     assert path.is_file() and not leftovers
     assert json.loads(path.read_text(encoding="utf-8"))["undo_seconds"] == 10
 

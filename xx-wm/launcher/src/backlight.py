@@ -31,6 +31,16 @@ _PANEL_LED = re.compile(
     r'(?:(?:lcd|panel|display|disp|dsi|mdss|oled|amoled)[-_]?)?backlight\d*')
 
 
+# Panels whose kernel range is wider than what the shell should use, by board
+# (the device tree's compatible) and only at the max_brightness it was
+# measured at. The Pixel 9 Pro's CM4 panel takes 0..4095: above 3271 is its
+# high-brightness band (for sunlight, hot and power-hungry), and below about
+# 120 it is too dark to read. Values from Omamobile's Pixel 9 Pro port;
+# stock Android stops at 176.
+DT_COMPATIBLE = Path('/proc/device-tree/compatible')
+_PANEL_RANGE = {('google,caiman', 4095): (120, 3271)}
+
+
 class Backlight(NamedTuple):
     name: str        # brightnessctl --device / login1 SetBrightness name
     subsystem: str   # 'backlight' or 'leds' (login1 SetBrightness subsystem)
@@ -62,6 +72,31 @@ def find(root: Path | None = None) -> Backlight | None:
     return None
 
 
+def usable_range(maximum: int) -> tuple[int, int]:
+    """(lowest, highest) raw level the shell sets on a panel whose
+    max_brightness is ``maximum``: 1..maximum unless the board is listed."""
+    try:
+        boards = DT_COMPATIBLE.read_bytes().decode('ascii', 'replace')
+    except OSError:
+        boards = ''  # not a device-tree machine
+    for board in boards.split('\0'):
+        found = _PANEL_RANGE.get((board, maximum))
+        if found is not None:
+            return found
+    return 1, maximum
+
+
+def pct_to_raw(pct: float, maximum: int) -> int:
+    """Raw level for a brightness percent, inside the usable range."""
+    low, high = usable_range(maximum)
+    return max(low, min(high, round(pct * high / 100)))
+
+
+def raw_to_pct(raw: int, maximum: int) -> int:
+    """Percent of the usable range; 100 for anything above it."""
+    return min(100, int(raw * 100 / usable_range(maximum)[1]))
+
+
 def brightnessctl_args(found: Backlight | None = None) -> list[str] | None:
     """['brightnessctl', '--device', name] for the screen, or None when
     there is no panel backlight (never a bare brightnessctl)."""
@@ -81,7 +116,18 @@ def read_pct(found: Backlight | None = None) -> int | None:
         maximum = int((found.path.parent / 'max_brightness').read_text())
     except (OSError, ValueError):
         return None
-    return int(current * 100 / maximum) if maximum else None
+    return raw_to_pct(current, maximum) if maximum else None
+
+
+def read_max(found: Backlight | None = None) -> int | None:
+    """The panel's max_brightness from sysfs, or None."""
+    found = find() if found is None else found
+    if found is None:
+        return None
+    try:
+        return int((found.path.parent / 'max_brightness').read_text())
+    except (OSError, ValueError):
+        return None
 
 
 def read_raw(found: Backlight | None = None) -> int | None:

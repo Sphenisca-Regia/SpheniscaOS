@@ -107,3 +107,24 @@ def test_corrupt_db_file_quarantines_and_starts_empty(tmp_path):
         assert len(list(tmp_path.glob("broken.db.corrupt-*"))) == 1
     finally:
         owned.close()
+
+
+def test_failure_that_is_not_damage_keeps_the_alarms(tmp_path, monkeypatch):
+    """A locked or unreadable file is not a broken one: never start empty."""
+    import sqlite3
+
+    import pytest
+
+    from xx_clock.store import Store as StoreClass
+    path = tmp_path / "clock.db"
+    StoreClass(path=path).close()
+    before = path.read_bytes()
+
+    def locked(_self):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(StoreClass, "_open", locked)
+    with pytest.raises(sqlite3.OperationalError):
+        StoreClass(path=path)
+    assert path.read_bytes() == before
+    assert list(tmp_path.glob("clock.db.corrupt-*")) == []

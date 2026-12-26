@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from xx_music.engine import EngineError, ErrorKind, StreamSource
+from xx_phone.files import write_text_atomic
 from xx_radio.youtube import resolve_worker
 
 WORKER_MODULE = "xx_radio.youtube.resolve_worker"
@@ -90,8 +91,7 @@ def write_cookie_jar(path: Path | str, netscape_text: str) -> Path:
         if len(fields) >= 7 and fields[5] == LOGIN_COOKIE:
             continue
         kept.append("\t".join(fields))
-    jar.write_text("\n".join(kept) + "\n", encoding="utf-8")
-    os.chmod(jar, 0o600)
+    write_text_atomic(jar, "\n".join(kept) + "\n", mode=0o600)
     return jar
 
 
