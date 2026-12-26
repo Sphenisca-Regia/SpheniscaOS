@@ -242,6 +242,16 @@ def _child_main():
         assert thread._gate.is_sending is False
         thread._entry.set_text("")
         thread._client = client
+        assert thread._counter.get_visible() is False
+        thread._entry.set_text("a" * 145)
+        assert thread._counter.get_visible() is True
+        assert thread._counter.get_text() == "1 text · 15 left"
+        thread._staged_path = "/nonexistent/photo.jpg"
+        thread._update_counter()
+        assert thread._counter.get_visible() is False
+        thread._staged_path = None
+        thread._entry.set_text("")
+        assert thread._counter.get_visible() is False
         assert_list_rules(window)
         thread._search_bar.set_search_mode(True)
         thread._search_entry.set_text("Lorem")

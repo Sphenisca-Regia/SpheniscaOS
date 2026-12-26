@@ -322,6 +322,24 @@ class InboundFilter:
 
         return MessageDisposition.DELIVER, None
 
+    def may_auto_download(self, sender: str) -> bool:
+        """Whether a picture from ``sender`` may be fetched untouched.
+
+        Only for a known sender who is not blocked. The unknown-sender
+        rule above fails open so a text is never hidden by a broken
+        lookup; this one fails closed, because the cost of being wrong
+        is a stranger's picture on the phone and the cost of being
+        careful is one tap.
+        """
+        if not (sender or "").strip() or self._is_blocked_address(sender):
+            return False
+        if self._known_lookup is not None:
+            try:
+                return bool(self._known_lookup(sender))
+            except Exception:
+                return False
+        return not UnknownSenderRule(self._known_provider()).is_unknown(sender)
+
     def _is_blocked_address(self, sender: str) -> bool:
         return any(phone_numbers.matches(sender, blocked) for blocked in self._blocked)
 

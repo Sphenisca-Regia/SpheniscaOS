@@ -17,6 +17,7 @@ from txxt.blocking import (
 )
 from txxt.contacts import ContactHit, ContactsResolver
 from txxt.known_senders import CACHE_TTL_S, KnownSenderChecker, install_live_lookup
+from txxt.receive_policy import AUTO_REPLY_BODY
 from txxt.store import Store
 
 ALICE = "+15551234567"
@@ -253,3 +254,43 @@ def test_block_toggle_preserves_other_tags():
     assert sorted(seen["uid-alice"]) == ["business", "starred"]
     assert resolver.set_blocked("+10000000000", True) is False
     assert blocking.live_current() is not None
+
+
+def test_automatic_voice_refusal_does_not_make_a_stranger_known():
+    """The phone sent it, not the user: a stranger can trigger it."""
+    store = Store.memory()
+    store.persist_outgoing_sms(STRANGER, AUTO_REPLY_BODY)
+    checker, _ = checker_with(store=store)
+    assert checker.is_known(STRANGER) is False
+    checker.invalidate()
+    store.persist_outgoing_sms(STRANGER, "who is this?")
+    assert checker.is_known(STRANGER) is True
+
+
+def test_auto_download_only_for_known_unblocked_senders():
+    checker, _ = checker_with(hits={ALICE: ContactHit(ALICE, "uid-alice", "Alice")})
+    filt = InboundFilter(known_sender_lookup=checker.is_known)
+    assert filt.may_auto_download(ALICE) is True
+    assert filt.may_auto_download(STRANGER) is False
+    assert filt.may_auto_download("") is False
+    assert filt.may_auto_download("  ") is False
+    blocked = InboundFilter(
+        known_sender_lookup=checker.is_known, blocked_addresses={ALICE})
+    assert blocked.may_auto_download(ALICE) is False
+
+
+def test_auto_download_fails_closed_when_the_lookup_breaks():
+    """The opposite of the hold rule, which delivers on a broken lookup."""
+    def broken(_sender):
+        raise OSError("contacts away")
+
+    filt = InboundFilter(
+        quarantine_unknown_senders=True, known_sender_lookup=broken)
+    assert filt.evaluate(ALICE, "Hi")[0] is MessageDisposition.DELIVER
+    assert filt.may_auto_download(ALICE) is False
+
+
+def test_auto_download_without_a_lookup_uses_the_contact_set():
+    filt = InboundFilter(known_contacts={ALICE})
+    assert filt.may_auto_download(ALICE) is True
+    assert filt.may_auto_download(STRANGER) is False

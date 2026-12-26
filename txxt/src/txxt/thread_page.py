@@ -274,6 +274,12 @@ class ThreadPage(Adw.NavigationPage):
         compose.append(self._entry)
         compose.append(self._send_button)
         bottom.append(compose)
+        self._counter = widgets.label("", "xx-secondary")
+        self._counter.set_halign(Gtk.Align.END)
+        self._counter.set_margin_end(16)
+        self._counter.set_visible(False)
+        bottom.append(self._counter)
+        self._entry.connect("changed", self._on_entry_changed)
 
         self.set_child(widgets.page(self._header, body, bottom))
         self.set_title("Thread")
@@ -791,6 +797,16 @@ class ThreadPage(Adw.NavigationPage):
         except Exception:
             pass
 
+    def _on_entry_changed(self, _entry) -> None:
+        self._update_counter()
+
+    def _update_counter(self) -> None:
+        """A photo goes out as one MMS, so only plain texts are counted."""
+        text = "" if self._staged_path else compose_mod.counter_text(
+            self._entry.get_text())
+        self._counter.set_text(text)
+        self._counter.set_visible(bool(text))
+
     def _on_send_clicked(self) -> None:
         self._send_text(self._entry.get_text())
 
@@ -955,6 +971,7 @@ class ThreadPage(Adw.NavigationPage):
         self._staged_label.set_text(
             f"Photo · {format_size(size)}")
         self._staged_row.set_visible(True)
+        self._update_counter()
 
     def _on_staged_clear(self) -> None:
         self._clear_staged_file()
@@ -969,6 +986,7 @@ class ThreadPage(Adw.NavigationPage):
         self._staged_path = None
         try:
             self._staged_row.set_visible(False)
+            self._update_counter()
         except Exception:
             pass
 

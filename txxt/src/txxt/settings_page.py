@@ -91,7 +91,7 @@ class SettingsPage(Adw.NavigationPage):
         self._auto_download_row = widgets.make_switch(
             self._settings.mms_auto_download, self._on_auto_download_changed)
         messages.append(widgets.setting_row(
-            'Auto-download MMS', 'Off keeps tap-to-fetch',
+            'Auto-download MMS', 'Only from people you know',
             self._auto_download_row))
         self._auto_reply_row = widgets.make_switch(
             self._settings.mms_auto_reply, self._on_auto_reply_changed)

@@ -134,7 +134,7 @@ class TestForgedReplacesId:
     def test_reserved_ids_never_handed_out(self, env) -> None:
         daemon = _bare_daemon(env)
         seen = {daemon._handle_notify(_params()) for _ in range(20)}
-        assert not (seen & {999901, 999902, 999903, 999904, 999905})
+        assert not (seen & {999901, 999902, 999903, 999904, 999905, 999907})
         assert all(n < 1_900_000_000 for n in seen)
 
     def test_counter_wraps_within_u32(self, env) -> None:

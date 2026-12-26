@@ -790,6 +790,110 @@ class TestMmsPhotoRetained:
         assert store.get_all_conversations() == []
 
 
+# ---- pictures load by themselves only from known senders ----
+
+class TestMmsAutoDownload:
+    PATH = "/org/ofono/mms/message/7"
+    SENDER = "+15550100999"
+    PHOTO = b"\xff\xd8-photo\xff\xd9"
+
+    def _arrive(self, tmp_path, monkeypatch, enabled=True, parts=None, props=None,
+                **rules):
+        """One photo message lands; returns (daemon, adapter, its row)."""
+        from txxt.daemon import Daemon
+
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+        store = Store.memory()
+        adapter = _TapAdapter(self.PHOTO)
+        adapter.carrier_path(tmp_path)
+        message = adapter.messages[self.PATH]
+        if parts is not None:
+            message["Attachments"] = parts + message["Attachments"]
+        if props is not None:
+            message.pop("Sender", None)
+            message.update(props)
+        settings = Settings.defaults()
+        settings.mms_auto_download = enabled
+        filt = InboundFilter(**rules)
+        daemon = Daemon(
+            store, pipeline=InboundPipeline(store, filter_provider=lambda: filt),
+            settings_loader=lambda: settings,
+            system_bus_fn=lambda: None, session_bus_fn=lambda: None,
+        )
+        daemon._mms = adapter
+        daemon._fetch_and_handle_mms(self.PATH)
+        (row,) = [
+            item for conv in store.get_all_conversations()
+            for item in store.get_messages_for_conversation(conv.id)
+        ]
+        return daemon, adapter, row
+
+    def _assert_waits_for_tap(self, daemon, adapter, row):
+        assert not row.media_path
+        assert self.PATH in adapter.messages, "the tap needs mmsd's copy"
+        found = daemon.fetch_mms(row.id)
+        assert found and open(found, "rb").read() == self.PHOTO
+        assert adapter.messages == {}
+
+    def test_known_sender_loads_by_itself(self, tmp_path, monkeypatch):
+        _, adapter, row = self._arrive(
+            tmp_path, monkeypatch, known_contacts={self.SENDER})
+        assert open(row.media_path, "rb").read() == self.PHOTO
+        assert adapter.messages == {}
+
+    def test_stranger_waits_for_a_tap(self, tmp_path, monkeypatch):
+        self._assert_waits_for_tap(*self._arrive(tmp_path, monkeypatch))
+
+    def test_blocked_contact_waits_for_a_tap(self, tmp_path, monkeypatch):
+        self._assert_waits_for_tap(*self._arrive(
+            tmp_path, monkeypatch, known_contacts={self.SENDER},
+            blocked_addresses={self.SENDER}))
+
+    def test_broken_lookup_waits_for_a_tap(self, tmp_path, monkeypatch):
+        def broken(_sender):
+            raise OSError("contacts away")
+
+        self._assert_waits_for_tap(*self._arrive(
+            tmp_path, monkeypatch, known_sender_lookup=broken))
+
+    def test_setting_off_waits_for_a_tap(self, tmp_path, monkeypatch):
+        self._assert_waits_for_tap(*self._arrive(
+            tmp_path, monkeypatch, enabled=False,
+            known_contacts={self.SENDER}))
+
+    def test_caption_before_the_photo_is_not_saved_as_the_photo(
+            self, tmp_path, monkeypatch):
+        caption = tmp_path / "caption.txt"
+        caption.write_bytes(b"look at this")
+        parts = [("text_0.txt", "text/plain", str(caption), 0, 12)]
+        _, _, row = self._arrive(
+            tmp_path, monkeypatch, parts=parts,
+            known_contacts={self.SENDER})
+        assert open(row.media_path, "rb").read() == self.PHOTO
+
+    def test_missing_photo_is_not_replaced_by_its_caption(self, tmp_path):
+        from txxt.daemon import Daemon
+
+        caption = tmp_path / "caption.txt"
+        caption.write_bytes(b"look at this")
+        other = tmp_path / "part.bin"
+        other.write_bytes(b"not the photo")
+        text = ("t", "text/plain", str(caption), 0, 12)
+        odd = ("o", "application/octet-stream", str(other), 0, 13)
+        photo = ("p", "image/jpeg", str(tmp_path / "gone.jpg"), 0, 9)
+        store = Store.memory()
+        daemon = Daemon(store, pipeline=InboundPipeline(store))
+        for parts in ([text], [text, photo], [odd, photo]):
+            assert daemon._copy_mms_attachment({"Attachments": parts}, 1) is None
+
+    def test_message_without_a_sender_waits_for_a_tap(
+            self, tmp_path, monkeypatch):
+        own = "+15550100123"
+        props = {"Recipients": [own]}
+        self._assert_waits_for_tap(*self._arrive(
+            tmp_path, monkeypatch, props=props, known_contacts={own}))
+
+
 # ---- bug_txxt finding 3: inbound SMS/MMS treated as duplicates ----
 
 class _LiveSmsBus:

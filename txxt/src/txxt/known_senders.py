@@ -24,6 +24,7 @@ from __future__ import annotations
 import time
 
 from txxt import phone_numbers
+from txxt.receive_policy import AUTO_REPLY_BODY
 
 #: How long a per-sender verdict stays cached (seconds).
 CACHE_TTL_S = 60
@@ -106,7 +107,11 @@ class KnownSenderChecker:
         return bool(name) and name != (sender or "").strip()
 
     def _replied_to(self, sender: str) -> bool:
-        """An outgoing message in a thread holding ``sender``."""
+        """An outgoing message in a thread holding ``sender``.
+
+        The automatic voice-message refusal does not count: the phone
+        sent it, not the user, and any stranger can trigger it.
+        """
         for conversation in self._store.get_all_conversations():
             parts = [
                 part for part in conversation.addresses() if part.strip()
@@ -122,7 +127,9 @@ class KnownSenderChecker:
             except Exception:
                 continue
             for message in messages or []:
-                if (message.direction or "").upper() == "OUTGOING":
+                if (message.direction or "").upper() != "OUTGOING":
+                    continue
+                if (message.body or "").strip() != AUTO_REPLY_BODY:
                     return True
         return False
 

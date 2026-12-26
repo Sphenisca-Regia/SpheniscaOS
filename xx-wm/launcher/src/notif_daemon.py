@@ -139,7 +139,7 @@ _REASON_CLOSED = 3
 # from this counter: the reserved block plus the SMS/call ranges the
 # shell posts directly through the application path.
 _MAX_ID = 0xFFFFFFFF
-_RESERVED_IDS = frozenset({999901, 999902, 999903, 999904, 999905})
+_RESERVED_IDS = frozenset({999901, 999902, 999903, 999904, 999905, 999907})
 _RESERVED_FLOOR = 1_900_000_000
 
 # Stored per-notification state is bounded: muted notifications are never

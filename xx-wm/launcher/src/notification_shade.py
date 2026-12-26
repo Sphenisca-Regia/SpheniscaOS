@@ -130,7 +130,7 @@ def _post_to_main(callback: Callable, *args):
 # Shell-internal notification ids never came from the daemon (e.g. the
 # update notice, screenshot, screen-recording and wireless-debugging rows),
 # so dismissing them must not echo-close over D-Bus.
-_SHELL_INTERNAL_IDS = frozenset({999901, 999902, 999903, 999904, 999905})
+_SHELL_INTERNAL_IDS = frozenset({999901, 999902, 999903, 999904, 999905, 999907})
 # The SMS rows the shell posts itself sit at and above this floor.
 _SHELL_ROW_FLOOR = 1_900_000_000
 

@@ -463,9 +463,19 @@ Look and use:
 - Weather names the day when a reading is not from today.
 - The music loading line stands still when animations are off.
 
-Ideas left for later: one background service for calls and texts, "reply with
-a message" on the answer screen, a text part counter, pictures from unknown
-senders only after a tap, and group messages.
+Calls and texts:
+
+- The answer screen can decline a call with one of three fixed texts.
+- The text box counts texts once a message gets close to the limit.
+- Auto-download loads pictures only from people you know; others wait for a
+  tap.
+
+Not built: **one background service for calls and texts.** Measured on a desktop
+(2026-12-26), the dialer's policy service takes 20 MB and does not wake while
+idle; 15 MB of that is Python and GLib. Merging would save about that much, and
+a crash in the text service would then take call screening with it.
+
+Left for later: group messages.
 
 ## Not adopted
 

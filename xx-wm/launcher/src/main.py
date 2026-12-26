@@ -946,6 +946,20 @@ class XXWMApplication(Adw.Application):
         except Exception:
             log_exc('notification banner')
 
+    def surface_own_notice(self, notif_id, app_name, summary, body,
+                           desktop_entry) -> None:
+        """Show a shade row the shell posted itself where the owner is
+        looking: the lock screen's list, or a banner when unlocked. For
+        the outcome of something they just did, so DnD does not hide it."""
+        self._refresh_lock_notifications()
+        if self._banner_locked() or self._shade_visible():
+            return
+        try:
+            self._ensure_banner().show_notification(
+                notif_id, app_name, summary, body, desktop_entry, [], None)
+        except Exception:
+            log_exc('main.surface_own_notice: show_notification')
+
     def _arm_focus_release(self) -> None:
         """Check for the end of Focus only while it holds something."""
         from ticker import get_ticker

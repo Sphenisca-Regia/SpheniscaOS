@@ -11,6 +11,64 @@ No GTK/D-Bus imports: headless-testable.
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
+#: GSM 03.38 default alphabet: one septet each.
+_GSM_BASIC = frozenset(
+    "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"
+    "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
+)
+#: GSM 03.38 extension table: an escape plus the character, two septets.
+_GSM_EXTENDED = frozenset("\f^{}\\[~]|€")
+
+#: (one text, each part of a longer one) in septets and UTF-16 units.
+_GSM_LIMITS = (160, 153)
+_UCS2_LIMITS = (70, 67)
+
+#: The counter appears once this few characters are left in a single text.
+COUNTER_REMAINING = 20
+
+
+class SmsParts(NamedTuple):
+    """How many texts a body takes and the room left in the last one."""
+
+    parts: int
+    remaining: int
+
+
+def sms_parts(body: str) -> SmsParts:
+    """Texts needed for ``body``.
+
+    One character outside the GSM alphabet (an emoji, a curly quote)
+    moves the whole message to 16-bit units and more than halves the
+    room. Neither an escape pair nor a surrogate pair is split between
+    parts, so a part can end one unit short.
+    """
+    if all(c in _GSM_BASIC or c in _GSM_EXTENDED for c in body):
+        costs = [2 if c in _GSM_EXTENDED else 1 for c in body]
+        single, multi = _GSM_LIMITS
+    else:
+        costs = [2 if ord(c) > 0xFFFF else 1 for c in body]
+        single, multi = _UCS2_LIMITS
+    total = sum(costs)
+    if total <= single:
+        return SmsParts(1, single - total)
+    parts, used = 1, 0
+    for cost in costs:
+        if used + cost > multi:
+            parts, used = parts + 1, 0
+        used += cost
+    return SmsParts(parts, multi - used)
+
+
+def counter_text(body: str) -> str:
+    """Line under the compose bar, empty while there is nothing to say."""
+    count = sms_parts((body or "").strip())
+    if count.parts == 1 and count.remaining > COUNTER_REMAINING:
+        return ""
+    noun = "text" if count.parts == 1 else "texts"
+    return f"{count.parts} {noun} · {count.remaining} left"
+
 
 class SendGate:
     """One send at a time.
