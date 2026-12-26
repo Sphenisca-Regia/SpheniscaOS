@@ -1304,7 +1304,19 @@ class Daemon:
                     props = adapter.get_message(path)
                     if props is not None:
                         pairs.append((path, props))
+                # As on arrival: known senders' pictures load by
+                # themselves, decided before taking the modem lock.
+                prefetch = [
+                    props for _path, props in pairs
+                    if not _mms_status_skippable(props)
+                    and self._may_prefetch_mms(props)
+                ]
                 with self._modem_lock:
+                    for props in prefetch:
+                        if self._prefetch_mms_photo(
+                            adapter, props, mms_sender_of(props),
+                        ) is not None:
+                            total.imported += 1
                     merged = reconcile_mms_messages(
                         pairs, self._store, adapter.delete_message,
                     )
@@ -1589,12 +1601,8 @@ class Daemon:
             log.info("mms added %s audio-dropped", mms_path)
             return
         # Decided before taking the modem lock: the contact lookup may wait
-        # on the bus. ``sender`` may be our own number when the message
-        # names nobody, so only a named sender counts as known.
-        prefetch = (
-            self._auto_download_enabled()
-            and self._pipeline.may_auto_download(mms_explicit_sender(props))
-        )
+        # on the bus.
+        prefetch = self._may_prefetch_mms(props)
         with self._modem_lock:
             pre_id = (
                 self._prefetch_mms_photo(adapter, props, sender)
@@ -1607,6 +1615,17 @@ class Daemon:
         if merged.imported or pre_id is not None:
             self._emit_store_changed()
         log.info("mms added %s imported=%d", mms_path, merged.imported)
+
+    def _may_prefetch_mms(self, props: dict) -> bool:
+        """Whether this message's photo may load without a tap.
+
+        Only a sender the message names counts: :func:`mms_sender_of`
+        may give our own number when it names nobody.
+        """
+        return bool(
+            self._auto_download_enabled()
+            and self._pipeline.may_auto_download(mms_explicit_sender(props))
+        )
 
     def _prefetch_mms_photo(self, adapter, props: dict, sender: str) -> int | None:
         """Copy this MMS photo now, without waiting for a tap.

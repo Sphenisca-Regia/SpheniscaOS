@@ -15,8 +15,15 @@ A sender is known when any of these holds:
   (an outgoing message in a matching thread), or
 - it is starred (local starred table or the contact's tags).
 
+Any reply the user chose to send counts, including the text sent when
+declining a call: it invites an answer, so the answer must not be held.
+It also lets that caller's pictures load by themselves, like any other
+correspondent's. Only the automatic voice-message refusal does not count.
+
 Lookups cache briefly (60 s) and the Contacts1 ``Changed`` signal
-invalidates the cache. No GTK imports: headless-testable.
+invalidates the cache. When contacts fail to answer, the lookup is tried
+once more, and an "unknown" that rests on a failure is never cached.
+No GTK imports: headless-testable.
 """
 
 from __future__ import annotations
@@ -47,8 +54,9 @@ class KnownSenderChecker:
         cached = self._cache.get(key)
         if cached is not None and self._now() - cached[1] < CACHE_TTL_S:
             return cached[0]
-        verdict = self._lookup(sender)
-        self._cache[key] = (verdict, self._now())
+        verdict, answered = self._lookup(sender)
+        if verdict or answered:
+            self._cache[key] = (verdict, self._now())
         return verdict
 
     def invalidate(self, number: str | None = None) -> None:
@@ -69,42 +77,35 @@ class KnownSenderChecker:
             pass
         self.invalidate()
 
-    def _lookup(self, sender: str) -> bool:
-        if self._contacts_know(sender):
-            return True
+    def _lookup(self, sender: str) -> tuple[bool, bool]:
+        """``(known, answered)``; not answered means contacts failed."""
+        known, answered = self._contacts_know(sender)
+        if known:
+            return True, True
         if self._store is not None:
             try:
                 if self._store.is_starred(sender):
-                    return True
+                    return True, answered
             except Exception:
                 pass
             try:
                 if self._replied_to(sender):
-                    return True
+                    return True, answered
             except Exception:
                 pass
-        try:
-            starred = (
-                self._resolver.is_starred(sender)
-                if self._resolver is not None else False
-            )
-        except Exception:
-            starred = False
-        return bool(starred)
+        return False, answered
 
-    def _contacts_know(self, sender: str) -> bool:
+    def _contacts_know(self, sender: str) -> tuple[bool, bool]:
+        """``(known, answered)`` from the contacts, trying twice."""
         if self._resolver is None:
-            return False
-        try:
-            hit = self._resolver.lookup(sender)
-        except Exception:
-            return False
-        if hit is None:
-            return False
-        if getattr(hit, "uid", ""):
-            return True
-        name = (getattr(hit, "name", "") or "").strip()
-        return bool(name) and name != (sender or "").strip()
+            return False, True
+        hit, answered = self._resolver.lookup_reported(sender)
+        if not answered:
+            hit, answered = self._resolver.lookup_reported(sender)
+        if hit.uid or hit.starred:
+            return True, answered
+        name = (hit.name or "").strip()
+        return bool(name) and name != (sender or "").strip(), answered
 
     def _replied_to(self, sender: str) -> bool:
         """An outgoing message in a thread holding ``sender``.

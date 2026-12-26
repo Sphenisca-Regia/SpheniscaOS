@@ -798,8 +798,11 @@ class TestMmsAutoDownload:
     PHOTO = b"\xff\xd8-photo\xff\xd9"
 
     def _arrive(self, tmp_path, monkeypatch, enabled=True, parts=None, props=None,
-                **rules):
-        """One photo message lands; returns (daemon, adapter, its row)."""
+                at_startup=False, **rules):
+        """One photo message lands; returns (daemon, adapter, its row).
+
+        ``at_startup``: it came while the daemon was down.
+        """
         from txxt.daemon import Daemon
 
         monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
@@ -821,7 +824,14 @@ class TestMmsAutoDownload:
             system_bus_fn=lambda: None, session_bus_fn=lambda: None,
         )
         daemon._mms = adapter
-        daemon._fetch_and_handle_mms(self.PATH)
+        if at_startup:
+            adapter.available = lambda: True
+            monkeypatch.setattr(mm_client, "MmsAdapter", lambda _bus: adapter)
+            daemon._session_bus_fn = object
+            assert daemon.startup_reconcile().imported == 1
+            assert daemon.startup_reconcile().imported == 0
+        else:
+            daemon._fetch_and_handle_mms(self.PATH)
         (row,) = [
             item for conv in store.get_all_conversations()
             for item in store.get_messages_for_conversation(conv.id)
@@ -843,6 +853,44 @@ class TestMmsAutoDownload:
 
     def test_stranger_waits_for_a_tap(self, tmp_path, monkeypatch):
         self._assert_waits_for_tap(*self._arrive(tmp_path, monkeypatch))
+
+    def test_known_sender_loads_after_the_daemon_was_down(
+            self, tmp_path, monkeypatch):
+        _, adapter, row = self._arrive(
+            tmp_path, monkeypatch, at_startup=True,
+            known_contacts={self.SENDER})
+        assert open(row.media_path, "rb").read() == self.PHOTO
+        assert adapter.messages == {}
+
+    def test_stranger_waits_after_the_daemon_was_down(
+            self, tmp_path, monkeypatch):
+        self._assert_waits_for_tap(*self._arrive(
+            tmp_path, monkeypatch, at_startup=True))
+
+    def test_setting_off_waits_after_the_daemon_was_down(
+            self, tmp_path, monkeypatch):
+        self._assert_waits_for_tap(*self._arrive(
+            tmp_path, monkeypatch, at_startup=True, enabled=False,
+            known_contacts={self.SENDER}))
+
+    def test_sent_copy_is_not_loaded_at_startup(self, tmp_path, monkeypatch):
+        from txxt.daemon import Daemon
+
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+        store = Store.memory()
+        adapter = _TapAdapter(self.PHOTO)
+        adapter.carrier_path(tmp_path)
+        adapter.messages[self.PATH]["Status"] = "sent"
+        adapter.available = lambda: True
+        monkeypatch.setattr(mm_client, "MmsAdapter", lambda _bus: adapter)
+        filt = InboundFilter(known_contacts={self.SENDER})
+        daemon = Daemon(
+            store, pipeline=InboundPipeline(store, filter_provider=lambda: filt),
+            settings_loader=Settings.defaults,
+            system_bus_fn=lambda: None, session_bus_fn=object,
+        )
+        assert daemon.startup_reconcile().imported == 0
+        assert store.get_all_conversations() == []
 
     def test_blocked_contact_waits_for_a_tap(self, tmp_path, monkeypatch):
         self._assert_waits_for_tap(*self._arrive(
