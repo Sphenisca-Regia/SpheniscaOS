@@ -1001,15 +1001,18 @@ def run_service(db_path: str,
         loop.quit()
 
     def on_idle_check() -> bool:
-        if service.idle_seconds() >= service.idle_timeout:
+        # One wake-up when the time could be up, not one every second.
+        left = service.idle_timeout - service.idle_seconds()
+        if left <= 0:
             loop.quit()
-            return False
-        return True
+        else:
+            GLib.timeout_add(int(min(left, 3600) * 1000) + 50, on_idle_check)
+        return False
 
     Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME,
                      Gio.BusNameOwnerFlags.NONE,
                      on_bus_acquired, on_name_acquired, on_name_lost)
-    GLib.timeout_add_seconds(1, on_idle_check)
+    on_idle_check()
     try:
         loop.run()
     finally:

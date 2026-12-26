@@ -85,6 +85,12 @@ def group_code(code: str) -> str:
     return code
 
 
+def _awake_and_asleep_s() -> float:
+    """Seconds since boot, sleep included: a phone that slept for an hour
+    has been idle for an hour (time.monotonic stands still meanwhile)."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
 class AuthWindow:
     def __init__(self, app, prefs: Prefs | None = None) -> None:
         Adw, Gdk, Gio, GLib, Gtk, Pango = _require_gtk()
@@ -94,7 +100,7 @@ class AuthWindow:
         self.prefs = prefs or prefs_mod.load()
         self.backend: Backend | None = None
         self._pages: dict[str, object] = {}
-        self._last_active = time.monotonic()
+        self._last_active = _awake_and_asleep_s()
         self._clipboard = None
         self._setup_done = False
 
@@ -148,7 +154,7 @@ class AuthWindow:
         from gi.repository import Gtk as GtkMod
 
         def touch(*_args):
-            self._last_active = time.monotonic()
+            self._last_active = _awake_and_asleep_s()
             return False
 
         motion = GtkMod.EventControllerMotion.new()
@@ -190,6 +196,7 @@ class AuthWindow:
 
     def _on_backend(self, backend: Backend) -> bool:
         self.backend = backend
+        self._ticker.sync()
         if backend.cipher is None:
             if backend.password_mode and not self._setup_done and not backend.prefs.lock_hash:
                 self._show_setup()
@@ -258,7 +265,8 @@ class AuthWindow:
             self.show("lock")
 
     def _touch(self) -> None:
-        self._last_active = time.monotonic()
+        self._last_active = _awake_and_asleep_s()
+        self._ticker.sync()
 
     # -- navigation ---------------------------------------------------
     def show(self, name: str) -> None:
@@ -402,23 +410,42 @@ class AuthWindow:
 
     # -- tick ---------------------------------------------------------
     def _start_tick(self) -> None:
-        self._GLib.timeout_add(1000, self._on_tick)
+        from xx_ui.ticker import ShownTicker
 
-    def _on_tick(self) -> bool:
+        self._ticker = ShownTicker(self.win, self._on_tick, 1000,
+                                   hidden=self._ms_until_lock)
+
+    def _idle_left_s(self) -> float | None:
+        """Seconds until the vault locks itself; None = it never does."""
+        backend = self.backend
+        if backend is None or backend.cipher is None or not backend.unlocked:
+            return None
+        if not (backend.password_mode
+                or (backend.prefs.lock_enabled and backend.prefs.lock_hash)):
+            return None
+        idle_limit = max(15, int(backend.prefs.idle_seconds or 120))
+        return self._last_active + idle_limit - _awake_and_asleep_s()
+
+    def _ms_until_lock(self) -> int:
+        """Out of view no code is drawn, but the lock still has to fall."""
+        left = self._idle_left_s()
+        return 0 if left is None else int(max(left, 0) * 1000) + 100
+
+    def _on_tick(self) -> None:
         backend = self.backend
         if backend is not None and backend.cipher is not None and backend.unlocked:
-            idle_limit = max(15, int(backend.prefs.idle_seconds or 120))
-            needs_lock = backend.password_mode or (backend.prefs.lock_enabled and backend.prefs.lock_hash)
-            if needs_lock and time.monotonic() - self._last_active > idle_limit:
+            left = self._idle_left_s()
+            if left is not None and left < 0:
                 self.lock()
-                return True
+                return
+            if not self._ticker.shown:
+                return
             # Only the visible page ticks, in place: rebuilding hidden pages
             # every second relayouts the whole window for nothing.
             visible = self.stack.get_visible_child_name()
             controller = self._pages.get(visible) if visible in ("list", "detail") else None
             if controller is not None and hasattr(controller, "tick"):
                 controller.tick()
-        return True
 
 
 class AuthApp:

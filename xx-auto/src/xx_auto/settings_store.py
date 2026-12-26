@@ -5,7 +5,7 @@ Keys and defaults mirror the Android Settings table (design "Settings"):
 auto_launch off, every surface on except Calls, keep_screen_on /
 follow_rotation / always_ink on. Unknown keys are ignored, bad values
 fall back to defaults, a corrupt file yields defaults. Writes are
-atomic (tmp + rename) at mode 0600.
+atomic (tmp + fsync + rename) at mode 0600.
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ import json
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+from xx_phone.files import write_text_atomic
 
 APP_DIR_NAME = "xx-auto"
 SETTINGS_FILE_NAME = "settings.json"
@@ -115,12 +117,6 @@ def save_settings(settings: Settings, path: Path | None = None) -> Path:
         os.chmod(dest.parent, 0o700)
     except OSError:
         pass
-    tmp = dest.with_name(dest.name + ".tmp")
-    tmp.write_text(json.dumps(settings.to_dict(), indent=2) + "\n",
-                   encoding="utf-8")
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    os.replace(tmp, dest)
+    write_text_atomic(dest, json.dumps(settings.to_dict(), indent=2) + "\n",
+                      mode=0o600)
     return dest

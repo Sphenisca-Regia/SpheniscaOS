@@ -10,6 +10,7 @@ python.install_sources(
   'xx_ui/__init__.py',
   'xx_ui/theme.py',
   'xx_ui/css.py',
+  'xx_ui/ticker.py',
   'xx_ui/widgets.py',
   'xx_ui/style.css',
   subdir: 'xx_ui',
@@ -17,6 +18,7 @@ python.install_sources(
 
 python.install_sources(
   'xx_phone/__init__.py',
+  'xx_phone/files.py',
   'xx_phone/schedules.py',
   'xx_phone/weather.py',
   'xx_phone/mmi.py',

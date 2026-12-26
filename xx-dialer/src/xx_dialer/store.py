@@ -19,7 +19,9 @@ database.
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -194,8 +196,12 @@ class Store:
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = path if path is not None else db_path()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(self.path))
+        # Who was called and when is nobody else's to read; the journal
+        # files take the database's mode.
+        with contextlib.suppress(OSError):
+            os.chmod(self.path, 0o600)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         # The service process holds one long-lived handle for the

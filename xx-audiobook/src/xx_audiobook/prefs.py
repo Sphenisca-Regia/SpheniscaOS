@@ -12,6 +12,8 @@ import json
 import os
 from dataclasses import asdict, dataclass
 
+from xx_phone.files import write_text_atomic
+
 from xx_audiobook import paths as paths_module
 
 SKIP_SECONDS_DEFAULT = 30
@@ -64,8 +66,7 @@ def load() -> Prefs:
 
 def save(prefs: Prefs) -> None:
     path = paths_module.ensure_parent_for(paths_module.config_path())
-    path.write_text(json.dumps(asdict(clamp_prefs(prefs)), indent=2),
-                    encoding="utf-8")
+    write_text_atomic(path, json.dumps(asdict(clamp_prefs(prefs)), indent=2))
 
 
 def debug_api_base() -> str | None:
@@ -126,5 +127,4 @@ def load_ui() -> dict:
 
 def save_ui(values: dict) -> None:
     path = paths_module.ensure_parent_for(ui_prefs_path())
-    path.write_text(json.dumps(load_ui() | dict(values), indent=2),
-                    encoding="utf-8")
+    write_text_atomic(path, json.dumps(load_ui() | dict(values), indent=2))

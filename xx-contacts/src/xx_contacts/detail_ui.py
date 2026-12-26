@@ -58,6 +58,28 @@ _TAG_TITLES = {
 }
 
 
+def hold_to_copy(target: Gtk.Widget, caption: Gtk.Label,
+                 text: str) -> None:
+    """Hold a number, address or date to copy it; its caption says so."""
+    title = caption.get_text()
+
+    def restore() -> bool:
+        caption.set_text(title)
+        return False
+
+    def on_held(_gesture: Gtk.GestureLongPress, _x: float,
+                _y: float) -> None:
+        if caption.get_text() != title:
+            return
+        target.get_clipboard().set(text)
+        caption.set_text("Copied")
+        GLib.timeout_add(1500, restore)
+
+    hold = Gtk.GestureLongPress.new()
+    hold.connect("pressed", on_held)
+    target.add_controller(hold)
+
+
 def wrap_value(value: Gtk.Widget) -> None:
     """A field value (an email, a long number) wraps at large text and
     320 px instead of ellipsizing; it never widens the window."""
@@ -374,7 +396,8 @@ class ContactDetailPage(Adw.NavigationPage):
                 if icons:
                     box = Gtk.Box(
                         orientation=Gtk.Orientation.VERTICAL, spacing=6)
-                    box.append(widgets.caption(caption))
+                    title = widgets.caption(caption)
+                    box.append(title)
                     row = Gtk.Box(
                         orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
                     value = widgets.label(item.display, "xx-field-value")
@@ -394,6 +417,7 @@ class ContactDetailPage(Adw.NavigationPage):
                         row.append(button)
                     box.append(row)
                     self._fields.append(box)
+                    hold_to_copy(value, title, item.display)
                     leftover = [a for a in rest if a not in icons]
                     if leftover:
                         links = Gtk.Box(
@@ -413,6 +437,8 @@ class ContactDetailPage(Adw.NavigationPage):
                     field_box = widgets.field(caption, item.display)
                     wrap_value(field_box.get_last_child())
                     field_box.set_spacing(6)
+                    hold_to_copy(field_box, field_box.get_first_child(),
+                                 item.display)
                     self._fields.append(field_box)
                     if rest:
                         row = Gtk.Box(

@@ -467,6 +467,8 @@ class PlayerModel:
         self._detail_for = ""
         self._ticks = 0
         self._dragging = False
+        self._tick_id = 0
+        self._shown = False
 
     # -- reading -----------------------------------------------------------------
 
@@ -496,6 +498,29 @@ class PlayerModel:
     def changed(self) -> None:
         for callback in list(self._listeners):
             callback()
+        self._sync_tick()
+
+    def set_shown(self, shown: bool) -> None:
+        """The window came into view or left it: out of view nothing is
+        counted, and coming back asks the service where it is."""
+        came_up = shown and not self._shown
+        self._shown = shown
+        self._sync_tick()
+        if came_up:
+            self.poll()
+
+    def _sync_tick(self) -> None:
+        wanted = self._shown and self.playing
+        if wanted and not self._tick_id:
+            self._tick_id = GLib.timeout_add_seconds(1, self._on_second)
+        elif not wanted and self._tick_id:
+            GLib.source_remove(self._tick_id)
+            self._tick_id = 0
+
+    def _on_second(self) -> bool:
+        source = self._tick_id
+        self._tick()
+        return self._tick_id == source
 
     # -- feeding -----------------------------------------------------------------
 
@@ -511,7 +536,6 @@ class PlayerModel:
             self.restored = True
             self._detail_for = restored.item_id
             self._locate_chapter()
-        GLib.timeout_add_seconds(1, self._tick)
         client = self._ctx.client
         if client is not None:
             self._ctx.run(lambda: client._conn(), self._subscribe)
@@ -584,7 +608,7 @@ class PlayerModel:
             if chapter.start_ms <= self.position_ms:
                 self.chapter_index = index
 
-    def _tick(self) -> bool:
+    def _tick(self) -> None:
         changed = False
         if self.playing and not self._dragging:
             self.position_ms = min(self.position_ms + int(1000 * self.rate),
@@ -599,7 +623,6 @@ class PlayerModel:
             self.poll()
         if changed:
             self.changed()
-        return True
 
     # -- commands ---------------------------------------------------------------
 

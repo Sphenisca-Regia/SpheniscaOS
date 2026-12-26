@@ -15,6 +15,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from xx_phone.files import write_text_atomic
+
 from xx_note import frontmatter as _fm
 from xx_note import search_query as _sq
 from xx_note import slug as _slug
@@ -87,9 +89,7 @@ class Vault:
 
     def _save_index(self) -> None:
         self._index_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        tmp = self._index_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self._index, indent=1), encoding="utf-8")
-        tmp.replace(self._index_path)
+        write_text_atomic(self._index_path, json.dumps(self._index, indent=1))
 
     def scan(self) -> list[Note]:
         self._load_index()
@@ -167,12 +167,12 @@ class Vault:
             doc_text += f"labels: [{', '.join(labels)}]\n"
         doc_text += f"---\n\n{body}" if body else "---\n"
         name = f"{note_id}-{_slug.of(title or 'untitled')}.md"
-        (self.notes_dir / name).write_text(doc_text, encoding="utf-8")
+        write_text_atomic(self.notes_dir / name, doc_text)
         self._mark_outbox(note_id)
         return self._note_from_text(note_id, name, doc_text)
 
     def write(self, name: str, text: str) -> None:
-        (self.notes_dir / name).write_text(text, encoding="utf-8")
+        write_text_atomic(self.notes_dir / name, text)
         doc = _fm.parse(text)
         if doc.id:
             self._mark_outbox(doc.id)
@@ -192,7 +192,7 @@ class Vault:
         stamped = doc.rewritten(_stamp)
         dest = self.notes_dir / ".xxnote" / "trash" / name
         try:
-            dest.write_text(stamped, encoding="utf-8")
+            write_text_atomic(dest, stamped)
             src.unlink()
         except OSError:
             return False
@@ -213,7 +213,7 @@ class Vault:
 
         restored = doc.rewritten(_unstamp)
         try:
-            (self.notes_dir / name).write_text(restored, encoding="utf-8")
+            write_text_atomic(self.notes_dir / name, restored)
             src.unlink()
         except OSError:
             return False

@@ -20,6 +20,8 @@ os.environ["XDG_CONFIG_HOME"] = os.path.join(HOME, "config")
 os.environ["XDG_DATA_HOME"] = os.path.join(HOME, "data")
 
 sys.path.insert(0, os.environ["SRC_DIR"])
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "..", "..", "common"))
 
 import gi  # noqa: E402
 

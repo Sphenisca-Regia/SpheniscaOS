@@ -36,6 +36,7 @@ class ClockPage:
         self._widgets = widgets
         self._settings = settings
         self._on_style_changed = on_style_changed
+        self._shown: tuple[str, str] | None = None
         self._hero = Gtk.Label(label="--:--")
         self._hero.add_css_class("xx-display-face")
         self._hero.add_css_class("xx-clock-hero")
@@ -81,10 +82,17 @@ class ClockPage:
         self._style_btn.set_label("Digital" if analog else "Analog")
 
     def tick(self) -> None:
+        """Once a second while the tab shows. Labels change once a minute,
+        so the digital face redraws only then."""
         now = _time.localtime()
-        self._hero.set_text(_time.strftime("%H:%M", now))
-        self._date.set_text(_time.strftime("%A, %b %-d", now))
-        self._analog.queue_draw()
+        shown = (_time.strftime("%H:%M", now),
+                 _time.strftime("%A, %b %-d", now))
+        if shown != self._shown:
+            self._shown = shown
+            self._hero.set_text(shown[0])
+            self._date.set_text(shown[1])
+        if self._settings.clock_style == "analog":
+            self._analog.queue_draw()
 
     def refresh(self, state: dict) -> None:
         upcoming = (state or {}).get("next")

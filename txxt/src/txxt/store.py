@@ -261,6 +261,9 @@ def _apply_migrations(conn: sqlite3.Connection, from_version: int) -> int:
 
 def _configure(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA journal_mode = WAL")
+    # A text is deleted from the modem once stored here, so "stored" has
+    # to mean on the disk, not in a cache a dead battery takes with it.
+    conn.execute("PRAGMA synchronous = FULL")
     # PRAGMAs take no placeholders; the value is an internal int constant.
     conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS:d}")
     conn.execute("PRAGMA foreign_keys = ON")

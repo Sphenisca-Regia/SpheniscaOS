@@ -19,9 +19,15 @@ post back with GLib.idle_add.
 """
 from __future__ import annotations
 
+import itertools
 import os
 
 from .prefs import Settings, load as load_settings, save as save_settings
+
+# Rows built at once when a folder opens (more than a screenful), and
+# per idle turn after that.
+FILL_FIRST = 60
+FILL_STEP = 40
 
 # Sizes that must follow the user's text scale come from the shared
 # xx_ui classes (xx-title, xx-secondary, xx-btn, ...); this sheet only
@@ -152,6 +158,8 @@ class FilesWindow:
         self._list_job = None
         self._op_job = None
         self._alive = True
+        self._fill_id = 0
+        self._filled: tuple | None = None
         self._list_error: dict = {"status": "ok"}
         self._kids: dict[str, list[dict]] = {}
         self._sheet_modal = False
@@ -821,7 +829,47 @@ class FilesWindow:
                     on_error=lambda _e: self._render_rows())
         self._render_rows()
 
+    def _fill(self, items: list[dict], add) -> None:
+        """Add a row per item: a screenful now, the rest while idle, so a
+        folder of thousands opens at once. A new folder starts at its
+        top; one redrawn while scrolled is filled whole, or it would lose
+        its place."""
+        GLib = self._GLib
+        area = self.grid_scroll if add == self._add_cell else self.scroll
+        place = area.get_vadjustment()
+        shown = (self.cwd, self.settings.view)
+        if shown != self._filled:
+            self._filled = shown
+            place.set_value(0)
+        todo = iter(items)
+
+        def some(count: int) -> bool:
+            for item in itertools.islice(todo, count):
+                add(item)
+                count -= 1
+            return count == 0
+
+        def more() -> bool:
+            if self._alive and some(FILL_STEP):
+                return True
+            self._fill_id = 0
+            return False
+
+        if place.get_value() > 0:
+            some(len(items))
+        elif some(FILL_FIRST):
+            self._fill_id = GLib.idle_add(more)
+
+    def _add_cell(self, item: dict) -> None:
+        self.flow.append(self._grid_cell(item))
+
+    def _add_row(self, item: dict) -> None:
+        self.list_box.append(self._browse_row(item))
+
     def _render_rows(self) -> None:
+        if self._fill_id:
+            self._GLib.source_remove(self._fill_id)
+            self._fill_id = 0
         while (row := self.list_box.get_row_at_index(0)) is not None:
             self.list_box.remove(row)
         child = self.flow.get_child_at_index(0)
@@ -844,14 +892,11 @@ class FilesWindow:
                 text = self._list_error.get("message") or "Could not open"
             self.list_box.append(self._message_row(text))
         elif self.settings.view == "grid":
-            for item in self._visible_rows():
-                self.flow.append(self._grid_cell(item))
+            self._fill(self._visible_rows(), self._add_cell)
         elif self.settings.view == "tree":
-            for item in self._tree_nodes():
-                self.list_box.append(self._browse_row(item))
+            self._fill(self._tree_nodes(), self._add_row)
         else:
-            for item in self._visible_rows():
-                self.list_box.append(self._browse_row(item))
+            self._fill(self._visible_rows(), self._add_row)
         self._update_selection_bar()
 
     def _message_row(self, text: str):

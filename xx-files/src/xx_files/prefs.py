@@ -11,6 +11,8 @@ import json
 import os
 from dataclasses import dataclass
 
+from xx_phone.files import write_text_atomic
+
 
 @dataclass
 class Settings:
@@ -53,9 +55,7 @@ def load(path: str | None = None) -> Settings:
 def save(settings: Settings, path: str | None = None) -> None:
     target = path or settings_path()
     os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
-    tmp = target + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump({"show_hidden": settings.show_hidden,
-                   "sort": settings.sort,
-                   "view": settings.view}, handle)
-    os.replace(tmp, target)
+    write_text_atomic(target, json.dumps({
+        "show_hidden": settings.show_hidden,
+        "sort": settings.sort,
+        "view": settings.view}))

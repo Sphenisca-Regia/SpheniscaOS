@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from xx_phone.files import write_text_atomic
+
 APP_DIR_NAME = "xx-dialer"
 CONFIG_NAME = "config.json"
 
@@ -125,5 +127,5 @@ def save(data: dict, home: Path | None = None) -> Path:
     path = config_path(home)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {k: data.get(k, v) for k, v in DEFAULTS.items()}
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    write_text_atomic(path, json.dumps(payload, indent=2) + "\n")
     return path

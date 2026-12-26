@@ -6,6 +6,8 @@ import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from xx_phone.files import write_text_atomic
+
 LOCK_SCREEN_PRIVACY = ('sender-only', 'content', 'nothing')
 ALERT_STYLES = ('silent', 'vibrate', 'sound')
 
@@ -74,5 +76,5 @@ def load(path: Path | None = None) -> Settings:
 def save(settings: Settings, path: Path | None = None) -> Path:
     target = Path(path) if path is not None else config_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(settings.to_dict(), indent=2), encoding='utf-8')
+    write_text_atomic(target, json.dumps(settings.to_dict(), indent=2))
     return target

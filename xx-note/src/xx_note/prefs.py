@@ -11,6 +11,8 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from xx_phone.files import write_text_atomic
+
 from xx_note import paths as _paths
 
 COLOR_KEEP = "keep"
@@ -54,9 +56,7 @@ def load(path: Path | None = None) -> Settings:
 def save(settings: Settings, path: Path | None = None) -> None:
     target = path or settings_path()
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text(json.dumps(asdict(settings), indent=2), encoding="utf-8")
-    tmp.replace(target)
+    write_text_atomic(target, json.dumps(asdict(settings), indent=2))
 
 
 def parse_settings(data: dict) -> Settings:

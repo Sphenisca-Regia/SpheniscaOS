@@ -10,7 +10,7 @@ bodies, never otherwise.
 
 from __future__ import annotations
 
-import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from xx_note import checklist as _checklist
@@ -20,6 +20,7 @@ from xx_note import markdown_format as _format
 from xx_note.ui import markdown_tags as _tags
 
 AUTOSAVE_MS = 750
+RETRY_MS = 5000
 
 ICON_DIR = Path(__file__).with_name("icons")
 
@@ -103,6 +104,14 @@ class EditorPage:
         self._file_name: str | None = None
         self._vault = None
         self._save_timer = 0
+        # One worker, so writes land in the order they were made; Python
+        # waits for it at exit, so closing the window cannot cut one off.
+        self._writer = ThreadPoolExecutor(1, thread_name_prefix="note-save")
+        self._writes = 0
+        self._unsaved: dict[str, tuple[str, str]] = {}
+        self._save_number = 0
+        self._latest: dict[str, int] = {}
+        self._retry_timer = 0
         self._loading = False
         self._read_mode = False
 
@@ -160,6 +169,13 @@ class EditorPage:
         self.title_entry.set_hexpand(True)
         self.title_entry.connect("changed", lambda _e: self._schedule_save())
         title_box.append(self.title_entry)
+        self.problem = Gtk.Label(xalign=0.0)
+        self.problem.add_css_class("xx-body")
+        self.problem.set_wrap(True)
+        self.problem.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.problem.set_max_width_chars(32)
+        self.problem.set_visible(False)
+        title_box.append(self.problem)
         self.box.append(title_box)
 
         self.stack = Gtk.Stack()
@@ -254,6 +270,11 @@ class EditorPage:
                 self.toggle_mode()
             self._note_id = note_id
             self._file_name = file_name
+            if file_name in self._unsaved:
+                # Newer than the file: its write failed and will be retried.
+                title, body = self._unsaved[file_name]
+            else:
+                self._say("")
             # The blank line(s) after the frontmatter are file layout, not
             # text: hide them from the editor, write them back on save.
             stripped = body.lstrip("\n")
@@ -399,18 +420,82 @@ class EditorPage:
         if vault is None or file_name is None:
             return
         title, body = self._pending()
+        self._submit_save(vault, file_name, title, body)
 
-        def work() -> None:
+    def _submit(self, work, done) -> None:  # type: ignore[no-untyped-def]
+        """Run ``work`` after every earlier write, then ``done(result)`` on
+        the main loop."""
+        self._writes += 1
+
+        def finish(result: object) -> bool:
+            self._writes -= 1
+            done(result)
+            return False
+
+        def run() -> None:
+            result: object = "the note could not be written"
             try:
-                if not self._write(vault, file_name, title, body):
-                    return
-            except OSError:
-                return
-            if self._on_saved is not None:
-                self._GLib.idle_add(self._on_saved)
+                result = work()
+            finally:
+                self._GLib.idle_add(finish, result)
 
-        thread = threading.Thread(target=work, daemon=True)
-        thread.start()
+        self._writer.submit(run)
+
+    def when_written(self, callback) -> None:  # type: ignore[no-untyped-def]
+        """Call back once no write is under way: at once, usually."""
+        if self._writes:
+            self._submit(lambda: None, lambda _none: callback())
+        else:
+            callback()
+
+    def _submit_save(self, vault, file_name: str, title: str, body: str) -> None:  # type: ignore[no-untyped-def]
+        self._unsaved.pop(file_name, None)
+        self._save_number += 1
+        number = self._latest[file_name] = self._save_number
+
+        def work() -> str | None:
+            try:
+                if self._write(vault, file_name, title, body):
+                    return None
+                return ""
+            except OSError as exc:
+                return exc.strerror or "the disk refused it"
+            except Exception as exc:  # a note we cannot parse, say
+                return str(exc) or type(exc).__name__
+
+        def done(problem: object) -> None:
+            if self._latest.get(file_name) != number:
+                return  # a newer save, or the Trash, has taken over
+            if problem is None:
+                if file_name == self._file_name:
+                    self._say("")
+                if self._on_saved is not None:
+                    self._on_saved()
+                return
+            if not problem:
+                if file_name == self._file_name:
+                    self._say("Not saved: this note was moved or deleted. "
+                              "Copy the text to keep it.")
+                return
+            # Keep the text and try again; a newer save replaces it.
+            if vault is self._vault:
+                self._unsaved[file_name] = (title, body)
+                if not self._retry_timer:
+                    self._retry_timer = self._GLib.timeout_add(
+                        RETRY_MS, self._retry_unsaved)
+            self._say(f"Not saved: {str(problem).lower()}. Trying again.")
+
+        self._submit(work, done)
+
+    def _retry_unsaved(self) -> bool:
+        self._retry_timer = 0
+        for file_name, (title, body) in list(self._unsaved.items()):
+            self._submit_save(self._vault, file_name, title, body)
+        return False
+
+    def _say(self, text: str) -> None:
+        self.problem.set_text(text)
+        self.problem.set_visible(bool(text))
 
     def trash(self, on_trashed=None) -> None:  # type: ignore[no-untyped-def]
         """Move the open note to Trash, unsaved edits included, then hand
@@ -426,6 +511,9 @@ class EditorPage:
         title, body = self._pending() if pending else ("", "")
         self._file_name = None
 
+        self._unsaved.pop(file_name, None)
+        self._latest.pop(file_name, None)
+
         def work() -> None:
             try:
                 if pending:
@@ -433,11 +521,8 @@ class EditorPage:
                 vault.trash_note(file_name)
             except OSError:
                 pass
-            if on_trashed is not None:
-                self._GLib.idle_add(on_trashed)
 
-        thread = threading.Thread(target=work, daemon=True)
-        thread.start()
+        self._submit(work, lambda _none: on_trashed and on_trashed())
 
     def _on_tap(self, _gesture: object, _n: int, x: float, y: float) -> None:
         bx, by = self.textview.window_to_buffer_coords(
@@ -500,11 +585,8 @@ class EditorPage:
                 self._vault.write(file_name, doc.rewritten(_mutate))
             except OSError:
                 return
-            if self._on_saved is not None:
-                self._GLib.idle_add(self._on_saved)
 
-        thread = threading.Thread(target=work, daemon=True)
-        thread.start()
+        self._submit(work, lambda _none: self._on_saved and self._on_saved())
 
     def _render_read(self, title: str, body: str) -> None:
         """Rendered view: headings in the display face, tasks as boxes,

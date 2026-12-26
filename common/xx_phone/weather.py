@@ -439,6 +439,24 @@ def updated_label(epoch_ms: int, zone=None) -> str:
     return clock_label(dt.astimezone(local).replace(tzinfo=None))
 
 
+def updated_when(epoch_ms: int, now_ms: int, zone=None) -> str:
+    """When a reading was taken, with its day once that is not today: a
+    bare clock time would pass yesterday's weather off as this morning's."""
+    local = zone if zone is not None else datetime.now().astimezone().tzinfo
+    then = datetime.fromtimestamp(epoch_ms / 1000, tz=timezone.utc)
+    now = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc)
+    day = then.astimezone(local).date()
+    age = (now.astimezone(local).date() - day).days
+    clock = updated_label(epoch_ms, local)
+    if age <= 0:
+        return clock
+    if age == 1:
+        return f"yesterday {clock}"
+    if age < 7:
+        return f"{day_label(day)} {clock}"
+    return f"{_MONTHS_SHORT[day.month - 1]} {day.day}"
+
+
 def day_label(day: date) -> str:
     return _WEEKDAYS_SHORT[day.weekday()]
 

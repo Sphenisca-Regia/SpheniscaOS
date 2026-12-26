@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from xx_phone.files import write_text_atomic
+
 
 @dataclass(frozen=True)
 class HistoryEntry:
@@ -66,9 +68,7 @@ class FileHistoryKv:
         else:
             data[key] = value
         self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
-        tmp.replace(self._path)
+        write_text_atomic(self._path, json.dumps(data))
 
 
 class HistoryStore:

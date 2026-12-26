@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
+
+from xx_phone.files import write_text_atomic
 
 APP_DIR_NAME = "xx-email"
 CONFIG_FILE_NAME = "config.json"
@@ -128,15 +129,5 @@ def save(config: AppConfig, path: Path | None = None) -> Path:
     except OSError:
         pass
     payload = json.dumps(to_dict(_coerce(config)), indent=2, sort_keys=True) + "\n"
-    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=target.name + ".", suffix=".tmp")
-    try:
-        with open(fd, "w", encoding="utf-8") as handle:
-            handle.write(payload)
-        Path(tmp_name).replace(target)
-    except BaseException:
-        try:
-            Path(tmp_name).unlink()
-        except OSError:
-            pass
-        raise
+    write_text_atomic(target, payload, mode=0o600)
     return target

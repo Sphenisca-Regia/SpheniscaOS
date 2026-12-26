@@ -20,6 +20,8 @@ from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
 
+from xx_phone.files import write_bytes_atomic
+
 
 class OutboxKind(str, Enum):
     """Send flavors. Values match the stored row strings."""
@@ -70,13 +72,7 @@ class OutboxFiles:
         if not SafePaths.is_inside(outbox_dir, target):
             raise ValueError("Refusing to write outside "
                              f"{OutboxFiles.DIR_NAME}")
-        tmp = outbox_dir / f"{entry_id}{OutboxFiles.TMP_EXT}"
-        try:
-            tmp.write_bytes(bytes(payload))
-            os.replace(tmp, target)
-        finally:
-            if tmp.exists():
-                tmp.unlink()
+        write_bytes_atomic(target, bytes(payload))
         return OutboxFiles.relative_path(entry_id)
 
     @staticmethod

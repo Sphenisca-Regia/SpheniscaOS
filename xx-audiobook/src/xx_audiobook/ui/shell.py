@@ -236,6 +236,7 @@ class Shell:
 
 def build(app, ctx) -> Adw.ApplicationWindow:
     import xx_ui
+    from xx_ui.ticker import is_shown
 
     xx_ui.apply(app)
     style.install()
@@ -251,5 +252,8 @@ def build(app, ctx) -> Adw.ApplicationWindow:
     xx_ui.on_change(shell._labels)
     window.set_content(shell.root)
     window._ab = shell
+    for signal in ("map", "unmap", "notify::suspended"):
+        window.connect(signal, lambda win, *_a: ctx.player.set_shown(
+            is_shown(win)))
     ctx.start()
     return window
