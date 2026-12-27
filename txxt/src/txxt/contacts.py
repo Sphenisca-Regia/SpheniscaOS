@@ -97,6 +97,14 @@ class ContactsBackend:
     def lookup(self, number: str) -> ContactHit | None:
         raise NotImplementedError
 
+    def lookup_or_raise(self, number: str) -> ContactHit | None:
+        """:meth:`lookup`, but raising when no answer could be had.
+
+        None then means "no such contact" (or no such service installed),
+        never "the service failed to answer".
+        """
+        return self.lookup(number)
+
     def search(self, query: str, limit: int = SEARCH_DEFAULT_LIMIT) -> list[SearchHit]:
         raise NotImplementedError
 
@@ -165,14 +173,26 @@ class GioContactsBackend(ContactsBackend):
 
     def lookup(self, number: str) -> ContactHit | None:
         try:
+            return self.lookup_or_raise(number)
+        except Exception:
+            return None
+
+    def lookup_or_raise(self, number: str) -> ContactHit | None:
+        try:
             reply = self._bus.call_sync(
                 CONTACTS_BUS_NAME, CONTACTS_OBJECT_PATH, CONTACTS_IFACE,
                 "LookupNumber", GLib.Variant("(s)", (number,)), None,
                 Gio.DBusCallFlags.NONE, self._timeout_ms, None,
             )
-            uid, name, tags = reply.unpack()
-        except Exception:
-            return None
+        except GLib.Error as exc:
+            # The service is started on demand, so an unknown name means
+            # it is not installed: an answer, not a failure.
+            if exc.matches(
+                Gio.dbus_error_quark(), Gio.DBusError.SERVICE_UNKNOWN
+            ):
+                return None
+            raise
+        uid, name, tags = reply.unpack()
         if not uid:
             return None
         return ContactHit(
@@ -285,6 +305,23 @@ class ContactsResolver:
             if hit is not None:
                 return hit
         return ContactHit(number=number)
+
+    def lookup_reported(self, number: str) -> tuple[ContactHit, bool]:
+        """:meth:`lookup` plus whether the result can be relied on.
+
+        False means nothing was found while some backend failed to
+        answer, so the number may still belong to a contact.
+        """
+        answered = True
+        for backend in self._backends:
+            try:
+                hit = backend.lookup_or_raise(number)
+            except Exception:
+                answered = False
+                continue
+            if hit is not None:
+                return hit, True
+        return ContactHit(number=number), answered
 
     def contact_name(self, number: str) -> str:
         """Saved display name for ``number``, or ``""`` when none is saved.

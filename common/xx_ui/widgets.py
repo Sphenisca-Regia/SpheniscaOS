@@ -1151,22 +1151,38 @@ def set_slot_visible(button: Gtk.Button, visible: bool) -> None:
     flow.set_max_children_per_line(max(1, shown))
 
 
-def text_entry(placeholder: str = '') -> Gtk.Entry:
+def text_entry(placeholder: str = '',
+               purpose: Gtk.InputPurpose | None = None,
+               private: bool = False) -> Gtk.Entry:
+    """A one-line text field.
+
+    ``purpose`` tells the on-screen keyboard what the field holds, so a
+    phone number gets the keypad and an email address gets an ``@`` key.
+    A hidden field must be PASSWORD or PIN: hiding the text does not stop
+    the keyboard from learning it. ``private`` does that for a field
+    whose text is shown, such as a secret key.
+    """
     entry = Gtk.Entry()
+    if purpose is not None:
+        entry.set_input_purpose(purpose)
+    if private:
+        entry.set_input_hints(Gtk.InputHints.PRIVATE)
     entry.add_css_class('xx-entry')
     entry.set_placeholder_text(placeholder)
     entry.set_max_width_chars(_ENTRY_CHARS)
     return entry
 
 
-def deferred_entry(placeholder: str = '') -> Gtk.Entry:
+def deferred_entry(placeholder: str = '',
+                   purpose: Gtk.InputPurpose | None = None,
+                   private: bool = False) -> Gtk.Entry:
     """Entry that stays unfocusable until tapped.
 
     A window focuses its first focusable widget on activation, which pops
     the on-screen keyboard on a phone. The CAPTURE-phase tap enables and
     focuses the entry for the same tap, so typing still starts at once.
     """
-    entry = text_entry(placeholder)
+    entry = text_entry(placeholder, purpose, private)
     entry.set_can_focus(False)
     tap = Gtk.GestureClick.new()
     tap.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)

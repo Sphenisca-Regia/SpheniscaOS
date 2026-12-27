@@ -1752,7 +1752,7 @@ class QuickActionsPanel(Gtk.Box):
         if box is None:
             return
         shade_tiles.clear(box)
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         title = Gtk.Label(label='Edit tiles', xalign=0)
         title.add_css_class('qa-edit-title')
         title.set_hexpand(True)

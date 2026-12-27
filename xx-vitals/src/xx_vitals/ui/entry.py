@@ -17,7 +17,8 @@ WEIGHT_KG_MAX = 300.0
 
 def validate_weight_input(raw_value: str, units: str) -> tuple[float | None, str | None]:
     try:
-        typed = float(raw_value.strip())
+        # The keypad types the locale's decimal sign.
+        typed = float(raw_value.strip().replace(",", "."))
     except (ValueError, AttributeError):
         return None, "Enter a number"
     kg = entries.to_kg(typed, entries.unit_for(units))

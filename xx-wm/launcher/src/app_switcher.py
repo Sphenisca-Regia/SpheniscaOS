@@ -108,9 +108,9 @@ window.switcher-window {{
 }}
 .card-kill {{
     color: {preset.muted};
-    min-width: 32px;
-    min-height: 32px;
-    border-radius: 16px;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 22px;
     padding: 0;
     background: transparent;
     border: none;

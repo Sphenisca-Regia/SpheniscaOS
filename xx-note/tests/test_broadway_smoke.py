@@ -115,12 +115,34 @@ def _check_trashed():
         failures.append("Loft still in notes")
     return False
 app.connect("activate", _activate)
-GLib.timeout_add(500, _select)
-GLib.timeout_add(1000, _check_select)
-GLib.timeout_add(1100, _check_back)
-GLib.timeout_add(1200, _trash_from_editor)
-GLib.timeout_add(2200, _check_trashed)
-GLib.timeout_add(2400, lambda: (app.quit(), False)[1])
+def _loaded():
+    return "win" in holder and len(holder["win"]._notes) >= 3
+def _trashed():
+    return holder.get("loft") in [n.path for n in vault.scan_trash()]
+def _always():
+    return True
+# Each step runs once the one before it has taken effect, however slow
+# the machine is; a state that never comes fails its step at the deadline.
+steps = [(_loaded, _select), (_always, _check_select),
+         (_always, _check_back), (_always, _trash_from_editor),
+         (_trashed, _check_trashed)]
+waited = [0]
+def _next():
+    if not steps:
+        app.quit()
+        return False
+    ready, step = steps[0]
+    waited[0] += 1
+    if not ready() and waited[0] < 150:
+        return True
+    steps.pop(0)
+    waited[0] = 0
+    try:
+        step()
+    except Exception:
+        failures.append(traceback.format_exc())
+    return True
+GLib.timeout_add(100, _next)
 code = app.run([])
 print("FAILURES:" + str(len(failures)))
 for item in failures:

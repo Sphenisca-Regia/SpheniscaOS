@@ -131,7 +131,7 @@ button.qa-tile-chevron {{
     color: alpha({fg}, 0.70);
 }}
 .qa-pager-bar {{
-    min-height: 36px;
+    min-height: 44px;
     margin-top: 6px;
 }}
 .qa-dots {{
@@ -143,7 +143,7 @@ button.qa-glyph-btn {{
     background: none;
     border: none;
     box-shadow: none;
-    min-height: 36px;
+    min-height: 44px;
     min-width: 44px;
     padding: 0;
     font-size: 18px;
@@ -165,7 +165,8 @@ button.qa-text-btn {{
     background: none;
     border: none;
     box-shadow: none;
-    min-height: 36px;
+    min-height: 44px;
+    min-width: 24px;
     padding: 0 10px;
     font-size: 12px;
     font-weight: 600;

@@ -526,7 +526,7 @@ class _Panel:
 
         self.root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.root.add_css_class('qa-panel')
-        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         head.add_css_class('qa-panel-head')
         head.append(shade_tiles.glyph_button(GLYPH_BACK, 'Back', self._back))
         title = _label(self.title, 'qa-panel-title')
@@ -667,7 +667,7 @@ class _Panel:
         if entry is not None:
             self.prompt.append(entry)
             self._has_entry = True
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         row.set_halign(Gtk.Align.END)
         for label, callback in buttons:
             row.append(shade_tiles.text_button(label, '', callback))

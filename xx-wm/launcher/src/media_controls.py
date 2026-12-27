@@ -769,7 +769,7 @@ if _HAS_GTK:
             self._subtitle.set_ellipsize(Pango.EllipsizeMode.END)
 
             controls = Gtk.Box(
-                orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+                orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             controls.set_valign(Gtk.Align.CENTER)
             self._prev_btn = self._make_button(PREV_ICON, 'Previous')
             self._play_btn = self._make_button(PLAY_ICON, 'Play')

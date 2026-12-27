@@ -39,8 +39,9 @@ PHOTO_SIZE_PX = 64
 PHOTO_READ_LIMIT = 20 * 1024 * 1024
 
 
-def _styled_entry(placeholder: str = "") -> Gtk.Entry:
-    return widgets.text_entry(placeholder)
+def _styled_entry(placeholder: str = "",
+                  purpose=Gtk.InputPurpose.FREE_FORM) -> Gtk.Entry:
+    return widgets.text_entry(placeholder, purpose)
 
 
 class _TypedRow:
@@ -54,7 +55,10 @@ class _TypedRow:
         self._touched = False
         self._kind = kind
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        entry = _styled_entry(placeholder)
+        entry = _styled_entry(
+            placeholder,
+            Gtk.InputPurpose.EMAIL if kind == "email"
+            else Gtk.InputPurpose.PHONE)
         entry.set_hexpand(True)
         install_tap_to_focus(entry)
         if value_text:
@@ -189,7 +193,7 @@ class _UrlRow:
     def __init__(self, page, value_text: str = "") -> None:
         self._page = page
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        entry = _styled_entry("https://…")
+        entry = _styled_entry("https://…", Gtk.InputPurpose.URL)
         install_tap_to_focus(entry)
         entry.set_hexpand(True)
         if value_text:

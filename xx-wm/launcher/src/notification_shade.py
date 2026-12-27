@@ -130,7 +130,7 @@ def _post_to_main(callback: Callable, *args):
 # Shell-internal notification ids never came from the daemon (e.g. the
 # update notice, screenshot, screen-recording and wireless-debugging rows),
 # so dismissing them must not echo-close over D-Bus.
-_SHELL_INTERNAL_IDS = frozenset({999901, 999902, 999903, 999904, 999905})
+_SHELL_INTERNAL_IDS = frozenset({999901, 999902, 999903, 999904, 999905, 999907})
 # The SMS rows the shell posts itself sit at and above this floor.
 _SHELL_ROW_FLOOR = 1_900_000_000
 
@@ -333,7 +333,7 @@ button.shade-privacy {{
 }}
 button.shade-chevron {{
     min-width: 64px;
-    min-height: 28px;
+    min-height: 44px;
     margin: 4px 0 0 0;
     padding: 0;
     border-radius: 8px;
@@ -354,7 +354,8 @@ button.shade-chevron:active {{
 button.shade-text-btn {{
     font-size: 10px;
     letter-spacing: 0.16em;
-    min-height: 32px;
+    min-height: 44px;
+    min-width: 44px;
     padding: 0;
     background: none;
     box-shadow: none;
@@ -429,7 +430,7 @@ list.shade-notif-list > row:last-child .notif-content {{
 }}
 button.cal-header {{
     min-width: 44px;
-    min-height: 36px;
+    min-height: 44px;
     padding: 0;
     color: alpha({fg}, 0.80);
     background: none;

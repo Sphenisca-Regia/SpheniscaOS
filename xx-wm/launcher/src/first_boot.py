@@ -207,7 +207,7 @@ def theme_css(preset: ThemePreset) -> str:
     font-size: 12pt;
 }}
 .tz-list row {{
-    min-height: 40px;
+    min-height: 44px;
     border-radius: 10px;
     padding: 0 12px;
 }}

@@ -168,7 +168,9 @@ class BlockingPage(Adw.NavigationPage):
         ):
             group = Gtk.Box.new(Gtk.Orientation.VERTICAL, 8)
             group.append(widgets.section_label(title))
-            entry = widgets.text_entry(hint)
+            entry = widgets.text_entry(
+                hint, Gtk.InputPurpose.PHONE if kind == 'sender'
+                else Gtk.InputPurpose.FREE_FORM)
             tap_to_focus(entry)
             self._inputs[kind] = entry
             group.append(entry)

@@ -80,8 +80,11 @@ def _check_ring():
         window["surfaces"] = True
     except Exception:
         failures.append(traceback.format_exc())
+    # Quit after the last step, not at a set time: a slow machine needs
+    # longer. The dialog gets a moment to close.
+    GLib.timeout_add(300, lambda: (app._app.quit(), False)[1])
     return False
-GLib.timeout_add(1200, lambda: (app._app.quit(), False)[1])
+GLib.timeout_add(20000, lambda: (app._app.quit(), False)[1])
 code = app.run([])
 print("FAILURES:" + str(len(failures)))
 for item in failures:

@@ -191,6 +191,14 @@ def main() -> None:
     dialog = widgets.dialog_box('Delete thread?')
     dialog.append(widgets.menu_row('Delete'))
     dialog.append(widgets.text_entry('Name'))
+    purposes = Gtk.InputPurpose
+    for build in (widgets.text_entry, widgets.deferred_entry):
+        plain, phone = build('Name'), build('Number', purposes.PHONE)
+        secret = build('Key', private=True)
+        assert plain.get_input_purpose() == purposes.FREE_FORM
+        assert phone.get_input_purpose() == purposes.PHONE
+        assert not plain.get_input_hints() & Gtk.InputHints.PRIVATE
+        assert secret.get_input_hints() & Gtk.InputHints.PRIVATE
     rows.append(dialog)
     rows.append(widgets.page(
         widgets.page_header('Preview', '1 thread'),

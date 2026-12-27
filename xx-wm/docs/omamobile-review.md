@@ -38,11 +38,11 @@ The rules this review keeps:
 | 6 | First boot | Full, searchable time-zone list | S | Done (this branch) |
 | 7 | Notifications | History that survives a shell restart | M | Done (2026-12-26) |
 | 8 | Calls and SMS | Re-read the cell after registration changes | S | Not needed (ModemManager's signals do it) |
-| 9 | Touch and gestures | Audit against 44 px targets and 8 px spacing | M | Proposed |
+| 9 | Touch and gestures | Audit against 44 px targets and 8 px spacing | M | Done (2026-12-26) |
 | 10 | Display power across rotation | Hold the frame while the output turns | L | Proposed (river) |
-| 11 | OSK and layouts | Input-purpose variants (email, URL, terminal) | M | Proposed (xx-keyboard) |
-| 12 | Security posture | Portal prompts that time out deny; SSH only on USB | S | Proposed |
-| 13 | Test and CI practice | Power A/B in the release checklist | S | Proposed |
+| 11 | OSK and layouts | Input-purpose variants (email, URL, terminal) | M | Done (2026-12-26) |
+| 12 | Security posture | Portal prompts that time out deny; SSH only on USB | S | The shell's own prompts already end in no (pairing, system access, password); SSH only on USB not built, see §12 |
+| 13 | Test and CI practice | Power A/B in the release checklist | S | Done (2026-12-26) |
 | 14 | Audio routing | UCM verbs per device; speaker protection | L | Per device |
 | 15 | GNSS | On-demand location through GeoClue | L | Deferred |
 | 16 | Voice | Local dictation | L | Deferred |
@@ -287,6 +287,17 @@ change. The first readings after a handover are often stale.
 
 The edge numbers stay lisgd's. **Cost: M.**
 
+**Button heights done (2026-12-26):** the shade's expand, "Clear all", month,
+edit and panel buttons, the app switcher's close button and the time-zone rows
+were 28 to 40 px high and are now 44. `tests/test_touch_targets.py` fails on
+any lower shell button. The quick tiles' chevron is still 34 px wide (it is as
+high as its tile): 44 would cut the tile's title short.
+
+**Spacing done (2026-12-26):** rows where two buttons sit side by side had 4 or
+6 px between them and now have 8: the media controls, the header of the tile
+editor, home edit mode, and the head and answer buttons of the shade panels.
+Smaller gaps that remain are between lines of text or around a single button.
+
 ## 10. Holding the frame across rotation
 
 **Omamobile:** a compositor patch holds the last frame for up to 500 ms
@@ -314,6 +325,14 @@ layouts, design.md §System surfaces).
 layer from the text-input purpose that GTK already sends. **Cost: M**, in
 xx-keyboard.
 
+**Done (2026-12-26):** xx-keyboard already did this
+(`xx-keyboard/src/pos-purpose.c`), but most of our own fields never said what
+they hold. They do now: phone numbers, numbers and PINs get the keypad, email
+and web addresses get their extra keys, and passwords are marked as passwords.
+That last one matters beyond layout: hiding a field's text does not stop the
+keyboard from learning it. `common/tests/test_entry_purpose.py` fails on a
+hidden field without a password or PIN purpose.
+
 ## 12. Security posture
 
 **Omamobile:**
@@ -340,6 +359,11 @@ xx-keyboard.
 
 **Cost: S.**
 
+**SSH only on USB: not built (2026-12-26).** Only the bring-up initramfs
+(`scripts/pixel/initramfs/init`) makes a USB network. The finished phone has
+none, so the option would only cut SSH off. Look again if the phone gains USB
+networking.
+
 ## 13. Test and CI practice
 
 **Omamobile:** each package has its own test entry point, QML render
@@ -352,6 +376,9 @@ tests.
 
 **Adopt:** a power A/B row (§3) in the release checklist for any change to
 display power, suspend or the modem. **Cost: S.**
+
+**Done (2026-12-26):** "Cutting a release" in
+[`../../docs/versioning.md`](../../docs/versioning.md) asks for it.
 
 ## 14. Audio routing
 
@@ -463,9 +490,19 @@ Look and use:
 - Weather names the day when a reading is not from today.
 - The music loading line stands still when animations are off.
 
-Ideas left for later: one background service for calls and texts, "reply with
-a message" on the answer screen, a text part counter, pictures from unknown
-senders only after a tap, and group messages.
+Calls and texts:
+
+- The answer screen can decline a call with one of three fixed texts.
+- The text box counts texts once a message gets close to the limit.
+- Auto-download loads pictures only from people you know; others wait for a
+  tap.
+
+Not built: **one background service for calls and texts.** Measured on a desktop
+(2026-12-26), the dialer's policy service takes 20 MB and does not wake while
+idle; 15 MB of that is Python and GLib. Merging would save about that much, and
+a crash in the text service would then take call screening with it.
+
+Left for later: group messages.
 
 ## Not adopted
 

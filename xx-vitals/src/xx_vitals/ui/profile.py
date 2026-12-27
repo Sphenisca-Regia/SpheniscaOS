@@ -674,13 +674,13 @@ def build_profile_page(db, config, secrets, nav, live: dict | None = None,
 
     # -- Goals ---------------------------------------------------------
     body.append(widgets.section_label("Goals"))
-    steps_entry = widgets.deferred_entry("e.g. 10000")
+    steps_entry = widgets.deferred_entry("e.g. 10000", Gtk.InputPurpose.DIGITS)
     steps_entry.set_text(str(config.steps_goal))
     steps_entry.set_hexpand(True)
-    effort_entry = widgets.deferred_entry("e.g. 90")
+    effort_entry = widgets.deferred_entry("e.g. 90", Gtk.InputPurpose.DIGITS)
     effort_entry.set_text(str(config.effort_goal))
     effort_entry.set_hexpand(True)
-    weekly_entry = widgets.deferred_entry("e.g. 150")
+    weekly_entry = widgets.deferred_entry("e.g. 150", Gtk.InputPurpose.DIGITS)
     weekly_entry.set_text(str(config.weekly_effort_goal))
     weekly_entry.set_hexpand(True)
     body.append(_labeled("Daily steps goal", steps_entry))
@@ -711,11 +711,15 @@ def build_profile_page(db, config, secrets, nav, live: dict | None = None,
     def _show_height() -> None:
         # The entry reads in the current units: Save parses it that way.
         height_entry.set_placeholder_text(height_placeholder(config.units))
+        # Feet and inches need the ' key, which the keypad does not have.
+        height_entry.set_input_purpose(
+            Gtk.InputPurpose.NUMBER if config.units == "metric"
+            else Gtk.InputPurpose.FREE_FORM)
         height_entry.set_text(profile_edit.height_input_text(
             config.height_metres or 0.0, config.units))
 
     _show_height()
-    year_entry = widgets.deferred_entry("e.g. 1990")
+    year_entry = widgets.deferred_entry("e.g. 1990", Gtk.InputPurpose.DIGITS)
     year_entry.set_hexpand(True)
     if config.birth_year:
         year_entry.set_text(str(config.birth_year))
@@ -856,19 +860,21 @@ def build_profile_page(db, config, secrets, nav, live: dict | None = None,
     pending_line.set_margin_bottom(12)
     for line in (login_line, pull_line, push_line, pending_line):
         body.append(line)
-    host_entry = widgets.deferred_entry("https://nas.local")
+    host_entry = widgets.deferred_entry("https://nas.local",
+                                        Gtk.InputPurpose.URL)
     host_entry.set_text(config.server_url)
     host_entry.set_hexpand(True)
     host_row = Gtk.Box.new(Gtk.Orientation.HORIZONTAL, 8)
     host_row.append(host_entry)
     host_row.append(widgets.outline_button("Save", lambda: _save_host()))
     body.append(_labeled("NAS host", host_row))
-    xxchat_entry = widgets.deferred_entry("https://chat.local")
+    xxchat_entry = widgets.deferred_entry("https://chat.local",
+                                          Gtk.InputPurpose.URL)
     xxchat_entry.set_text(getattr(config, "xxchat_url", ""))
     xxchat_entry.set_hexpand(True)
     user_entry = widgets.deferred_entry("")
     user_entry.set_hexpand(True)
-    password_entry = widgets.deferred_entry("")
+    password_entry = widgets.deferred_entry("", Gtk.InputPurpose.PASSWORD)
     password_entry.set_visibility(False)
     password_entry.set_hexpand(True)
     for caption_text, entry in (("Sign-in host", xxchat_entry),

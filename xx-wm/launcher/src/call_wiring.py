@@ -105,7 +105,8 @@ class CallWiring:
             # The surface owns its ringer/audio/proximity (call_ui.Ringer,
             # CallAudioRouter, ProximityMonitor), so no sound callbacks are
             # wired here — terminal paths stop themselves.
-            win._call_ui = CallUI(config=win.config)
+            win._call_ui = CallUI(
+                config=win.config, on_reply_result=self._on_reply_result)
             win._call_ui.set_application(win.get_application())
             # Lazy construction renders the CURRENT preset.
             win._call_ui.apply_theme(resolve_theme(win.config))
@@ -125,6 +126,24 @@ class CallWiring:
         except Exception:
             log_exc('call_wiring._ensure_call_surfaces: _call_ui.bind_bar')
         return win._call_ui, win._call_bar
+
+    def _on_reply_result(self, status: str) -> None:
+        """Say so when the text sent with a declined call did not go."""
+        import call_reply
+        notice = call_reply.failure_text(status)
+        if notice is None:
+            return
+        summary, body = notice
+        try:
+            self._win._ensure_shade().add_notification(
+                call_reply.REPLY_NOTIF_ID, 'Phone', summary, body, 'xx-wm')
+        except Exception:
+            log_exc('call_wiring._on_reply_result: add_notification')
+        try:
+            self._win.get_application().surface_own_notice(
+                call_reply.REPLY_NOTIF_ID, 'Phone', summary, body, 'xx-wm')
+        except Exception:
+            log_exc('call_wiring._on_reply_result: surface_own_notice')
 
     def silence_ringer(self) -> bool:
         """Power-key press while ringing only silences the ringer: the call

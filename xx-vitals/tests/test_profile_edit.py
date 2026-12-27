@@ -67,3 +67,13 @@ def test_birth_year_accepts_four_digit_plausible_year():
 def test_birth_year_rejects_wrong_length_and_implausible():
     for raw in ("", "19x0", "189", "18990", "1899", "2050"):
         assert profile_edit.parse_birth_year(raw, 2026) is None, raw
+
+
+def test_height_takes_a_decimal_comma():
+    assert profile_edit.parse_height_metres("1,78", "metric") == 1.78
+
+
+def test_weight_takes_a_decimal_comma():
+    from xx_vitals.ui import entry
+
+    assert entry.validate_weight_input("72,5", "metric") == (72.5, None)

@@ -768,6 +768,11 @@ def mms_content_type(props: dict) -> str | None:
     return None
 
 
+def mms_explicit_sender(props: dict) -> str:
+    """The sender the message itself names, or "" when it names none."""
+    return str(props.get("Sender") or props.get("sender") or "").strip()
+
+
 def mms_sender_of(props: dict) -> str:
     """Sender address carried by an mmsd-tng property map.
 
@@ -775,7 +780,7 @@ def mms_sender_of(props: dict) -> str:
     are the destinations (usually our own number on inbound), so they
     only fill in when no sender is carried, e.g. sent copies.
     """
-    sender = str(props.get("Sender") or props.get("sender") or "").strip()
+    sender = mms_explicit_sender(props)
     if sender:
         return sender
     recipients = props.get("Recipients") or props.get("recipients") or []
@@ -980,6 +985,13 @@ class InboundPipeline:
         enabled = bool(getattr(settings, "mms_auto_reply", False))
         overrides = getattr(settings, "mms_auto_reply_overrides", None) or {}
         return enabled, dict(overrides) if isinstance(overrides, dict) else {}
+
+    def may_auto_download(self, sender: str) -> bool:
+        """True when a picture from ``sender`` needs no tap first."""
+        try:
+            return bool(self._filters().may_auto_download(sender))
+        except Exception:
+            return False
 
     def handle_mms_attachment(
         self, sender: str, content_type: str | None,
@@ -1292,7 +1304,19 @@ class Daemon:
                     props = adapter.get_message(path)
                     if props is not None:
                         pairs.append((path, props))
+                # As on arrival: known senders' pictures load by
+                # themselves, decided before taking the modem lock.
+                prefetch = [
+                    props for _path, props in pairs
+                    if not _mms_status_skippable(props)
+                    and self._may_prefetch_mms(props)
+                ]
                 with self._modem_lock:
+                    for props in prefetch:
+                        if self._prefetch_mms_photo(
+                            adapter, props, mms_sender_of(props),
+                        ) is not None:
+                            total.imported += 1
                     merged = reconcile_mms_messages(
                         pairs, self._store, adapter.delete_message,
                     )
@@ -1576,8 +1600,14 @@ class Daemon:
                 pass
             log.info("mms added %s audio-dropped", mms_path)
             return
+        # Decided before taking the modem lock: the contact lookup may wait
+        # on the bus.
+        prefetch = self._may_prefetch_mms(props)
         with self._modem_lock:
-            pre_id = self._prefetch_mms_photo(adapter, props, sender)
+            pre_id = (
+                self._prefetch_mms_photo(adapter, props, sender)
+                if prefetch else None
+            )
             merged = reconcile_mms_messages(
                 [(mms_path, props)],
                 self._store, adapter.delete_message,
@@ -1586,16 +1616,27 @@ class Daemon:
             self._emit_store_changed()
         log.info("mms added %s imported=%d", mms_path, merged.imported)
 
-    def _prefetch_mms_photo(self, adapter, props: dict, sender: str) -> int | None:
-        """Copy this MMS photo now when auto-download is on.
+    def _may_prefetch_mms(self, props: dict) -> bool:
+        """Whether this message's photo may load without a tap.
 
+        Only a sender the message names counts: :func:`mms_sender_of`
+        may give our own number when it names nobody.
+        """
+        return bool(
+            self._auto_download_enabled()
+            and self._pipeline.may_auto_download(mms_explicit_sender(props))
+        )
+
+    def _prefetch_mms_photo(self, adapter, props: dict, sender: str) -> int | None:
+        """Copy this MMS photo now, without waiting for a tap.
+
+        The caller has checked that auto-download is on and that the
+        sender is known; everyone else's pictures stay tap-to-fetch.
         The row is persisted first so the reconcile below matches it as
         already-known (sender + identity) and only deletes the modem
-        copy. Off by default: MMS stays tap-to-fetch.
+        copy.
         """
         _ = adapter
-        if not self._auto_download_enabled():
-            return None
         stamp = sms_timestamp_millis(str(props.get("Date") or props.get("date") or ""))
         if not (sender or "").strip():
             return None
@@ -2123,7 +2164,10 @@ class Daemon:
         bytes live at ``offset`` for ``length`` bytes inside the shared
         stored file, so only that slice is copied — never the whole PDU
         blob. Older triples name the whole file and copy it in full.
+        A caption or layout part is never saved as the photo: with an
+        image part only image parts count, and text parts never do.
         """
+        images: list[tuple[str, int, int]] = []
         candidates: list[tuple[str, int, int]] = []
         attachments = props.get("Attachments") or props.get("attachments") or []
         for entry in list(attachments):
@@ -2131,14 +2175,18 @@ class Daemon:
             if split is None:
                 continue
             _name, content_type, path, offset, length = split
-            if str(content_type).lower().startswith("audio/"):
+            if str(content_type).strip().lower().startswith(
+                    ("audio/", "text/", "application/smil")):
                 continue
             if str(path).strip():
-                candidates.append((str(path).strip(), offset, length))
+                is_image = str(content_type).strip().lower().startswith("image/")
+                (images if is_image else candidates).append(
+                    (str(path).strip(), offset, length))
         for key in ("Attachment", "Path", "Data", "File", "Image"):
             value = props.get(key)
             if isinstance(value, str) and value.strip():
                 candidates.append((value.strip(), 0, 0))
+        candidates = images or candidates
         dest_dir = ensure_private_dir(mms_dir(message_id))
         for index, (source, offset, length) in enumerate(candidates):
             try:

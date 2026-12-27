@@ -42,7 +42,8 @@ def parse_height_metres(raw: str, units: str) -> float | None:
         return None
     if units == "metric":
         try:
-            metres = float(text)
+            # The keypad types the locale's decimal sign.
+            metres = float(text.replace(",", "."))
         except ValueError:
             return None
     else:

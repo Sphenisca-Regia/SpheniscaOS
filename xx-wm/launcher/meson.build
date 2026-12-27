@@ -52,6 +52,7 @@ install_data(
     'src/backup.py',
     'src/banner.py',
     'src/calendar_grid.py',
+    'src/call_reply.py',
     'src/call_screen.py',
     'src/call_ui.py',
     'src/call_wiring.py',

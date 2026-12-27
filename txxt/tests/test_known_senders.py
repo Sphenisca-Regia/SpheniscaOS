@@ -7,6 +7,8 @@ the user has replied to the number, or when it is starred. Lookups
 cache for 60 s and Contacts1 ``Changed`` invalidates the cache.
 """
 
+from gi.repository import Gio, GLib
+
 from txxt import blocking
 from txxt.blocking import (
     InboundFilter,
@@ -15,8 +17,14 @@ from txxt.blocking import (
     live_current,
     live_reset_for_test,
 )
-from txxt.contacts import ContactHit, ContactsResolver
+from txxt.contacts import (
+    ContactHit,
+    ContactsBackend,
+    ContactsResolver,
+    GioContactsBackend,
+)
 from txxt.known_senders import CACHE_TTL_S, KnownSenderChecker, install_live_lookup
+from txxt.receive_policy import AUTO_REPLY_BODY
 from txxt.store import Store
 
 ALICE = "+15551234567"
@@ -24,7 +32,7 @@ STRANGER = "+19998887777"
 NOW = 1_750_000_000_000
 
 
-class DictBackend:
+class DictBackend(ContactsBackend):
     """In-memory contacts backend with call counting and failure."""
 
     def __init__(self, hits=None, fail=False):
@@ -253,3 +261,106 @@ def test_block_toggle_preserves_other_tags():
     assert sorted(seen["uid-alice"]) == ["business", "starred"]
     assert resolver.set_blocked("+10000000000", True) is False
     assert blocking.live_current() is not None
+
+
+def test_automatic_voice_refusal_does_not_make_a_stranger_known():
+    """The phone sent it, not the user: a stranger can trigger it."""
+    store = Store.memory()
+    store.persist_outgoing_sms(STRANGER, AUTO_REPLY_BODY)
+    checker, _ = checker_with(store=store)
+    assert checker.is_known(STRANGER) is False
+    checker.invalidate()
+    store.persist_outgoing_sms(STRANGER, "who is this?")
+    assert checker.is_known(STRANGER) is True
+
+
+def test_auto_download_only_for_known_unblocked_senders():
+    checker, _ = checker_with(hits={ALICE: ContactHit(ALICE, "uid-alice", "Alice")})
+    filt = InboundFilter(known_sender_lookup=checker.is_known)
+    assert filt.may_auto_download(ALICE) is True
+    assert filt.may_auto_download(STRANGER) is False
+    assert filt.may_auto_download("") is False
+    assert filt.may_auto_download("  ") is False
+    blocked = InboundFilter(
+        known_sender_lookup=checker.is_known, blocked_addresses={ALICE})
+    assert blocked.may_auto_download(ALICE) is False
+
+
+def test_auto_download_fails_closed_when_the_lookup_breaks():
+    """The opposite of the hold rule, which delivers on a broken lookup."""
+    def broken(_sender):
+        raise OSError("contacts away")
+
+    filt = InboundFilter(
+        quarantine_unknown_senders=True, known_sender_lookup=broken)
+    assert filt.evaluate(ALICE, "Hi")[0] is MessageDisposition.DELIVER
+    assert filt.may_auto_download(ALICE) is False
+
+
+def test_auto_download_without_a_lookup_uses_the_contact_set():
+    filt = InboundFilter(known_contacts={ALICE})
+    assert filt.may_auto_download(ALICE) is True
+    assert filt.may_auto_download(STRANGER) is False
+
+
+def test_failed_lookup_is_tried_again_at_once():
+    checker, backend = checker_with(
+        hits={ALICE: ContactHit(ALICE, "uid-alice", "Alice")})
+    answer = backend.lookup
+
+    def fail_first(number):
+        backend.lookup = answer
+        raise OSError("contacts away")
+
+    backend.lookup = fail_first
+    assert checker.is_known(ALICE) is True
+
+
+def test_unknown_from_a_failed_lookup_is_not_remembered():
+    checker, backend = checker_with(
+        hits={ALICE: ContactHit(ALICE, "uid-alice", "Alice")}, fail=True)
+    assert checker.is_known(ALICE) is False
+    backend.fail = False
+    assert checker.is_known(ALICE) is True
+
+
+def _contacts_bus(error):
+    class Bus:
+        calls = 0
+
+        def call_sync(self, *_args):
+            self.calls += 1
+            raise error
+
+    return Bus()
+
+
+def test_contacts_service_timeout_is_not_remembered():
+    bus = _contacts_bus(GLib.Error.new_literal(
+        Gio.io_error_quark(), "timed out", Gio.IOErrorEnum.TIMED_OUT))
+    checker = KnownSenderChecker(
+        resolver=ContactsResolver([GioContactsBackend(bus)]), now=lambda: 0.0)
+    assert checker.is_known(ALICE) is False
+    assert checker.is_known(ALICE) is False
+    assert bus.calls == 4, "two tries each time"
+
+
+def test_missing_contacts_service_is_an_answer():
+    bus = _contacts_bus(GLib.Error.new_literal(
+        Gio.dbus_error_quark(), "not provided", Gio.DBusError.SERVICE_UNKNOWN))
+    checker = KnownSenderChecker(
+        resolver=ContactsResolver([GioContactsBackend(bus)]), now=lambda: 0.0)
+    assert checker.is_known(ALICE) is False
+    assert checker.is_known(ALICE) is False
+    assert bus.calls == 1
+
+
+def test_declining_a_call_with_a_text_makes_the_caller_known():
+    """The user chose to write, so the answer is let through."""
+    store = Store.memory()
+    store.persist_outgoing_sms(STRANGER, "Can't talk now. Text me?")
+    checker, _ = checker_with(store=store)
+    filt = InboundFilter(
+        quarantine_unknown_senders=True, known_sender_lookup=checker.is_known)
+    assert filt.evaluate(STRANGER, "Hi")[0] is MessageDisposition.DELIVER
+    assert filt.may_auto_download(STRANGER) is True

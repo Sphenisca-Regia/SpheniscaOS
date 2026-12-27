@@ -16,6 +16,7 @@ except ValueError:
 gi.require_version('Gtk', '4.0')
 
 from gi.repository import Gdk, Gio, GLib, Gtk
+import call_reply
 from config import DESTRUCTIVE_TINT_BG, DANGER_RED, ON_DANGER_FG, ShellConfig, ThemePreset
 from session_lock import LockHosted
 from shell_log import log_exc
@@ -80,6 +81,16 @@ def theme_css(preset: ThemePreset) -> str:
     border: 1px solid {preset.border};
 }}
 .btn-decline:hover {{ background: {preset.surface_alt}; }}
+.call-reply {{
+    background: {preset.surface};
+    color: {preset.foreground};
+    font-size: 12pt;
+    min-height: 56px;
+    border-radius: 16px;
+    border: none;
+    padding: 0 16px;
+}}
+.call-reply:hover {{ background: {preset.surface_alt}; }}
 .btn-hangup {{
     background: {DANGER_RED};
     color: {ON_DANGER_FG};
@@ -1027,6 +1038,9 @@ class CallUI(LockHosted, Gtk.Window):
         hold_accept_fn: CallHoldFn | None = None,
         dtmf_fn: CallDtmfFn | None = None,
         config: ShellConfig | None = None,
+        reply_fn: Callable | None = None,
+        reply_available_fn: Callable[[], bool] | None = None,
+        on_reply_result: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__(title='PiercingXX Call')
 
@@ -1049,6 +1063,13 @@ class CallUI(LockHosted, Gtk.Window):
         self._hangup_fn = hangup_fn or _default_hangup
         self._hold_accept_fn = hold_accept_fn or _default_hold_accept
         self._dtmf_fn = dtmf_fn or _default_dtmf
+        self._reply_fn = reply_fn or call_reply.send_text
+        self._reply_available_fn = reply_available_fn or call_reply.available
+        self._on_reply_result = on_reply_result or (lambda _status: None)
+        self._reply_path: str | None = None
+        #: Calls already declined with a text: one text per call, whatever
+        #: re-renders the screen while the hangup is in flight.
+        self._replied_paths: set[str] = set()
         # The shell window threads its LIVE config so hot reloads reach this
         # surface; the fallback keeps direct no-arg construction working.
         self._config = config if config is not None else ShellConfig()
@@ -1244,9 +1265,55 @@ class CallUI(LockHosted, Gtk.Window):
 
         btn_row.append(decline_btn)
         btn_row.append(accept_btn)
+        page.append(self._build_replies())
         page.append(btn_row)
         self._page_footer(page)
         return page
+
+    def _build_replies(self) -> Gtk.Widget:
+        """"Decline with a text" and, once tapped, the texts to choose
+        from. Hidden while the caller cannot be texted."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_margin_bottom(12)
+        box.set_visible(False)
+
+        choices = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        choices.set_visible(False)
+        for text in call_reply.REPLIES:
+            label = Gtk.Label(label=text)
+            label.set_wrap(True)
+            btn = Gtk.Button()
+            btn.set_child(label)
+            btn.add_css_class('call-reply')
+            btn.connect('clicked', self._on_reply_clicked, text)
+            choices.append(btn)
+
+        toggle = Gtk.Button(label='Decline with a text')
+        toggle.add_css_class('call-btn')
+        toggle.add_css_class('btn-decline')
+        toggle.connect('clicked', self._on_reply_toggled)
+
+        box.append(choices)
+        box.append(toggle)
+        self._reply_box, self._reply_choices = box, choices
+        return box
+
+    def _update_reply(self, path: str | None, number: str) -> None:
+        """Offer the texts when this caller can get one. Runs on every
+        snapshot, so an open list only folds for a new call. The getattr
+        keeps bare test harnesses (built without __init__) working."""
+        box = getattr(self, '_reply_box', None)
+        if box is None:
+            return
+        if path != self._reply_path:
+            self._reply_path = path
+            self._reply_choices.set_visible(False)
+        try:
+            offer = call_reply.can_text(number) and self._reply_available_fn()
+        except Exception:
+            log_exc('call_ui._update_reply: _reply_available_fn')
+            offer = False
+        box.set_visible(bool(offer))
 
     def _build_outgoing(self) -> Gtk.Widget:
         page, caller, number, avatar = self._page_shell('Calling…')
@@ -1380,6 +1447,7 @@ class CallUI(LockHosted, Gtk.Window):
         self._inc_caller.set_text(caller or number)
         self._inc_number.set_text(number if caller else '')
         self._paint_avatar('_inc_avatar', caller or number)
+        self._update_reply(path, number)
         self._stack.set_visible_child_name('incoming')
         self._maybe_present(path, 'incoming')
 
@@ -1655,6 +1723,8 @@ class CallUI(LockHosted, Gtk.Window):
         self._incoming_path = None
         self._primary_path = None
         self._waiting_path = None
+        # Every call is over, and a restarted modem reuses call paths.
+        self._replied_paths = set()
         # Any in-flight accept/hangup reply is now stale; drop the guard so
         # the next call starts with responsive buttons.
         self._pending_action = None
@@ -1665,6 +1735,7 @@ class CallUI(LockHosted, Gtk.Window):
         self._presented_path = None
         self._timed_path = None
         self._call_start_mono = None
+        self._update_reply(None, '')
         if self._bar is not None:
             try:
                 self._bar.hide_bar()
@@ -1847,6 +1918,38 @@ class CallUI(LockHosted, Gtk.Window):
         self._incoming_call_path = None
         self._incoming_path = None
         self.hide()
+
+    def _on_reply_toggled(self, _btn: Gtk.Button) -> None:
+        self._reply_choices.set_visible(not self._reply_choices.get_visible())
+
+    def _on_reply_clicked(self, _btn: Gtk.Button, text: str) -> None:
+        """Decline, then text the caller. The text hangs off the hangup
+        itself, not off ``_finish_decline``: that is skipped when the
+        surface has already closed, and the reply must still go out."""
+        number = self._current_number
+        if self._incoming_path in self._replied_paths:
+            return
+
+        def _hangup_then_text(path: str, on_done: CallResultCallback) -> None:
+            self._replied_paths.add(path)
+
+            def _after(success: bool, error: str | None) -> None:
+                # A failed hangup still counts when the caller gave up
+                # first; a call that rings on must not get the text.
+                over = success or all(
+                    c.path != path for c in self._live_snapshot)
+                on_done(success, error)
+                if over:
+                    self._reply_fn(number, text, self._on_reply_result)
+                else:
+                    self._replied_paths.discard(path)
+                    self._on_reply_result(call_reply.FAILED)
+
+            self._hangup_fn(path, _after)
+
+        self._begin_call_action(
+            'decline with a text', self._incoming_path, _hangup_then_text,
+            self._finish_decline)
 
     def _on_hangup_clicked(self, _btn: Gtk.Button) -> None:
         self._begin_call_action(

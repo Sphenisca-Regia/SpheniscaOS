@@ -210,12 +210,21 @@ def _child_main():
         assert window._thread_pages, "thread page never opened"
         thread = window._thread_pages[-1]
         from txxt.thread_page import MessageItem, SeparatorItem
-        rows = [
-            thread._model.get_item(i)
-            for i in range(thread._model.get_n_items())
-        ]
-        messages = [row for row in rows if isinstance(row, MessageItem)]
-        assert len(messages) == 5
+
+        def thread_rows():
+            return [
+                thread._model.get_item(i)
+                for i in range(thread._model.get_n_items())
+            ]
+
+        def message_rows():
+            return [row for row in thread_rows() if isinstance(row, MessageItem)]
+
+        # The page opens first; its messages load in the background.
+        pump_until(lambda: len(message_rows()) == 5,
+                   message="txxt smoke: the five messages never loaded")
+        rows = thread_rows()
+        messages = message_rows()
         assert any(isinstance(row, SeparatorItem) for row in rows)
         bodies = [row.body for row in messages]
         assert any(len(body) > 500 for body in bodies)
@@ -242,6 +251,16 @@ def _child_main():
         assert thread._gate.is_sending is False
         thread._entry.set_text("")
         thread._client = client
+        assert thread._counter.get_visible() is False
+        thread._entry.set_text("a" * 145)
+        assert thread._counter.get_visible() is True
+        assert thread._counter.get_text() == "1 text · 15 left"
+        thread._staged_path = "/nonexistent/photo.jpg"
+        thread._update_counter()
+        assert thread._counter.get_visible() is False
+        thread._staged_path = None
+        thread._entry.set_text("")
+        assert thread._counter.get_visible() is False
         assert_list_rules(window)
         thread._search_bar.set_search_mode(True)
         thread._search_entry.set_text("Lorem")
